@@ -20,7 +20,7 @@ import (
 )
 
 func loadDotEnv() {
-	paths := []string{".env", "../../backend/.env", "../backend/.env", "backend/.env"}
+	paths := []string{".env", "../../.env", "../.env"}
 	for _, p := range paths {
 		cleaned := filepath.Clean(p)
 		data, err := os.ReadFile(cleaned)
