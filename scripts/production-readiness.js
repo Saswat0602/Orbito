@@ -44,8 +44,8 @@ check(
 
 check(
   'Frontend Standalone Build',
-  fs.existsSync(path.join(ROOT_DIR, 'frontend/.next/standalone')),
-  'frontend/.next/standalone is missing. Run: npm run build:frontend'
+  fs.existsSync(path.join(ROOT_DIR, 'apps/frontend/.next/standalone')),
+  'apps/frontend/.next/standalone is missing. Run: npm run build:frontend'
 );
 
 check(
@@ -97,8 +97,8 @@ check(
 
 check(
   'Frontend .env.example Template',
-  fs.existsSync(path.join(ROOT_DIR, 'frontend/.env.example')),
-  'frontend/.env.example is missing'
+  fs.existsSync(path.join(ROOT_DIR, 'apps/frontend/.env.example')),
+  'apps/frontend/.env.example is missing'
 );
 
 // Check active .env if present

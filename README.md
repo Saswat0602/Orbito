@@ -2,67 +2,53 @@
 
 > **Production-Grade Enterprise Task & Project Management with Conversational AI Task Execution**
 
-Orbito is a high-performance project management platform engineered with **Clean Architecture** and **Domain-Driven Design (DDD)**. Designed for engineering velocity and seamless team collaboration, Orbito combines the minimalist, keyboard-first aesthetic of **Linear**, the communication power of **Slack**, and the customizable workflow flexibility of **Monday.com**.
+Orbito is a high-performance project management platform engineered with **Clean Architecture** and **Turborepo**. It combines a high-throughput **Go backend (`@orbito/api-go`)** with a **Next.js 16 frontend (`@orbito/frontend`)**, real-time WebSockets (`/events`), background workers, and PostgreSQL 16 + Redis 7.
 
 ---
 
 ## Key Features
 
-- 🤖 **Conversational AI Task Execution**: Natural language command runner with in-app DOM browser automation (`browser-agent.ts`) that executes multi-step workflows.
-- ⚡ **Real-Time Collaboration**: Sub-millisecond WebSocket event broadcasting across organization, workspace, and project rooms (`/events` namespace).
-- 📊 **Multi-View Project Canvas**: Kanban boards with LexoRank drag-and-drop, interactive list views, sprint planning, burndown charts, Gantt timelines, and calendar views.
-- 🔄 **Enterprise Integrations**: Jira bidirectional synchronization with strict SSRF and DNS pinning protections, Trello board imports, and IMAP inbound email-to-task pipeline.
-- 🔐 **Hardened Security**: AES-256-GCM encryption for credentials, JWT access/refresh token rotation, OIDC Single Sign-On, and multi-tenant RBAC.
-- 📈 **Automations & Background Queues**: Flexible trigger-action automation engine backed by BullMQ with resilient in-memory fallback.
+- **Conversational AI Task Execution**: Built-in AI assistant (`/api/ai-chat/*`) with multi-provider support, SSRF-hardened outbound HTTP (`safehttp`), and task description generation.
+- **Real-Time Collaboration**: Socket.IO v4 event broadcasting across organization, workspace, and project rooms (`/events` namespace).
+- **Multi-View Project Canvas**: Kanban boards with LexoRank drag-and-drop, interactive list views, sprint planning, burndown charts, Gantt timelines, and calendar views.
+- **Project Email Inbox**: Encrypted IMAP/SMTP credentials, rule-based routing, 5-minute polling sync, and outbound comment-to-email replies.
+- **Public Sharing & Rate Limiting**: Unauthenticated read-only views for shared tasks, public projects, calendars, and sprints with per-IP rate limits.
+- **Hardened Security**: AES-256-GCM cookie/field encryption, JWT access/refresh rotation, OIDC SSO, and multi-tenant RBAC.
+- **Background Queues & Cron**: `asynq` Redis worker runtime (with in-memory fallback) and `robfig/cron/v3` scheduled jobs.
 
 ---
 
-## Master Architecture & Migration Plan
+## Turborepo Monorepo Architecture
 
-The complete migration strategy and architectural specification from Taskosaur to Orbito is documented in the [`plan/`](plan/README.md) directory:
-
-1. **[01. Executive Summary & Vision](plan/01_EXECUTIVE_SUMMARY_AND_VISION.md)**
-2. **[02. Taskosaur Deep Functional Audit](plan/02_TASKOSAUR_FUNCTIONAL_ANALYSIS.md)**
-3. **[03. Clean Architecture & Monorepo Blueprint](plan/03_CLEAN_ARCHITECTURE_BLUEPRINT.md)**
-4. **[04. Database Schema & Data Models](plan/04_DATABASE_SCHEMA_AND_MODELS.md)**
-5. **[05. API & WebSocket Specifications](plan/05_API_AND_WEBSOCKET_SPECIFICATION.md)**
-6. **[06. AI Engine, Integrations & Inbound Email](plan/06_AI_ENGINE_AND_INTEGRATIONS_SPEC.md)**
-7. **[07. UI/UX Design System (Monochrome / Modern)](plan/07_UI_UX_DESIGN_SYSTEM_MONOCHROME.md)**
-8. **[08. Phased Implementation & Migration Roadmap](plan/08_PHASED_IMPLEMENTATION_AND_MIGRATION_ROADMAP.md)**
-9. **[09. Frontend Architecture: RTK Query, Modern Endpoints & Sockets](plan/09_FRONTEND_ARCHITECTURE_RTK_QUERY_AND_SOCKETS.md)**
-
----
-
-## Monorepo Architecture
-
-```
-orbito-platform/ (focus-flow-task-manager/)
-├── backend/                       # NestJS Clean Architecture Server (@orbito/backend - Port 3000)
-│   ├── prisma/                    # Relational schema (38 models, 20 enums) & seeders
-│   └── src/
-│       ├── core/                  # Clean Architecture base classes (Entity, VO, Repo, UseCase)
-│       ├── common/                # SSRF guards, crypto, access control, interceptors
-│       ├── gateway/               # Real-time WebSockets (/events namespace)
-│       └── modules/               # 41 Domain feature modules
-├── frontend/                      # Next.js 16 Web Application (@orbito/frontend - Port 3001)
-│   └── src/
-│       ├── app/                   # App Router pages & layouts
-│       ├── components/            # Feature & UI components (Linear / Monday monochrome)
-│       ├── contexts/              # Auth, Project, Workspace, Real-time & AI Contexts
-│       ├── hooks/                 # Custom React hooks
-│       ├── lib/                   # API client, Socket.io, Browser Agent, Voice
-│       └── types/                 # Shared TypeScript domain contracts
-├── packages/                      # Shared Monorepo Packages
-│   ├── types/                     # Shared TypeScript domain contracts (@orbito/types)
-│   ├── ui/                        # Shared monochrome design primitives (@orbito/ui)
-│   ├── tsconfig/                  # Shared TS configurations (@orbito/tsconfig)
-│   └── eslint-config/             # Shared linting rules (@orbito/eslint-config)
-├── docker/                        # Multi-stage Dockerfiles & entrypoint scripts
-├── scripts/                       # Build distribution & utility scripts
-├── plan/                          # Master migration & architectural specifications
-├── turbo.json                     # Turborepo task pipeline configuration
+```text
+focus-flow-task-manager/
+├── apps/                          # Deployable applications (@orbito/*)
+│   ├── api-go/                    # Go API server & orbitoctl CLI (@orbito/api-go - Port 3000)
+│   │   ├── cmd/api/               # HTTP + Socket.IO server entrypoint & route mounts
+│   │   ├── cmd/orbitoctl/         # Admin/healthcheck CLI
+│   │   ├── db/                    # sqlc config & typed SQL queries
+│   │   ├── deploy/                # Multi-stage distroless Dockerfile
+│   │   ├── internal/modules/      # 36 modular domain packages
+│   │   ├── internal/platform/     # database, crypto, events, queue, safehttp, storage
+│   │   └── test/parity/           # Automated parity test harness
+│   └── frontend/                  # Next.js 16 App Router app (@orbito/frontend - Port 3001)
+│       └── src/
+│           ├── app/               # App Router pages & layouts
+│           ├── components/        # Obsidian UI & feature components
+│           └── lib/               # RTK Query slices, hooks & Socket.IO client
+├── packages/                      # Shared monorepo libraries
+│   ├── types/                     # Shared TypeScript contracts (@orbito/types)
+│   ├── ui/                        # Shared UI tokens & primitives (@orbito/ui)
+│   ├── tsconfig/                  # Shared TS configs (@orbito/tsconfig)
+│   └── eslint-config/             # Shared ESLint rules (@orbito/eslint-config)
+├── prisma/                        # PostgreSQL 16 schema & migrations (single DB authority)
+├── docker/                        # Frontend Dockerfile & reverse-proxy config
+├── docs/                          # Architecture & Go migration documentation
+├── scripts/                       # Production readiness & verification scripts
+├── turbo.json                     # Turborepo pipeline configuration
 ├── docker-compose.dev.yml         # Development stack (PostgreSQL 16, Redis 7, App)
-└── package.json                   # Root workspace coordinator (@orbito/platform)
+├── docker-compose.prod.yml        # Production stack (Postgres, Redis, Migration, Go API, Next.js)
+└── package.json                   # Root Turborepo workspace coordinator (@orbito/platform)
 ```
 
 ---
@@ -70,40 +56,46 @@ orbito-platform/ (focus-flow-task-manager/)
 ## Quick Start
 
 ### 1. Prerequisites
-- Node.js 20+ (22 recommended)
-- npm 10+
-- PostgreSQL 16+ & Redis 7+ (or Docker)
+- **Node.js** 20+ (22 recommended) & **npm** 10+
+- **Go** 1.23+ & `golangci-lint` (for `@orbito/api-go`)
+- **PostgreSQL 16+** & **Redis 7+** (or Docker)
 
 ### 2. Environment Configuration
 ```bash
 cp .env.example .env
 ```
 
-### 3. Docker Compose (Recommended)
+### 3. Local Development (Turborepo)
 ```bash
-docker compose -f docker-compose.dev.yml up
-```
-This automatically boots:
-- PostgreSQL on port 5435 (mapped to 5432)
-- Redis on port 6379
-- Orbito Backend on `http://localhost:3000`
-- Orbito Frontend on `http://localhost:3001`
-- Swagger API Docs on `http://localhost:3000/api/docs`
-
-### 4. Local Development
-```bash
-# Install all dependencies across workspaces
+# Install JS/TS workspace dependencies
 npm install
 
-# Run database migrations and seed default data
+# Run database migrations
 npm run db:migrate
-npm run db:seed
 
-# Start both frontend and backend concurrently
+# Start all apps in dev mode via Turborepo
 npm run dev
 
-# Or build via Turborepo
-npm run turbo:build
+# Or run individual workspaces
+npm run dev:api-go
+npm run dev:frontend
+```
+
+### 4. Verification & Production Build
+```bash
+# Lint, typecheck, and run tests across workspaces
+npm run lint
+npm run typecheck
+npm run test
+npm run test:parity
+
+# Build production artifacts
+npm run build:types
+npm run build:api-go
+npm run build:frontend
+
+# Boot production stack with Docker Compose
+docker compose -f docker-compose.prod.yml up -d --build
 ```
 
 ---

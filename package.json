@@ -4,7 +4,6 @@
   "description": "Orbito - Production Enterprise Project Management with Conversational AI Task Execution",
   "private": true,
   "workspaces": [
-    "frontend",
     "apps/*",
     "packages/*"
   ],

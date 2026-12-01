@@ -62,9 +62,9 @@ ENV NODE_ENV=production
 ENV PORT=3001
 ENV HOSTNAME=0.0.0.0
 
-COPY --chown=nextjs:nodejs --from=installer /app/frontend/.next/standalone ./
-COPY --chown=nextjs:nodejs --from=installer /app/frontend/.next/static ./frontend/.next/static
-COPY --chown=nextjs:nodejs --from=installer /app/frontend/public ./frontend/public
+COPY --chown=nextjs:nodejs --from=installer /app/apps/frontend/.next/standalone ./
+COPY --chown=nextjs:nodejs --from=installer /app/apps/frontend/.next/static ./apps/frontend/.next/static
+COPY --chown=nextjs:nodejs --from=installer /app/apps/frontend/public ./apps/frontend/public
 
 USER nextjs
 EXPOSE 3001
@@ -72,4 +72,4 @@ EXPOSE 3001
 HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=3 \
   CMD curl -f http://localhost:3001/api/health || exit 1
 
-CMD ["node", "frontend/server.js"]
+CMD ["node", "apps/frontend/server.js"]
