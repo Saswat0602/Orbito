@@ -43,8 +43,12 @@
     },
     "test": {
       "dependsOn": ["^test"],
-      "inputs": ["src/**", "test/**"],
+      "inputs": ["src/**", "test/**", "internal/**", "cmd/**"],
       "outputs": ["coverage/**"]
+    },
+    "parity-test": {
+      "inputs": ["$TURBO_DEFAULT$"],
+      "outputs": []
     },
     "db:generate": {
       "cache": false

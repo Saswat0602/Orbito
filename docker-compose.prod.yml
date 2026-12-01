@@ -71,16 +71,17 @@ services:
   # 3. Database Migration Runner (Zero-Downtime Schema Sync)
   # ---------------------------------------------------------------------------
   migration:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.backend.prod
+    image: node:22-alpine
+    working_dir: /app
     container_name: orbito-prod-migration
+    volumes:
+      - ./prisma:/app/prisma:ro
     command: >
       sh -c "
         echo '⏳ Waiting for PostgreSQL...' &&
         until nc -z postgres 5432; do sleep 2; done &&
         echo '🗄️ Applying Prisma database migrations...' &&
-        npx prisma migrate deploy --schema=backend/prisma/schema.prisma &&
+        npx --yes prisma@6 migrate deploy --schema=/app/prisma/schema.prisma &&
         echo '✅ Migrations applied successfully!'
       "
     environment:
@@ -93,29 +94,34 @@ services:
     restart: "no"
 
   # ---------------------------------------------------------------------------
-  # 4. Backend REST API & Real-time WebSockets Gateway (NestJS)
+  # 4. Backend REST API & Real-time WebSockets Gateway (Go)
   # ---------------------------------------------------------------------------
   backend:
     build:
-      context: .
-      dockerfile: docker/Dockerfile.backend.prod
-    container_name: orbito-prod-backend
+      context: ./apps/api-go
+      dockerfile: deploy/Dockerfile
+    container_name: orbito-prod-api-go
     restart: always
     env_file:
       - .env
     environment:
-      NODE_ENV: production
+      APP_ENV: production
       PORT: 3000
-      HOST: 0.0.0.0
       DATABASE_URL: ${DATABASE_URL:-postgresql://orbito:orbito_secure_password_replace_in_prod@postgres:5432/orbito?schema=public}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3001}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3001}
-      UPLOAD_DEST: /app/backend/uploads
+      UPLOAD_DEST: /app/uploads
     volumes:
-      - backend_uploads:/app/backend/uploads
+      - backend_uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "/app/bin/orbitoctl", "health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     depends_on:
       postgres:
         condition: service_healthy

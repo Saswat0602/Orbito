@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,7 @@ import (
 const version = "1.0.0"
 
 func loadDotEnv() {
-	paths := []string{".env", "../../backend/.env", "../backend/.env", "backend/.env"}
+	paths := []string{".env", "../../.env", "../.env"}
 	for _, p := range paths {
 		cleaned := filepath.Clean(p)
 		data, err := os.ReadFile(cleaned)
@@ -52,6 +53,8 @@ func main() {
 	switch command {
 	case "version":
 		fmt.Printf("orbitoctl version %s\n", version)
+	case "health":
+		runHealthCheck()
 	case "db":
 		handleDBCommand(os.Args[2:])
 	default:
@@ -69,6 +72,7 @@ func printUsage() {
 	fmt.Println()
 	fmt.Println("Available Commands:")
 	fmt.Println("  version          Print orbitoctl version")
+	fmt.Println("  health           Probe local API liveness endpoint")
 	fmt.Println("  db ping          Verify PostgreSQL database connectivity")
 	fmt.Println("  db status        Display database connection status and table statistics")
 	fmt.Println()
@@ -135,6 +139,24 @@ func handleDBCommand(args []string) {
 		fmt.Printf("Tasks:         %d\n", taskCount)
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown db subcommand: %s\n", sub)
+		os.Exit(1)
+	}
+}
+
+func runHealthCheck() {
+	port := os.Getenv("PORT")
+	if strings.TrimSpace(port) == "" {
+		port = "3000"
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get("http://127.0.0.1:" + port + "/api/health/liveness")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "healthcheck failed: %v\n", err)
+		os.Exit(1)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		fmt.Fprintf(os.Stderr, "healthcheck unexpected status: %d\n", resp.StatusCode)
 		os.Exit(1)
 	}
 }

@@ -1,4 +1,4 @@
-.PHONY: all build clean dev test test-coverage lint fmt vet run tidy generate \
+.PHONY: all build clean dev test test-coverage parity-test lint fmt vet run tidy generate \
 	db-generate db-migrate db-migrate-deploy db-status db-seed db-seed-admin \
 	db-seed-demo db-seed-clear db-seed-reset db-reset ctl
 
@@ -61,6 +61,9 @@ dev:
 
 test:
 	go test -v -race ./...
+
+parity-test:
+	go test -v -race ./test/parity/...
 
 test-coverage:
 	@mkdir -p coverage

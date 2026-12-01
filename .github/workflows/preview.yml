@@ -30,7 +30,7 @@ jobs:
         run: npm ci
 
       - name: Validate Prisma Schema
-        run: npx prisma validate --schema=backend/prisma/schema.prisma
+        run: npx prisma validate --schema=prisma/schema.prisma
 
       - name: Generate Prisma Client
         run: npm run db:generate
@@ -87,14 +87,12 @@ jobs:
         run: npm ci
 
       - name: Deploy Prisma Migrations on Clean Postgres
-        run: npx prisma migrate deploy --schema=backend/prisma/schema.prisma
+        run: npx prisma migrate deploy --schema=prisma/schema.prisma
         env:
           DATABASE_URL: "postgresql://test_user:test_password@localhost:5432/test_orbito?schema=public"
 
-      - name: Build Backend (NestJS)
-        run: npm run build:backend
-        env:
-          DATABASE_URL: "postgresql://test_user:test_password@localhost:5432/test_orbito?schema=public"
+      - name: Build Go Backend
+        run: npm run build:api-go && npm run ctl --workspace=@orbito/api-go
 
       - name: Build Frontend Standalone (Next.js 16)
         run: npm run build:frontend

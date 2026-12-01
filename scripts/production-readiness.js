@@ -37,9 +37,9 @@ check(
 );
 
 check(
-  'Backend Dist Artifacts',
-  fs.existsSync(path.join(ROOT_DIR, 'backend/dist/main.js')),
-  'backend/dist/main.js is missing. Run: npm run build:backend'
+  'Go Backend Binary',
+  fs.existsSync(path.join(ROOT_DIR, 'apps/api-go/bin/api')),
+  'apps/api-go/bin/api is missing. Run: npm run build:api-go'
 );
 
 check(
@@ -64,9 +64,9 @@ check(
 );
 
 check(
-  'Backend Production Dockerfile',
-  fs.existsSync(path.join(ROOT_DIR, 'docker/Dockerfile.backend.prod')),
-  'docker/Dockerfile.backend.prod is missing'
+  'Go Backend Production Dockerfile',
+  fs.existsSync(path.join(ROOT_DIR, 'apps/api-go/deploy/Dockerfile')),
+  'apps/api-go/deploy/Dockerfile is missing'
 );
 
 check(
@@ -102,9 +102,7 @@ check(
 );
 
 // Check active .env if present
-const envPath = fs.existsSync(path.join(ROOT_DIR, '.env'))
-  ? path.join(ROOT_DIR, '.env')
-  : path.join(ROOT_DIR, 'backend/.env');
+const envPath = path.join(ROOT_DIR, '.env');
 
 if (fs.existsSync(envPath)) {
   const envContent = fs.readFileSync(envPath, 'utf8');
@@ -144,7 +142,7 @@ if (fs.existsSync(envPath)) {
 console.log('\n🗄️  4. Checking Database Migrations...');
 try {
   const migrationStatus = execSync(
-    'npx prisma migrate status --schema=backend/prisma/schema.prisma',
+    'npx prisma migrate status --schema=prisma/schema.prisma',
     { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }
   );
   const isUpToDate = migrationStatus.includes('Database schema is up to date');

@@ -1,29 +1,32 @@
-# Stage 1: Build
-FROM golang:alpine AS builder
+# syntax=docker/dockerfile:1
 
-WORKDIR /app
+# Stage 1: Build static Go binaries
+FROM golang:1.23-alpine AS builder
 
-RUN apk add --no-cache git make
+WORKDIR /src
 
-COPY go.mod go.sum* ./
-RUN go mod download || true
+COPY go.mod go.sum ./
+RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /app/bin/api ./cmd/api
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /out/api ./cmd/api \
+    && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /out/orbitoctl ./cmd/orbitoctl
 
-# Stage 2: Runtime
-FROM alpine:3.20 AS runner
+# Stage 2: Minimal distroless runtime (<30MB)
+FROM gcr.io/distroless/static-debian12:nonroot AS runner
 
 WORKDIR /app
 
-RUN apk --no-cache add ca-certificates tzdata
+COPY --from=builder /out/api /app/bin/api
+COPY --from=builder /out/orbitoctl /app/bin/orbitoctl
 
-COPY --from=builder /app/bin/api /app/bin/api
+USER nonroot:nonroot
 
 EXPOSE 3000
 
 ENV PORT=3000 \
-    APP_ENV=production
+    APP_ENV=production \
+    UPLOAD_DEST=/app/uploads
 
 ENTRYPOINT ["/app/bin/api"]

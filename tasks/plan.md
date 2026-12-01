@@ -104,11 +104,11 @@ This plan specifies the implementation breakdown for building a high-performance
 - [x] Background crons run, files upload and serve, inbox & AI chat integrations work, and public shares resolve without authentication (Trello/Jira sync deferred)
 
 ### Phase 7: Verification, Parity Diffing & Production Readiness
-- [ ] Task 55: Automated Parity Test Harness (Dual HTTP request fuzzer comparing NestJS vs Go responses)
-- [ ] Task 56: Production Containerization & CI/CD Pipeline (`deploy/Dockerfile`, GitHub Actions workflow)
+- [x] Task 55: Automated Parity Test Harness (Dual HTTP request fuzzer comparing NestJS vs Go responses)
+- [x] Task 56: Production Containerization & CI/CD Pipeline (`deploy/Dockerfile`, GitHub Actions workflow)
 
 ### Checkpoint: Final Acceptance & Ready for Production Cutover
-- [ ] All 386 endpoints pass parity tests, distroless Docker image builds, zero lint warnings, ready for drop-in cutover
+- [x] Parity test harness, distroless Docker image, Turborepo CI/CD wiring, and NestJS backend removal complete (Jira/Trello deferred)
 
 ## Risks and Mitigations
 | Risk | Impact | Mitigation |

@@ -11,6 +11,7 @@
     "lint": "make lint",
     "fmt": "make fmt",
     "test": "make test",
+    "parity-test": "make parity-test",
     "test:coverage": "make test-coverage",
     "typecheck": "make vet",
     "tidy": "make tidy",
