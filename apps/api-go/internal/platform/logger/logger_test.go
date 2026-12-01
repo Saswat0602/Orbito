@@ -37,3 +37,16 @@ func TestContextLogger(t *testing.T) {
 	fallback := FromContext(context.Background())
 	assert.NotNil(t, fallback)
 }
+
+func TestDevPrettyLogger(t *testing.T) {
+	var buf bytes.Buffer
+	log := New(false, &buf)
+
+	log.Info("http request", "method", "GET", "status", 200)
+
+	out := buf.String()
+	assert.Contains(t, out, "INF")
+	assert.Contains(t, out, "http request")
+	assert.Contains(t, out, "method")
+	assert.Contains(t, out, "200")
+}
