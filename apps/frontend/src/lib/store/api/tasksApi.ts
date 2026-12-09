@@ -218,6 +218,10 @@ export const tasksApi = apiSlice.injectEndpoints({
         url: ENDPOINTS.taskComments.list,
         params: { taskId },
       }),
+      transformResponse: (response: TaskComment[] | { data?: TaskComment[] } | null) => {
+        if (Array.isArray(response)) return response;
+        return Array.isArray(response?.data) ? response.data : [];
+      },
       providesTags: (_res, _err, taskId) => [{ type: 'Comment', id: taskId }],
     }),
 
