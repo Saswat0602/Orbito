@@ -61,11 +61,20 @@ func (q *Queries) CreateTaskDependencyRecord(ctx context.Context, arg CreateTask
 }
 
 const deleteTaskDependencyByID = `-- name: DeleteTaskDependencyByID :execrows
-DELETE FROM "task_dependencies" WHERE id = $1
+DELETE FROM "task_dependencies"
+WHERE id = $1
+  AND dependent_task_id = $2::uuid
+  AND blocking_task_id = $3::uuid
 `
 
-func (q *Queries) DeleteTaskDependencyByID(ctx context.Context, id uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteTaskDependencyByID, id)
+type DeleteTaskDependencyByIDParams struct {
+	ID                  uuid.UUID `json:"id"`
+	ExpectedDependentID uuid.UUID `json:"expected_dependent_id"`
+	ExpectedBlockingID  uuid.UUID `json:"expected_blocking_id"`
+}
+
+func (q *Queries) DeleteTaskDependencyByID(ctx context.Context, arg DeleteTaskDependencyByIDParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteTaskDependencyByID, arg.ID, arg.ExpectedDependentID, arg.ExpectedBlockingID)
 	if err != nil {
 		return 0, err
 	}
@@ -91,7 +100,7 @@ func (q *Queries) DeleteTaskDependencyByPair(ctx context.Context, arg DeleteTask
 }
 
 const findTaskIDForDependency = `-- name: FindTaskIDForDependency :one
-SELECT id
+SELECT id, project_id
 FROM "tasks"
 WHERE ($1::boolean = true AND id = $2::uuid)
    OR ($1::boolean = false AND slug = $3::text)
@@ -104,11 +113,16 @@ type FindTaskIDForDependencyParams struct {
 	TaskSlug string      `json:"task_slug"`
 }
 
-func (q *Queries) FindTaskIDForDependency(ctx context.Context, arg FindTaskIDForDependencyParams) (uuid.UUID, error) {
+type FindTaskIDForDependencyRow struct {
+	ID        uuid.UUID `json:"id"`
+	ProjectID uuid.UUID `json:"project_id"`
+}
+
+func (q *Queries) FindTaskIDForDependency(ctx context.Context, arg FindTaskIDForDependencyParams) (FindTaskIDForDependencyRow, error) {
 	row := q.db.QueryRow(ctx, findTaskIDForDependency, arg.IsUuid, arg.TaskUuid, arg.TaskSlug)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
+	var i FindTaskIDForDependencyRow
+	err := row.Scan(&i.ID, &i.ProjectID)
+	return i, err
 }
 
 const getTaskDependencyDetailsByID = `-- name: GetTaskDependencyDetailsByID :one
@@ -209,9 +223,17 @@ SELECT
     dt.title AS dep_title, dt.slug AS dep_slug, dts.name AS dep_status_name
 FROM "task_dependencies" td
 JOIN "tasks" dt ON td.dependent_task_id = dt.id
+JOIN "tasks" bt ON td.blocking_task_id = bt.id
 JOIN "task_statuses" dts ON dt.status_id = dts.id
-WHERE td.blocking_task_id = $1
+WHERE td.blocking_task_id = $1::uuid
+  AND dt.project_id = ANY($2::uuid[])
+  AND bt.project_id = ANY($2::uuid[])
 `
+
+type ListDependenciesTaskBlocksParams struct {
+	TaskID          uuid.UUID   `json:"task_id"`
+	VisibleProjects []uuid.UUID `json:"visible_projects"`
+}
 
 type ListDependenciesTaskBlocksRow struct {
 	ID              uuid.UUID        `json:"id"`
@@ -227,8 +249,8 @@ type ListDependenciesTaskBlocksRow struct {
 	DepStatusName   string           `json:"dep_status_name"`
 }
 
-func (q *Queries) ListDependenciesTaskBlocks(ctx context.Context, blockingTaskID uuid.UUID) ([]ListDependenciesTaskBlocksRow, error) {
-	rows, err := q.db.Query(ctx, listDependenciesTaskBlocks, blockingTaskID)
+func (q *Queries) ListDependenciesTaskBlocks(ctx context.Context, arg ListDependenciesTaskBlocksParams) ([]ListDependenciesTaskBlocksRow, error) {
+	rows, err := q.db.Query(ctx, listDependenciesTaskBlocks, arg.TaskID, arg.VisibleProjects)
 	if err != nil {
 		return nil, err
 	}
@@ -264,10 +286,18 @@ SELECT
     td.id, td.type, td.dependent_task_id, td.blocking_task_id, td.created_by_id, td.updated_by_id, td.created_at, td.updated_at,
     bt.title AS blk_title, bt.slug AS blk_slug, bts.name AS blk_status_name
 FROM "task_dependencies" td
+JOIN "tasks" dt ON td.dependent_task_id = dt.id
 JOIN "tasks" bt ON td.blocking_task_id = bt.id
 JOIN "task_statuses" bts ON bt.status_id = bts.id
-WHERE td.dependent_task_id = $1
+WHERE td.dependent_task_id = $1::uuid
+  AND dt.project_id = ANY($2::uuid[])
+  AND bt.project_id = ANY($2::uuid[])
 `
+
+type ListDependenciesTaskDependsOnParams struct {
+	TaskID          uuid.UUID   `json:"task_id"`
+	VisibleProjects []uuid.UUID `json:"visible_projects"`
+}
 
 type ListDependenciesTaskDependsOnRow struct {
 	ID              uuid.UUID        `json:"id"`
@@ -283,8 +313,8 @@ type ListDependenciesTaskDependsOnRow struct {
 	BlkStatusName   string           `json:"blk_status_name"`
 }
 
-func (q *Queries) ListDependenciesTaskDependsOn(ctx context.Context, dependentTaskID uuid.UUID) ([]ListDependenciesTaskDependsOnRow, error) {
-	rows, err := q.db.Query(ctx, listDependenciesTaskDependsOn, dependentTaskID)
+func (q *Queries) ListDependenciesTaskDependsOn(ctx context.Context, arg ListDependenciesTaskDependsOnParams) ([]ListDependenciesTaskDependsOnRow, error) {
+	rows, err := q.db.Query(ctx, listDependenciesTaskDependsOn, arg.TaskID, arg.VisibleProjects)
 	if err != nil {
 		return nil, err
 	}
@@ -315,6 +345,52 @@ func (q *Queries) ListDependenciesTaskDependsOn(ctx context.Context, dependentTa
 	return items, nil
 }
 
+const listDependencyProjectAccess = `-- name: ListDependencyProjectAccess :many
+SELECT p.id, o.id AS organization_id,
+       (u.role = 'SUPER_ADMIN' OR o.owner_id = u.id
+        OR COALESCE(pm.role IN ('OWNER', 'MANAGER', 'MEMBER'), false)
+        OR (pm.user_id IS NULL AND p.visibility = 'INTERNAL'
+            AND COALESCE(wm.role IN ('OWNER', 'MANAGER', 'MEMBER'), false))) AS can_write
+FROM "projects" p
+JOIN "workspaces" w ON w.id = p.workspace_id
+JOIN "organizations" o ON o.id = w.organization_id
+JOIN "users" u ON u.id = $1::uuid
+LEFT JOIN "project_members" pm ON pm.project_id = p.id AND pm.user_id = u.id
+LEFT JOIN "workspace_members" wm ON wm.workspace_id = w.id AND wm.user_id = u.id
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = u.id
+WHERE NOT p.archive AND NOT w.archive AND NOT o.archive
+  AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
+  AND (u.role = 'SUPER_ADMIN' OR o.owner_id = u.id OR pm.user_id IS NOT NULL
+       OR (p.visibility = 'INTERNAL' AND wm.user_id IS NOT NULL)
+       OR (p.visibility = 'PUBLIC' AND (wm.user_id IS NOT NULL OR om.user_id IS NOT NULL)))
+`
+
+type ListDependencyProjectAccessRow struct {
+	ID             uuid.UUID   `json:"id"`
+	OrganizationID uuid.UUID   `json:"organization_id"`
+	CanWrite       pgtype.Bool `json:"can_write"`
+}
+
+func (q *Queries) ListDependencyProjectAccess(ctx context.Context, userID uuid.UUID) ([]ListDependencyProjectAccessRow, error) {
+	rows, err := q.db.Query(ctx, listDependencyProjectAccess, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDependencyProjectAccessRow{}
+	for rows.Next() {
+		var i ListDependencyProjectAccessRow
+		if err := rows.Scan(&i.ID, &i.OrganizationID, &i.CanWrite); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTaskDependencies = `-- name: ListTaskDependencies :many
 SELECT
     td.id, td.type, td.dependent_task_id, td.blocking_task_id, td.created_by_id, td.updated_by_id, td.created_at, td.updated_at,
@@ -328,8 +404,15 @@ JOIN "tasks" bt ON td.blocking_task_id = bt.id
 JOIN "task_statuses" bts ON bt.status_id = bts.id
 LEFT JOIN "users" cu ON td.created_by_id = cu.id
 WHERE ($1::uuid IS NULL OR dt.project_id = $1)
+  AND dt.project_id = ANY($2::uuid[])
+  AND bt.project_id = ANY($2::uuid[])
 ORDER BY td.created_at DESC
 `
+
+type ListTaskDependenciesParams struct {
+	ProjectID       pgtype.UUID `json:"project_id"`
+	VisibleProjects []uuid.UUID `json:"visible_projects"`
+}
 
 type ListTaskDependenciesRow struct {
 	ID               uuid.UUID        `json:"id"`
@@ -354,8 +437,8 @@ type ListTaskDependenciesRow struct {
 	CreatorEmail     pgtype.Text      `json:"creator_email"`
 }
 
-func (q *Queries) ListTaskDependencies(ctx context.Context, projectID pgtype.UUID) ([]ListTaskDependenciesRow, error) {
-	rows, err := q.db.Query(ctx, listTaskDependencies, projectID)
+func (q *Queries) ListTaskDependencies(ctx context.Context, arg ListTaskDependenciesParams) ([]ListTaskDependenciesRow, error) {
+	rows, err := q.db.Query(ctx, listTaskDependencies, arg.ProjectID, arg.VisibleProjects)
 	if err != nil {
 		return nil, err
 	}
@@ -398,27 +481,36 @@ func (q *Queries) ListTaskDependencies(ctx context.Context, projectID pgtype.UUI
 const updateTaskDependencyByID = `-- name: UpdateTaskDependencyByID :one
 UPDATE "task_dependencies"
 SET
-    type = COALESCE($2::"DependencyType", type),
-    dependent_task_id = COALESCE($3, dependent_task_id),
-    blocking_task_id = COALESCE($4, blocking_task_id),
+    type = COALESCE($1::"DependencyType", type),
+    dependent_task_id = COALESCE($2, dependent_task_id),
+    blocking_task_id = COALESCE($3, blocking_task_id),
+    updated_by_id = $4::uuid,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = $1
+WHERE id = $5
+  AND task_dependencies.dependent_task_id = $6::uuid
+  AND task_dependencies.blocking_task_id = $7::uuid
 RETURNING id
 `
 
 type UpdateTaskDependencyByIDParams struct {
-	ID              uuid.UUID          `json:"id"`
-	Type            NullDependencyType `json:"type"`
-	DependentTaskID pgtype.UUID        `json:"dependent_task_id"`
-	BlockingTaskID  pgtype.UUID        `json:"blocking_task_id"`
+	Type                NullDependencyType `json:"type"`
+	DependentTaskID     pgtype.UUID        `json:"dependent_task_id"`
+	BlockingTaskID      pgtype.UUID        `json:"blocking_task_id"`
+	ActorID             uuid.UUID          `json:"actor_id"`
+	ID                  uuid.UUID          `json:"id"`
+	ExpectedDependentID uuid.UUID          `json:"expected_dependent_id"`
+	ExpectedBlockingID  uuid.UUID          `json:"expected_blocking_id"`
 }
 
 func (q *Queries) UpdateTaskDependencyByID(ctx context.Context, arg UpdateTaskDependencyByIDParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, updateTaskDependencyByID,
-		arg.ID,
 		arg.Type,
 		arg.DependentTaskID,
 		arg.BlockingTaskID,
+		arg.ActorID,
+		arg.ID,
+		arg.ExpectedDependentID,
+		arg.ExpectedBlockingID,
 	)
 	var id uuid.UUID
 	err := row.Scan(&id)

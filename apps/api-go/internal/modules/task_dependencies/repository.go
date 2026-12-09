@@ -13,16 +13,17 @@ import (
 
 // Repository defines database operations for task dependencies.
 type Repository interface {
-	FindTaskID(ctx context.Context, identifier string) (uuid.UUID, bool, error)
+	FindTask(ctx context.Context, identifier string) (*sqlc.FindTaskIDForDependencyRow, error)
+	ListProjectAccess(ctx context.Context, userID uuid.UUID) ([]sqlc.ListDependencyProjectAccessRow, error)
 	CheckExists(ctx context.Context, dependentTaskID, blockingTaskID uuid.UUID) (bool, error)
 	ListBlockingIDs(ctx context.Context, dependentTaskID uuid.UUID) ([]uuid.UUID, error)
 	Create(ctx context.Context, id uuid.UUID, depType sqlc.DependencyType, dependentTaskID, blockingTaskID uuid.UUID, createdBy *uuid.UUID) (uuid.UUID, error)
 	GetByID(ctx context.Context, id uuid.UUID) (*sqlc.GetTaskDependencyDetailsByIDRow, error)
-	ListAll(ctx context.Context, projectID *uuid.UUID) ([]sqlc.ListTaskDependenciesRow, error)
-	ListDependsOn(ctx context.Context, dependentTaskID uuid.UUID) ([]sqlc.ListDependenciesTaskDependsOnRow, error)
-	ListBlocks(ctx context.Context, blockingTaskID uuid.UUID) ([]sqlc.ListDependenciesTaskBlocksRow, error)
-	Update(ctx context.Context, id uuid.UUID, depType *sqlc.DependencyType, dependentTaskID, blockingTaskID *uuid.UUID) (uuid.UUID, error)
-	DeleteByID(ctx context.Context, id uuid.UUID) (int64, error)
+	ListAll(ctx context.Context, projectID *uuid.UUID, visible []uuid.UUID) ([]sqlc.ListTaskDependenciesRow, error)
+	ListDependsOn(ctx context.Context, dependentTaskID uuid.UUID, visible []uuid.UUID) ([]sqlc.ListDependenciesTaskDependsOnRow, error)
+	ListBlocks(ctx context.Context, blockingTaskID uuid.UUID, visible []uuid.UUID) ([]sqlc.ListDependenciesTaskBlocksRow, error)
+	Update(ctx context.Context, previous *sqlc.GetTaskDependencyDetailsByIDRow, actorID uuid.UUID, depType *sqlc.DependencyType, dependentTaskID, blockingTaskID *uuid.UUID) (uuid.UUID, error)
+	DeleteByID(ctx context.Context, previous *sqlc.GetTaskDependencyDetailsByIDRow) (int64, error)
 	DeleteByPair(ctx context.Context, dependentTaskID, blockingTaskID uuid.UUID) (int64, error)
 }
 
@@ -35,7 +36,7 @@ func NewRepository(db *database.DB) Repository {
 	return &pgRepository{queries: db.Queries()}
 }
 
-func (r *pgRepository) FindTaskID(ctx context.Context, identifier string) (uuid.UUID, bool, error) {
+func (r *pgRepository) FindTask(ctx context.Context, identifier string) (*sqlc.FindTaskIDForDependencyRow, error) {
 	var arg sqlc.FindTaskIDForDependencyParams
 	if parsed, err := uuid.Parse(identifier); err == nil {
 		arg.IsUuid = true
@@ -44,14 +45,18 @@ func (r *pgRepository) FindTaskID(ctx context.Context, identifier string) (uuid.
 		arg.IsUuid = false
 		arg.TaskSlug = identifier
 	}
-	id, err := r.queries.FindTaskIDForDependency(ctx, arg)
+	task, err := r.queries.FindTaskIDForDependency(ctx, arg)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return uuid.Nil, false, nil
+			return nil, nil
 		}
-		return uuid.Nil, false, err
+		return nil, err
 	}
-	return id, true, nil
+	return &task, nil
+}
+
+func (r *pgRepository) ListProjectAccess(ctx context.Context, userID uuid.UUID) ([]sqlc.ListDependencyProjectAccessRow, error) {
+	return r.queries.ListDependencyProjectAccess(ctx, userID)
 }
 
 func (r *pgRepository) CheckExists(ctx context.Context, dependentTaskID, blockingTaskID uuid.UUID) (bool, error) {
@@ -90,25 +95,26 @@ func (r *pgRepository) GetByID(ctx context.Context, id uuid.UUID) (*sqlc.GetTask
 	return &row, nil
 }
 
-func (r *pgRepository) ListAll(ctx context.Context, projectID *uuid.UUID) ([]sqlc.ListTaskDependenciesRow, error) {
+func (r *pgRepository) ListAll(ctx context.Context, projectID *uuid.UUID, visible []uuid.UUID) ([]sqlc.ListTaskDependenciesRow, error) {
 	var pid pgtype.UUID
 	if projectID != nil {
 		pid = pgtype.UUID{Bytes: *projectID, Valid: true}
 	}
-	return r.queries.ListTaskDependencies(ctx, pid)
+	return r.queries.ListTaskDependencies(ctx, sqlc.ListTaskDependenciesParams{ProjectID: pid, VisibleProjects: visible})
 }
 
-func (r *pgRepository) ListDependsOn(ctx context.Context, dependentTaskID uuid.UUID) ([]sqlc.ListDependenciesTaskDependsOnRow, error) {
-	return r.queries.ListDependenciesTaskDependsOn(ctx, dependentTaskID)
+func (r *pgRepository) ListDependsOn(ctx context.Context, dependentTaskID uuid.UUID, visible []uuid.UUID) ([]sqlc.ListDependenciesTaskDependsOnRow, error) {
+	return r.queries.ListDependenciesTaskDependsOn(ctx, sqlc.ListDependenciesTaskDependsOnParams{TaskID: dependentTaskID, VisibleProjects: visible})
 }
 
-func (r *pgRepository) ListBlocks(ctx context.Context, blockingTaskID uuid.UUID) ([]sqlc.ListDependenciesTaskBlocksRow, error) {
-	return r.queries.ListDependenciesTaskBlocks(ctx, blockingTaskID)
+func (r *pgRepository) ListBlocks(ctx context.Context, blockingTaskID uuid.UUID, visible []uuid.UUID) ([]sqlc.ListDependenciesTaskBlocksRow, error) {
+	return r.queries.ListDependenciesTaskBlocks(ctx, sqlc.ListDependenciesTaskBlocksParams{TaskID: blockingTaskID, VisibleProjects: visible})
 }
 
-func (r *pgRepository) Update(ctx context.Context, id uuid.UUID, depType *sqlc.DependencyType, dependentTaskID, blockingTaskID *uuid.UUID) (uuid.UUID, error) {
-	var arg sqlc.UpdateTaskDependencyByIDParams
-	arg.ID = id
+func (r *pgRepository) Update(ctx context.Context, previous *sqlc.GetTaskDependencyDetailsByIDRow, actorID uuid.UUID, depType *sqlc.DependencyType, dependentTaskID, blockingTaskID *uuid.UUID) (uuid.UUID, error) {
+	arg := sqlc.UpdateTaskDependencyByIDParams{
+		ID: previous.ID, ActorID: actorID, ExpectedDependentID: previous.DependentTaskID, ExpectedBlockingID: previous.BlockingTaskID,
+	}
 	if depType != nil {
 		arg.Type = sqlc.NullDependencyType{DependencyType: *depType, Valid: true}
 	}
@@ -121,8 +127,10 @@ func (r *pgRepository) Update(ctx context.Context, id uuid.UUID, depType *sqlc.D
 	return r.queries.UpdateTaskDependencyByID(ctx, arg)
 }
 
-func (r *pgRepository) DeleteByID(ctx context.Context, id uuid.UUID) (int64, error) {
-	return r.queries.DeleteTaskDependencyByID(ctx, id)
+func (r *pgRepository) DeleteByID(ctx context.Context, previous *sqlc.GetTaskDependencyDetailsByIDRow) (int64, error) {
+	return r.queries.DeleteTaskDependencyByID(ctx, sqlc.DeleteTaskDependencyByIDParams{
+		ID: previous.ID, ExpectedDependentID: previous.DependentTaskID, ExpectedBlockingID: previous.BlockingTaskID,
+	})
 }
 
 func (r *pgRepository) DeleteByPair(ctx context.Context, dependentTaskID, blockingTaskID uuid.UUID) (int64, error) {
