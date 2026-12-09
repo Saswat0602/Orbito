@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -186,7 +187,7 @@ func TestGateway_RoomsAndBroadcasts(t *testing.T) {
 	}
 	gw := NewGateway(val, nil, allowRooms, []string{"*"}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	defer gw.Close()
-	srv := httptest.NewServer(gw)
+	srv := httptest.NewServer(middleware.Logger(slog.New(slog.NewJSONHandler(io.Discard, nil)))(gw))
 	defer srv.Close()
 
 	conn := dialWS(t, srv.URL, nil, "")
