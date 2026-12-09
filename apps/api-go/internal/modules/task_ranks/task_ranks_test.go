@@ -2,6 +2,7 @@ package task_ranks
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
+	"github.com/orbito/api-go/internal/shared/apperror"
+	"github.com/orbito/api-go/internal/shared/ctxhelper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -104,8 +107,21 @@ func TestComputeRankAndRebalance(t *testing.T) {
 	assert.True(t, repo.rebalanced)
 }
 
+type reorderTaskFunc func(context.Context, string, ReorderRequest, uuid.UUID, bool) error
+
+func (f reorderTaskFunc) ReorderTask(ctx context.Context, taskID string, req ReorderRequest, userID uuid.UUID, isSuperAdmin bool) error {
+	return f(ctx, taskID, req, userID, isSuperAdmin)
+}
+
 func TestTaskRanksHandler_Routes(t *testing.T) {
-	h := NewHandler(NewService(newMockRepo()))
+	taskID, userID, projectID := uuid.New(), uuid.New(), uuid.New()
+	h := NewHandler(reorderTaskFunc(func(_ context.Context, gotTaskID string, req ReorderRequest, gotUserID uuid.UUID, isSuperAdmin bool) error {
+		assert.Equal(t, taskID.String(), gotTaskID)
+		assert.Equal(t, projectID.String(), req.ScopeID)
+		assert.Equal(t, userID, gotUserID)
+		assert.False(t, isSuperAdmin)
+		return apperror.Forbidden("Ordering denied by task service")
+	}))
 	router := Routes(h, func(next http.Handler) http.Handler { return next })
 
 	req := httptest.NewRequest(http.MethodGet, "/rebalance", nil)
@@ -119,4 +135,13 @@ func TestTaskRanksHandler_Routes(t *testing.T) {
 	rr2 := httptest.NewRecorder()
 	router.ServeHTTP(rr2, badReq)
 	assert.Equal(t, http.StatusBadRequest, rr2.Code)
+
+	body := fmt.Sprintf(`{"scopeType":"PROJECT","scopeId":%q,"viewType":"BOARD"}`, projectID)
+	rankReq := httptest.NewRequest(http.MethodPatch, "/"+taskID.String()+"/reorder", strings.NewReader(body))
+	rankReq.Header.Set("Content-Type", "application/json")
+	rankReq = rankReq.WithContext(ctxhelper.WithUserID(rankReq.Context(), userID.String()))
+	denied := httptest.NewRecorder()
+	router.ServeHTTP(denied, rankReq)
+	assert.Equal(t, http.StatusForbidden, denied.Code)
+	assert.Contains(t, denied.Body.String(), "Ordering denied by task service")
 }

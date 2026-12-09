@@ -41,9 +41,9 @@ func mountWorkRoutes(r chi.Router, d *platformDeps) (projectsRouter, tasksRouter
 	r.Mount("/api/sprints", sprints.Routes(sprints.NewHandler(sprintsSvc), d.authMw))
 
 	taskRanksSvc := task_ranks.NewService(initRepo(d.db, task_ranks.NewRepository))
-	r.Mount("/api/task-ranks", task_ranks.Routes(task_ranks.NewHandler(taskRanksSvc), d.authMw))
 
 	tasksSvc := tasks.NewService(initRepo(d.db, tasks.NewRepository), taskRanksSvc, d.storeProvider, d.eventsGW, d.frontendURL)
+	r.Mount("/api/task-ranks", task_ranks.Routes(task_ranks.NewHandler(tasksSvc), d.authMw))
 	tasks.AttachPhase5Hooks(tasksSvc, d.activitySvc, d.notificationsSvc)
 	tasks.AttachPhase6Hooks(tasksSvc, d.automationSvc)
 	if d.db != nil && d.queueRt != nil {

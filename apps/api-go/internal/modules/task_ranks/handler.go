@@ -1,19 +1,28 @@
 package task_ranks
 
 import (
+	"context"
 	"net/http"
 
+	"github.com/google/uuid"
+	"github.com/orbito/api-go/internal/middleware"
+	"github.com/orbito/api-go/internal/shared/apperror"
+	"github.com/orbito/api-go/internal/shared/ctxhelper"
 	"github.com/orbito/api-go/internal/shared/httpx"
 )
 
+type TaskReorderer interface {
+	ReorderTask(context.Context, string, ReorderRequest, uuid.UUID, bool) error
+}
+
 // Handler processes HTTP endpoints for task_ranks.
 type Handler struct {
-	service Service
+	tasks TaskReorderer
 }
 
 // NewHandler constructs a task_ranks HTTP handler.
-func NewHandler(svc Service) *Handler {
-	return &Handler{service: svc}
+func NewHandler(tasks TaskReorderer) *Handler {
+	return &Handler{tasks: tasks}
 }
 
 // Reorder handles PATCH /api/task-ranks/{taskId}/reorder.
@@ -28,7 +37,13 @@ func (h *Handler) Reorder(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondError(w, r, bErr)
 		return
 	}
-	if err := h.service.Reorder(r.Context(), taskID, req); err != nil {
+	userID, err := uuid.Parse(ctxhelper.GetUserID(r.Context()))
+	if err != nil {
+		httpx.RespondError(w, r, apperror.Unauthorized("Authentication required"))
+		return
+	}
+	isSuperAdmin := middleware.Role(ctxhelper.GetUserRole(r.Context())) == middleware.RoleSuperAdmin
+	if err := h.tasks.ReorderTask(r.Context(), taskID.String(), req, userID, isSuperAdmin); err != nil {
 		httpx.RespondError(w, r, err)
 		return
 	}

@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/orbito/api-go/internal/middleware"
-	"github.com/orbito/api-go/internal/modules/task_ranks"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/shared/apperror"
 )
@@ -319,33 +318,6 @@ func (s *service) FindByOrganization(ctx context.Context, orgID uuid.UUID, prior
 			HasPrevPage: page > 1,
 		},
 	}, nil
-}
-
-func (s *service) ReorderTask(ctx context.Context, taskIDOrSlug string, req task_ranks.ReorderRequest, userID uuid.UUID, isSuperAdmin bool) error {
-	if s.rankSvc == nil {
-		return nil
-	}
-	taskRow, _, err := s.requireTaskAccess(ctx, taskIDOrSlug, userID, isSuperAdmin)
-	if err != nil {
-		return err
-	}
-	if req.AfterTaskID != nil && *req.AfterTaskID != "" {
-		if _, parseErr := uuid.Parse(*req.AfterTaskID); parseErr != nil {
-			if resolved, rErr := s.repo.ResolveTaskIDBySlug(ctx, *req.AfterTaskID); rErr == nil {
-				sID := resolved.String()
-				req.AfterTaskID = &sID
-			}
-		}
-	}
-	if req.BeforeTaskID != nil && *req.BeforeTaskID != "" {
-		if _, parseErr := uuid.Parse(*req.BeforeTaskID); parseErr != nil {
-			if resolved, rErr := s.repo.ResolveTaskIDBySlug(ctx, *req.BeforeTaskID); rErr == nil {
-				sID := resolved.String()
-				req.BeforeTaskID = &sID
-			}
-		}
-	}
-	return s.rankSvc.Reorder(ctx, taskRow.ID, req)
 }
 
 func (s *service) checkOrgAccess(ctx context.Context, orgID, userID uuid.UUID, isSuperAdmin bool) (AccessContext, error) {
