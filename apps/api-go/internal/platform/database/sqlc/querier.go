@@ -368,6 +368,7 @@ type Querier interface {
 	ListArchivedProjectsByOrganization(ctx context.Context, organizationID uuid.UUID) ([]ListArchivedProjectsByOrganizationRow, error)
 	ListArchivedProjectsByWorkspace(ctx context.Context, workspaceID uuid.UUID) ([]ListArchivedProjectsByWorkspaceRow, error)
 	ListArchivedWorkspaces(ctx context.Context, organizationID uuid.UUID) ([]Workspace, error)
+	ListAuthorizedLiveRoomUsers(ctx context.Context, arg ListAuthorizedLiveRoomUsersParams) ([]uuid.UUID, error)
 	ListAutomationRulesFiltered(ctx context.Context, arg ListAutomationRulesFilteredParams) ([]ListAutomationRulesFilteredRow, error)
 	ListBlockingIDsForTask(ctx context.Context, dependentTaskID uuid.UUID) ([]uuid.UUID, error)
 	ListChatMessagesBatch(ctx context.Context, dollar_1 []uuid.UUID) ([]ChatMessage, error)

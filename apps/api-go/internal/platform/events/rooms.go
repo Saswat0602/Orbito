@@ -1,10 +1,12 @@
 package events
 
 import (
+	"context"
 	"encoding/json"
-	"log/slog"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/orbito/api-go/internal/shared/httpx"
 )
 
@@ -19,10 +21,20 @@ func nowISO() string {
 	return time.Now().UTC().Format(httpx.ISO8601Format)
 }
 
-func (g *Gateway) registerAuthenticatedClient(sess *eioSession, userID string) bool {
+func (g *Gateway) registerAuthenticatedClient(sess *eioSession, userID, nsSID string) (bool, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
+	select {
+	case <-sess.closeCh:
+		return false, false
+	default:
+	}
+	if sess.nsSID != "" {
+		return false, false
+	}
+
+	sess.nsSID = nsSID
 	sess.userID = userID
 	userSockets, exists := g.connectedUsers[userID]
 	if !exists {
@@ -31,11 +43,10 @@ func (g *Gateway) registerAuthenticatedClient(sess *eioSession, userID string) b
 	}
 	wasOffline := len(userSockets) == 0
 	userSockets[sess.nsSID] = struct{}{}
-	g.clients[sess.nsSID] = sess
 
 	personalRoom := "user:" + userID
 	g.addToRoomLocked(personalRoom, sess)
-	return wasOffline
+	return wasOffline, true
 }
 
 func (g *Gateway) unregisterClient(sess *eioSession) {
@@ -43,15 +54,10 @@ func (g *Gateway) unregisterClient(sess *eioSession) {
 		return
 	}
 
-	var leftUserID string
-	var wentOffline bool
-	var lastSeen string
-
 	g.mu.Lock()
 	userID := sess.userID
 	nsSID := sess.nsSID
 	if nsSID != "" {
-		delete(g.clients, nsSID)
 		for room := range sess.rooms {
 			g.removeFromRoomLocked(room, nsSID)
 		}
@@ -62,10 +68,7 @@ func (g *Gateway) unregisterClient(sess *eioSession) {
 			delete(sockets, nsSID)
 			if len(sockets) == 0 {
 				delete(g.connectedUsers, userID)
-				lastSeen = nowISO()
-				g.userLastSeen[userID] = lastSeen
-				leftUserID = userID
-				wentOffline = true
+				g.userLastSeen[userID] = nowISO()
 			}
 		}
 	}
@@ -73,13 +76,6 @@ func (g *Gateway) unregisterClient(sess *eioSession) {
 	sess.nsSID = ""
 	g.mu.Unlock()
 
-	if wentOffline {
-		g.broadcastAll("user:offline", map[string]any{
-			"userId":   leftUserID,
-			"isOnline": false,
-			"lastSeen": lastSeen,
-		})
-	}
 }
 
 func (g *Gateway) addToRoomLocked(room string, sess *eioSession) {
@@ -109,137 +105,130 @@ func (g *Gateway) removeFromRoomLocked(room, nsSID string) {
 	}
 }
 
-func (g *Gateway) joinRoom(sess *eioSession, room string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.addToRoomLocked(room, sess)
-}
-
-func (g *Gateway) leaveRoom(sess *eioSession, room string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.removeFromRoomLocked(room, sess.nsSID)
-	delete(sess.rooms, room)
-}
-
-func (g *Gateway) handleClientEvent(sess *eioSession, eventName string, rawPayload json.RawMessage) {
-	if sess.userID == "" {
-		g.emitToSession(sess, "error", map[string]any{"message": "Authentication required"})
+func (g *Gateway) handleClientEvent(ctx context.Context, sess *eioSession, event string, payload json.RawMessage) {
+	g.mu.RLock()
+	userID, nsSID := sess.userID, sess.nsSID
+	g.mu.RUnlock()
+	user, err := uuid.Parse(userID)
+	if err != nil {
+		g.emitRoomError(sess, "Authentication required")
 		return
 	}
 
 	var target roomTarget
-	if len(rawPayload) > 0 && string(rawPayload) != "null" {
-		if err := json.Unmarshal(rawPayload, &target); err != nil {
-			if g.log != nil {
-				g.log.Debug("failed to decode socket event payload", slog.String("event", eventName), slog.String("error", err.Error()))
-			}
-		}
+	if len(payload) > 0 && json.Unmarshal(payload, &target) != nil {
+		g.emitRoomError(sess, "Invalid room event")
+		return
 	}
 
-	switch eventName {
-	case "join:organization":
-		if target.OrganizationID == "" {
-			g.emitToSession(sess, "error", map[string]any{"message": "Organization ID is required"})
-			return
-		}
-		g.mu.Lock()
-		sess.organizationID = target.OrganizationID
-		g.addToRoomLocked("org:"+target.OrganizationID, sess)
-		g.mu.Unlock()
-		g.emitToSession(sess, "joined:organization", map[string]any{"organizationId": target.OrganizationID})
+	action, scope, _ := strings.Cut(event, ":")
+	if action == "user" {
+		g.handleTyping(ctx, sess, user, event, target.TaskID)
+		return
+	}
+	prefix, field, rawID := target.room(scope)
+	if prefix == "" || (action != "join" && action != "leave") {
+		return
+	}
+	if action == "join" {
+		g.joinAuthorizedRoom(ctx, sess, user, nsSID, scope, prefix, field, rawID)
+		return
+	}
+	g.leaveResourceRoom(sess, nsSID, scope, prefix, field, rawID)
+}
 
-	case "leave:organization":
-		g.mu.Lock()
-		orgID := sess.organizationID
-		if orgID == "" {
-			g.mu.Unlock()
-			g.emitToSession(sess, "error", map[string]any{"message": "Not joined to any organization"})
-			return
-		}
-		g.removeFromRoomLocked("org:"+orgID, sess.nsSID)
-		delete(sess.rooms, "org:"+orgID)
-		sess.organizationID = ""
-		g.mu.Unlock()
-		g.emitToSession(sess, "left:organization", map[string]any{"organizationId": orgID})
+func (target roomTarget) room(scope string) (prefix, field, id string) {
+	switch scope {
+	case "organization":
+		return "org:", "organizationId", target.OrganizationID
+	case "workspace":
+		return "workspace:", "workspaceId", target.WorkspaceID
+	case "project":
+		return "project:", "projectId", target.ProjectID
+	case "task":
+		return "task:", "taskId", target.TaskID
+	default:
+		return "", "", ""
+	}
+}
 
-	case "join:workspace":
-		if target.WorkspaceID == "" {
-			g.emitToSession(sess, "error", map[string]any{"message": "Workspace ID is required"})
-			return
-		}
-		g.mu.Lock()
-		sess.workspaceID = target.WorkspaceID
-		g.addToRoomLocked("workspace:"+target.WorkspaceID, sess)
-		g.mu.Unlock()
-		g.emitToSession(sess, "joined:workspace", map[string]any{"workspaceId": target.WorkspaceID})
+func (g *Gateway) emitRoomError(sess *eioSession, message string) {
+	g.emitToSession(sess, "error", map[string]string{"message": message})
+}
 
-	case "leave:workspace":
-		g.mu.Lock()
-		wsID := sess.workspaceID
-		if wsID == "" {
-			g.mu.Unlock()
-			g.emitToSession(sess, "error", map[string]any{"message": "Not joined to any workspace"})
-			return
-		}
-		g.removeFromRoomLocked("workspace:"+wsID, sess.nsSID)
-		delete(sess.rooms, "workspace:"+wsID)
-		sess.workspaceID = ""
-		g.mu.Unlock()
-		g.emitToSession(sess, "left:workspace", map[string]any{"workspaceId": wsID})
+func (g *Gateway) joinAuthorizedRoom(ctx context.Context, sess *eioSession, user uuid.UUID, nsSID, scope, prefix, field, rawID string) {
+	id, err := uuid.Parse(rawID)
+	if err != nil {
+		g.emitRoomError(sess, "A valid resource ID is required")
+		return
+	}
+	room := prefix + id.String()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	allowed, err := g.allowedRoomUsers(ctx, room, []uuid.UUID{user})
+	if err != nil || len(allowed) != 1 || allowed[0] != user {
+		g.emitRoomError(sess, "Room access denied")
+		return
+	}
 
-	case "join:project":
-		if target.ProjectID == "" {
-			g.emitToSession(sess, "error", map[string]any{"message": "Project ID is required"})
-			return
-		}
-		g.mu.Lock()
-		sess.projectID = target.ProjectID
-		g.addToRoomLocked("project:"+target.ProjectID, sess)
-		g.mu.Unlock()
-		g.emitToSession(sess, "joined:project", map[string]any{"projectId": target.ProjectID})
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if sess.nsSID != nsSID {
+		return
+	}
+	g.addToRoomLocked(room, sess)
+	g.emitToSession(sess, "joined:"+scope, map[string]string{field: id.String()})
+}
 
-	case "leave:project":
-		g.mu.Lock()
-		projID := sess.projectID
-		if projID == "" {
-			g.mu.Unlock()
-			g.emitToSession(sess, "error", map[string]any{"message": "Not joined to any project"})
-			return
+func (g *Gateway) leaveResourceRoom(sess *eioSession, nsSID, scope, prefix, field, rawID string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if sess.nsSID != nsSID {
+		return
+	}
+	var room string
+	if rawID == "" && scope != "task" {
+		for candidate := range sess.rooms {
+			if strings.HasPrefix(candidate, prefix) {
+				if room != "" {
+					g.emitRoomError(sess, "Specify the room to leave")
+					return
+				}
+				room = candidate
+			}
 		}
-		g.removeFromRoomLocked("project:"+projID, sess.nsSID)
-		delete(sess.rooms, "project:"+projID)
-		sess.projectID = ""
-		g.mu.Unlock()
-		g.emitToSession(sess, "left:project", map[string]any{"projectId": projID})
+	} else if id, err := uuid.Parse(rawID); err == nil {
+		room = prefix + id.String()
+	}
+	if _, joined := sess.rooms[room]; !joined {
+		g.emitRoomError(sess, "Room is not joined")
+		return
+	}
+	g.removeFromRoomLocked(room, nsSID)
+	delete(sess.rooms, room)
+	g.emitToSession(sess, "left:"+scope, map[string]string{field: strings.TrimPrefix(room, prefix)})
+}
 
-	case "join:task":
-		if target.TaskID == "" {
-			g.emitToSession(sess, "error", map[string]any{"message": "Task ID is required"})
-			return
-		}
-		g.joinRoom(sess, "task:"+target.TaskID)
-		g.emitToSession(sess, "joined:task", map[string]any{"taskId": target.TaskID})
-
-	case "leave:task":
-		if target.TaskID == "" {
-			g.emitToSession(sess, "error", map[string]any{"message": "Task ID is required"})
-			return
-		}
-		g.leaveRoom(sess, "task:"+target.TaskID)
-		g.emitToSession(sess, "left:task", map[string]any{"taskId": target.TaskID})
-
-	case "user:typing", "user:stopped_typing":
-		if target.TaskID == "" {
-			return
-		}
-		var rawMap map[string]any
-		_ = json.Unmarshal(rawPayload, &rawMap)
-		if eventName == "user:typing" {
-			g.EmitUserTyping(target.TaskID, rawMap["user"])
-		} else {
-			g.EmitUserStoppedTyping(target.TaskID, rawMap["user"])
-		}
+func (g *Gateway) handleTyping(ctx context.Context, sess *eioSession, user uuid.UUID, event, rawID string) {
+	id, err := uuid.Parse(rawID)
+	if err != nil || (event != "user:typing" && event != "user:stopped_typing") {
+		return
+	}
+	room := "task:" + id.String()
+	g.mu.RLock()
+	_, joined := sess.rooms[room]
+	g.mu.RUnlock()
+	if !joined {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	allowed, err := g.allowedRoomUsers(ctx, room, []uuid.UUID{user})
+	if err == nil && len(allowed) == 1 && allowed[0] == user {
+		g.emitToRoom(room, event, map[string]any{
+			"taskId": id.String(),
+			"user":   map[string]string{"id": user.String()},
+		})
 	}
 }
 

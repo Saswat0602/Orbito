@@ -46,11 +46,8 @@ type eioSession struct {
 	wsMu sync.Mutex
 	ws   *websocket.Conn
 
-	userID         string
-	organizationID string
-	workspaceID    string
-	projectID      string
-	rooms          map[string]struct{}
+	userID string
+	rooms  map[string]struct{}
 }
 
 func newSessionID() string {
@@ -374,7 +371,7 @@ func (g *Gateway) processSocketIOPacket(ctx context.Context, sess *eioSession, p
 		}
 	case '2':
 		if ns == namespaceEvents {
-			g.handleSocketIOEvent(sess, rest)
+			g.handleSocketIOEvent(ctx, sess, rest)
 		}
 	}
 }
@@ -397,10 +394,8 @@ func (g *Gateway) handleSocketIOConnect(ctx context.Context, sess *eioSession, n
 	userID, err := g.authenticateToken(ctx, tokenStr)
 
 	nsSID := newSessionID()
-	sess.nsSID = nsSID
-	sess.enqueue("40" + namespaceEvents + `,{"sid":"` + nsSID + `"}`)
-
 	if err != nil {
+		sess.enqueue("40" + namespaceEvents + `,{"sid":"` + nsSID + `"}`)
 		msg := "Authentication failed"
 		details := err.Error()
 		if details == "Authentication token required" {
@@ -412,7 +407,11 @@ func (g *Gateway) handleSocketIOConnect(ctx context.Context, sess *eioSession, n
 		return
 	}
 
-	wasOffline := g.registerAuthenticatedClient(sess, userID)
+	wasOffline, registered := g.registerAuthenticatedClient(sess, userID, nsSID)
+	if !registered {
+		return
+	}
+	sess.enqueue("40" + namespaceEvents + `,{"sid":"` + nsSID + `"}`)
 	g.emitToSession(sess, "connected", map[string]any{
 		"userId":    userID,
 		"socketId":  nsSID,
@@ -420,7 +419,7 @@ func (g *Gateway) handleSocketIOConnect(ctx context.Context, sess *eioSession, n
 	})
 
 	if wasOffline {
-		g.broadcastAll("user:online", map[string]any{
+		g.emitToSession(sess, "user:online", map[string]any{
 			"userId":    userID,
 			"isOnline":  true,
 			"timestamp": nowISO(),
@@ -428,7 +427,7 @@ func (g *Gateway) handleSocketIOConnect(ctx context.Context, sess *eioSession, n
 	}
 }
 
-func (g *Gateway) handleSocketIOEvent(sess *eioSession, rest string) {
+func (g *Gateway) handleSocketIOEvent(ctx context.Context, sess *eioSession, rest string) {
 	idx := strings.IndexByte(rest, '[')
 	if idx < 0 {
 		return
@@ -451,7 +450,7 @@ func (g *Gateway) handleSocketIOEvent(sess *eioSession, rest string) {
 		data = elems[1]
 	}
 
-	g.handleClientEvent(sess, eventName, data)
+	g.handleClientEvent(ctx, sess, eventName, data)
 
 	if ackID != "" {
 		sess.enqueue("43" + namespaceEvents + "," + ackID + "[]")

@@ -14,27 +14,27 @@ import (
 type Gateway struct {
 	tokenValidator middleware.TokenValidator
 	userChecker    middleware.UserChecker
+	roomAuthorizer RoomAuthorizer
 	corsOrigins    []string
 	log            *slog.Logger
 	upgrader       websocket.Upgrader
 
 	mu             sync.RWMutex
 	sessions       map[string]*eioSession
-	clients        map[string]*eioSession
 	connectedUsers map[string]map[string]struct{}
 	userLastSeen   map[string]string
 	rooms          map[string]map[string]*eioSession
 }
 
 // NewGateway constructs a Socket.IO v4 gateway validating handshakes via TokenValidator and UserChecker.
-func NewGateway(validator middleware.TokenValidator, checker middleware.UserChecker, corsOrigins []string, log *slog.Logger) *Gateway {
+func NewGateway(validator middleware.TokenValidator, checker middleware.UserChecker, authorizeRoom RoomAuthorizer, corsOrigins []string, log *slog.Logger) *Gateway {
 	gw := &Gateway{
 		tokenValidator: validator,
 		userChecker:    checker,
+		roomAuthorizer: authorizeRoom,
 		corsOrigins:    corsOrigins,
 		log:            log,
 		sessions:       make(map[string]*eioSession),
-		clients:        make(map[string]*eioSession),
 		connectedUsers: make(map[string]map[string]struct{}),
 		userLastSeen:   make(map[string]string),
 		rooms:          make(map[string]map[string]*eioSession),

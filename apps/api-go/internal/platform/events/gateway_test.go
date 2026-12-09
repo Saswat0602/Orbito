@@ -89,7 +89,7 @@ func TestGateway_AuthAndPresence(t *testing.T) {
 		return &sqlc.User{ID: id, Status: sqlc.UserStatusACTIVE, DeletedAt: pgtype.Timestamp{Valid: false}}, nil
 	}
 
-	gw := NewGateway(val, checker, []string{"http://localhost:3001"}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	gw := NewGateway(val, checker, nil, []string{"http://localhost:3001"}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	defer gw.Close()
 
 	srv := httptest.NewServer(gw)
@@ -118,7 +118,7 @@ func TestGateway_AuthAndPresence(t *testing.T) {
 		assert.Equal(t, "41/events", discPkt)
 	})
 
-	t.Run("authenticates via cookie/auth/header and broadcasts presence", func(t *testing.T) {
+	t.Run("authenticates via cookie, auth payload, and header", func(t *testing.T) {
 		hdr1 := http.Header{}
 		hdr1.Set("Cookie", "access_token=tok-u1")
 		c1 := dialWS(t, srv.URL, hdr1, "")
@@ -141,7 +141,7 @@ func TestGateway_AuthAndPresence(t *testing.T) {
 		msg1b := readWSMsg(t, c1b)
 		assert.Contains(t, msg1b, `"connected"`)
 
-		// Connect user2 via Authorization header -> c1 receives user:online for user2
+		// Connect user2 via Authorization header. Presence stays with that session.
 		hdr2 := http.Header{}
 		hdr2.Set("Authorization", "Bearer tok-u2")
 		c2 := dialWS(t, srv.URL, hdr2, "")
@@ -149,9 +149,8 @@ func TestGateway_AuthAndPresence(t *testing.T) {
 		_ = readWSMsg(t, c2) // connected
 		_ = readWSMsg(t, c2) // user:online self
 
-		onlineNotice := readWSMsg(t, c1)
-		assert.Contains(t, onlineNotice, `"user:online"`)
-		assert.Contains(t, onlineNotice, user2.String())
+		gw.EmitNotification(user1.String(), map[string]string{"title": "User one"})
+		assert.Contains(t, readWSMsg(t, c1), `"notification"`)
 		assert.Equal(t, 2, gw.GetConnectedUsersCount())
 
 		// Close c1 -> user1 still has c1b, so remains online
@@ -159,12 +158,11 @@ func TestGateway_AuthAndPresence(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		assert.True(t, gw.IsUserOnline(user1.String()))
 
-		// Close c1b -> user1 goes offline, c2 receives user:offline
+		// Close c1b -> user1 goes offline without alerting user2.
 		_ = c1b.Close()
-		offlineNotice := readWSMsg(t, c2)
-		assert.Contains(t, offlineNotice, `"user:offline"`)
-		assert.Contains(t, offlineNotice, user1.String())
-		assert.False(t, gw.IsUserOnline(user1.String()))
+		require.Eventually(t, func() bool { return !gw.IsUserOnline(user1.String()) }, time.Second, 10*time.Millisecond)
+		gw.EmitNotification(user2.String(), map[string]string{"title": "User two"})
+		assert.Contains(t, readWSMsg(t, c2), `"notification"`)
 		lastSeen, ok := gw.GetUserLastSeen(user1.String())
 		assert.True(t, ok)
 		assert.NotEmpty(t, lastSeen)
@@ -183,7 +181,10 @@ func TestGateway_RoomsAndBroadcasts(t *testing.T) {
 		},
 	}
 
-	gw := NewGateway(val, nil, []string{"*"}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	allowRooms := func(_ context.Context, _ string, _ uuid.UUID, users []uuid.UUID) ([]uuid.UUID, error) {
+		return users, nil
+	}
+	gw := NewGateway(val, nil, allowRooms, []string{"*"}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	defer gw.Close()
 	srv := httptest.NewServer(gw)
 	defer srv.Close()
@@ -284,7 +285,7 @@ func TestGateway_PollingHandshakeAndUpgrade(t *testing.T) {
 		},
 	}
 
-	gw := NewGateway(val, nil, []string{"*"}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	gw := NewGateway(val, nil, nil, []string{"*"}, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	defer gw.Close()
 	srv := httptest.NewServer(gw)
 	defer srv.Close()

@@ -1,8 +1,13 @@
 package events
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
 )
 
 func (g *Gateway) encodeSocketEvent(eventName string, payload any) (string, bool) {
@@ -25,6 +30,14 @@ func (g *Gateway) emitToSession(sess *eioSession, eventName string, payload any)
 }
 
 func (g *Gateway) emitToRoom(room, eventName string, data any) {
+	accessRoom := room
+	if strings.HasPrefix(room, "user:") {
+		accessRoom = ""
+	}
+	g.emitToRoomWithAccess(room, accessRoom, eventName, data)
+}
+
+func (g *Gateway) emitToRoomWithAccess(room, accessRoom, eventName string, data any) {
 	pkt, ok := g.encodeSocketEvent(eventName, map[string]any{
 		"event":     eventName,
 		"data":      data,
@@ -36,32 +49,43 @@ func (g *Gateway) emitToRoom(room, eventName string, data any) {
 
 	g.mu.RLock()
 	members := g.rooms[room]
-	targets := make([]*eioSession, 0, len(members))
-	for _, sess := range members {
-		targets = append(targets, sess)
+	users := make(map[string]uuid.UUID, len(members))
+	ids := make([]uuid.UUID, 0, len(members))
+	for sid, sess := range members {
+		if id, err := uuid.Parse(sess.userID); err == nil {
+			users[sid] = id
+			ids = append(ids, id)
+		}
 	}
 	g.mu.RUnlock()
-
-	for _, sess := range targets {
-		sess.enqueue(pkt)
-	}
-}
-
-func (g *Gateway) broadcastAll(eventName string, data any) {
-	pkt, ok := g.encodeSocketEvent(eventName, data)
-	if !ok {
+	if len(ids) == 0 {
 		return
 	}
 
-	g.mu.RLock()
-	targets := make([]*eioSession, 0, len(g.clients))
-	for _, sess := range g.clients {
-		targets = append(targets, sess)
+	allowed := make(map[uuid.UUID]bool, len(ids))
+	if accessRoom != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		visible, err := g.allowedRoomUsers(ctx, accessRoom, ids)
+		if err != nil {
+			return
+		}
+		for _, id := range visible {
+			allowed[id] = true
+		}
 	}
-	g.mu.RUnlock()
 
-	for _, sess := range targets {
-		sess.enqueue(pkt)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for sid, id := range users {
+		if sess := g.rooms[room][sid]; sess != nil {
+			if accessRoom == "" || allowed[id] {
+				sess.enqueue(pkt)
+			} else if accessRoom == room {
+				g.removeFromRoomLocked(room, sid)
+				delete(sess.rooms, room)
+			}
+		}
 	}
 }
 
@@ -96,7 +120,7 @@ func (g *Gateway) EmitTaskAssigned(projectID, taskID string, assignment any) {
 	g.emitToRoom("project:"+projectID, "task:assigned", payload)
 	if m, ok := assignment.(map[string]any); ok {
 		if assigneeID, okStr := m["assigneeId"].(string); okStr && assigneeID != "" {
-			g.emitToRoom("user:"+assigneeID, "task:assigned", payload)
+			g.emitToRoomWithAccess("user:"+assigneeID, "project:"+projectID, "task:assigned", payload)
 		}
 	}
 }
@@ -124,11 +148,12 @@ func (g *Gateway) EmitTimeEntryStopped(projectID, taskID string, timeEntry any) 
 	})
 }
 
-// EmitProjectUpdated broadcasts project:updated to the workspace room.
+// EmitProjectUpdated broadcasts project details only to the project room.
 func (g *Gateway) EmitProjectUpdated(workspaceID, projectID string, updates any) {
-	g.emitToRoom("workspace:"+workspaceID, "project:updated", map[string]any{
-		"projectId": projectID,
-		"updates":   updates,
+	g.emitToRoom("project:"+projectID, "project:updated", map[string]any{
+		"workspaceId": workspaceID,
+		"projectId":   projectID,
+		"updates":     updates,
 	})
 }
 

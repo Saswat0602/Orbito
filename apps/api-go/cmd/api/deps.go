@@ -118,7 +118,7 @@ func buildPlatformDeps(cfg *config.Config, db *database.DB, appLog *slog.Logger)
 		userChecker = authRepo.GetUserByID
 	}
 
-	eventsGW := events.NewGateway(tokenSvc, userChecker, cfg.CORSOrigins, appLog)
+	eventsGW := events.NewGateway(tokenSvc, userChecker, events.NewRoomAuthorizer(db), cfg.CORSOrigins, appLog)
 	activitySvc := activity_log.NewService(initRepo(db, activity_log.NewRepository))
 	notifRepo := initRepo(db, notifications.NewRepository)
 	notifSvc := notifications.NewService(notifRepo, eventsGW)
