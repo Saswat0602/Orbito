@@ -16,19 +16,20 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/orbito/api-go/internal/config"
+	"github.com/orbito/api-go/internal/modules/settings"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/platform/safehttp"
 	"github.com/orbito/api-go/internal/shared/apperror"
 )
 
-// SettingsReader reads per-user or global configuration keys (decrypted).
+// SettingsReader reads global configuration keys for the AI service.
 type SettingsReader interface {
 	Get(ctx context.Context, key string, userID *uuid.UUID, defaultValue *string) (*string, error)
 }
 
 // Service implements AI assistant chat, description generation, connection test, and conversations.
 type Service interface {
-	GetPublicConfig(ctx context.Context, userID uuid.UUID) (*PublicAIConfigResponse, error)
+	GetPublicConfig(ctx context.Context) (*PublicAIConfigResponse, error)
 	GetConversations(ctx context.Context, userID uuid.UUID) ([]ConversationResponse, error)
 	CreateConversation(ctx context.Context, userID uuid.UUID, req CreateConversationRequest) (*ConversationResponse, error)
 	RenameConversation(ctx context.Context, userID, id uuid.UUID, req RenameConversationRequest) (*ConversationResponse, error)
@@ -36,7 +37,7 @@ type Service interface {
 	UpdateMessages(ctx context.Context, userID, id uuid.UUID, req UpdateMessagesRequest) error
 	Chat(ctx context.Context, userID uuid.UUID, req ChatRequest) (*ChatResponse, error)
 	TestConnection(ctx context.Context, req TestConnectionRequest) (*TestConnectionResponse, error)
-	GenerateDescription(ctx context.Context, userID uuid.UUID, req GenerateDescriptionRequest) (*GenerateDescriptionResponse, error)
+	GenerateDescription(ctx context.Context, req GenerateDescriptionRequest) (*GenerateDescriptionResponse, error)
 	ClearContext(ctx context.Context, userID uuid.UUID, sessionID string) error
 }
 
@@ -75,24 +76,24 @@ func NewService(repo Repository, settings SettingsReader, cfg *config.Config, lo
 	}
 }
 
-func (s *service) getSetting(ctx context.Context, key string, userID *uuid.UUID) string {
+func (s *service) getSetting(ctx context.Context, key string) string {
 	if s.settings == nil {
 		return ""
 	}
-	val, err := s.settings.Get(ctx, key, userID, nil)
+	val, err := s.settings.Get(ctx, key, nil, nil)
 	if err != nil || val == nil {
 		return ""
 	}
 	return *val
 }
 
-func (s *service) GetPublicConfig(ctx context.Context, userID uuid.UUID) (*PublicAIConfigResponse, error) {
-	enabled := s.getSetting(ctx, "ai_enabled", &userID) == "true"
-	greeting := s.getSetting(ctx, "ai_greeting_message", &userID)
+func (s *service) GetPublicConfig(ctx context.Context) (*PublicAIConfigResponse, error) {
+	enabled := s.getSetting(ctx, "ai_enabled") == "true"
+	greeting := s.getSetting(ctx, "ai_greeting_message")
 	if greeting == "" {
 		greeting = "How can I help you today?"
 	}
-	tone := s.getSetting(ctx, "ai_tone", &userID)
+	tone := s.getSetting(ctx, "ai_tone")
 	if tone == "" {
 		tone = "Professional"
 	}
@@ -201,15 +202,15 @@ func (s *service) ClearContext(ctx context.Context, userID uuid.UUID, sessionID 
 }
 
 func (s *service) Chat(ctx context.Context, userID uuid.UUID, req ChatRequest) (*ChatResponse, error) {
-	if s.getSetting(ctx, "ai_enabled", &userID) != "true" {
+	if s.getSetting(ctx, "ai_enabled") != "true" {
 		return nil, apperror.BadRequest("AI chat is currently disabled. Please enable it in settings.")
 	}
-	rawAPIURL := s.getSetting(ctx, "ai_api_url", &userID)
+	rawAPIURL := s.getSetting(ctx, "ai_api_url")
 	if rawAPIURL == "" {
 		return nil, apperror.BadRequest("AI API URL not configured. Please set the API URL in settings.")
 	}
-	apiKey := s.getSetting(ctx, "ai_api_key", &userID)
-	model := s.getSetting(ctx, "ai_model", &userID)
+	apiKey := s.getSetting(ctx, "ai_api_key")
+	model := s.getSetting(ctx, "ai_model")
 	if model == "" {
 		model = "gpt-4o-mini"
 	}
@@ -231,8 +232,8 @@ func (s *service) Chat(ctx context.Context, userID uuid.UUID, req ChatRequest) (
 	if len(history) == 0 {
 		history = dbHistory
 	}
-	tone := s.getSetting(ctx, "ai_tone", &userID)
-	customSys := s.getSetting(ctx, "ai_system_prompt", &userID)
+	tone := s.getSetting(ctx, "ai_tone")
+	customSys := s.getSetting(ctx, "ai_system_prompt")
 
 	msgs := []ChatMessage{{Role: "system", Content: BuildSystemPrompt(tone, customSys)}}
 	msgs = append(msgs, history...)
@@ -267,6 +268,13 @@ func (s *service) Chat(ctx context.Context, userID uuid.UUID, req ChatRequest) (
 }
 
 func (s *service) TestConnection(ctx context.Context, req TestConnectionRequest) (*TestConnectionResponse, error) {
+	if req.APIKey == settings.MaskedSecret {
+		if strings.TrimSpace(req.APIURL) != strings.TrimSpace(s.getSetting(ctx, "ai_api_url")) {
+			msg := "Enter an API key to test a different provider URL."
+			return &TestConnectionResponse{Success: false, Error: &msg}, nil
+		}
+		req.APIKey = s.getSetting(ctx, "ai_api_key")
+	}
 	dest, provider, err := s.resolveProvider(ctx, req.APIURL)
 	if err != nil {
 		msg := err.Error()
@@ -291,14 +299,14 @@ func (s *service) TestConnection(ctx context.Context, req TestConnectionRequest)
 	return &TestConnectionResponse{Success: true, Message: &okMsg}, nil
 }
 
-func (s *service) GenerateDescription(ctx context.Context, userID uuid.UUID, req GenerateDescriptionRequest) (*GenerateDescriptionResponse, error) {
-	if s.getSetting(ctx, "ai_enabled", &userID) != "true" {
+func (s *service) GenerateDescription(ctx context.Context, req GenerateDescriptionRequest) (*GenerateDescriptionResponse, error) {
+	if s.getSetting(ctx, "ai_enabled") != "true" {
 		errMsg := "AI is not enabled."
 		return &GenerateDescriptionResponse{Success: false, Error: &errMsg}, nil
 	}
-	rawAPIURL := s.getSetting(ctx, "ai_api_url", &userID)
-	model := s.getSetting(ctx, "ai_model", &userID)
-	apiKey := s.getSetting(ctx, "ai_api_key", &userID)
+	rawAPIURL := s.getSetting(ctx, "ai_api_url")
+	model := s.getSetting(ctx, "ai_model")
+	apiKey := s.getSetting(ctx, "ai_api_key")
 	if rawAPIURL == "" || model == "" {
 		errMsg := "AI not configured."
 		return &GenerateDescriptionResponse{Success: false, Error: &errMsg}, nil
@@ -397,7 +405,7 @@ func (s *service) callProvider(
 
 	resp, err := dest.Client.Do(httpReq)
 	if err != nil {
-		return "", fmt.Errorf("failed reaching AI provider: %w", err)
+		return "", fmt.Errorf("failed reaching AI provider")
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -406,7 +414,12 @@ func (s *service) callProvider(
 		return "", err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("%s", mapProviderHTTPError(resp.StatusCode, respBytes, provider))
+		message := mapProviderHTTPError(resp.StatusCode, respBytes, provider)
+		if apiKey != "" {
+			message = strings.ReplaceAll(message, apiKey, "[redacted]")
+			message = strings.ReplaceAll(message, url.QueryEscape(apiKey), "[redacted]")
+		}
+		return "", fmt.Errorf("%s", message)
 	}
 
 	var decoded map[string]any

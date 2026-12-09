@@ -5,6 +5,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/shared/apperror"
 	"github.com/orbito/api-go/internal/shared/ctxhelper"
 	"github.com/orbito/api-go/internal/shared/httpx"
@@ -22,12 +23,7 @@ func NewHandler(svc Service) *Handler {
 
 // GetConfig handles GET /api/ai-chat/config.
 func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
-	userID, err := uuid.Parse(ctxhelper.GetUserID(r.Context()))
-	if err != nil {
-		httpx.RespondError(w, r, apperror.Unauthorized("Authentication required"))
-		return
-	}
-	res, err := h.service.GetPublicConfig(r.Context(), userID)
+	res, err := h.service.GetPublicConfig(r.Context())
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return
@@ -175,17 +171,12 @@ func (h *Handler) TestConnection(w http.ResponseWriter, r *http.Request) {
 
 // GenerateDescription handles POST /api/ai-chat/generate-description.
 func (h *Handler) GenerateDescription(w http.ResponseWriter, r *http.Request) {
-	userID, err := uuid.Parse(ctxhelper.GetUserID(r.Context()))
-	if err != nil {
-		httpx.RespondError(w, r, apperror.Unauthorized("Authentication required"))
-		return
-	}
 	var req GenerateDescriptionRequest
 	if bErr := httpx.BindJSON(r, &req); bErr != nil {
 		httpx.RespondError(w, r, bErr)
 		return
 	}
-	res, err := h.service.GenerateDescription(r.Context(), userID, req)
+	res, err := h.service.GenerateDescription(r.Context(), req)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return
@@ -219,7 +210,7 @@ func Routes(h *Handler, authMw func(http.Handler) http.Handler) chi.Router {
 	r.Delete("/conversations/{id}", h.DeleteConversation)
 	r.Put("/conversations/{id}/messages", h.UpdateMessages)
 	r.Post("/chat", h.Chat)
-	r.Post("/test-connection", h.TestConnection)
+	r.With(middleware.RequireGlobalRole(middleware.RoleSuperAdmin)).Post("/test-connection", h.TestConnection)
 	r.Post("/generate-description", h.GenerateDescription)
 	r.Delete("/context/{sessionId}", h.ClearContext)
 	return r

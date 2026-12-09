@@ -24,6 +24,10 @@ func NewHandler(service *Service) *Handler {
 func (h *Handler) GetAllSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	userID := getUserIDFromContext(r)
+	if userID == nil {
+		httpx.RespondError(w, r, apperror.Unauthorized("Authentication required"))
+		return
+	}
 
 	var category *string
 	if cat := r.URL.Query().Get("category"); cat != "" {
@@ -49,14 +53,18 @@ func (h *Handler) GetSetting(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := getUserIDFromContext(r)
+	if userID == nil {
+		httpx.RespondError(w, r, apperror.Unauthorized("Authentication required"))
+		return
+	}
 	var defaultValue *string
 	if def := r.URL.Query().Get("defaultValue"); def != "" {
 		defaultValue = &def
 	}
 
-	val, err := h.service.Get(ctx, key, userID, defaultValue)
+	val, err := h.service.GetUserSetting(ctx, key, *userID, defaultValue)
 	if err != nil {
-		httpx.RespondError(w, r, apperror.Internal("Failed to retrieve setting", err))
+		httpx.RespondError(w, r, err)
 		return
 	}
 
@@ -76,9 +84,13 @@ func (h *Handler) SetSetting(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := getUserIDFromContext(r)
+	if userID == nil {
+		httpx.RespondError(w, r, apperror.Unauthorized("Authentication required"))
+		return
+	}
 
 	if err := h.service.Set(ctx, dto, userID); err != nil {
-		httpx.RespondError(w, r, apperror.Internal("Failed to update setting", err))
+		httpx.RespondError(w, r, err)
 		return
 	}
 
@@ -107,7 +119,7 @@ func (h *Handler) BulkSetSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.service.BulkSet(ctx, dto.Settings, *userID); err != nil {
-		httpx.RespondError(w, r, apperror.Internal("Failed to bulk update settings", err))
+		httpx.RespondError(w, r, err)
 		return
 	}
 
@@ -126,6 +138,10 @@ func (h *Handler) DeleteSetting(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := getUserIDFromContext(r)
+	if userID == nil {
+		httpx.RespondError(w, r, apperror.Unauthorized("Authentication required"))
+		return
+	}
 	if err := h.service.Delete(ctx, key, userID); err != nil {
 		httpx.RespondError(w, r, apperror.Internal("Failed to delete setting", err))
 		return

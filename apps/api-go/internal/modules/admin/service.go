@@ -639,7 +639,7 @@ func (s *Service) SaveSystemConfig(ctx context.Context, items []SettingItemDTO) 
 	}
 
 	for _, setting := range items {
-		if setting.IsEncrypted && setting.Value == "••••••••" {
+		if setting.IsEncrypted && setting.Value == settings.MaskedSecret {
 			continue
 		}
 

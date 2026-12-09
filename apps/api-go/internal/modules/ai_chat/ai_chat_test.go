@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/orbito/api-go/internal/config"
+	settingstore "github.com/orbito/api-go/internal/modules/settings"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/platform/safehttp"
 	"github.com/orbito/api-go/internal/shared/ctxhelper"
@@ -111,7 +114,10 @@ func (s *stubRepo) ReplaceMessagesTx(_ context.Context, convID uuid.UUID, msgs [
 
 type stubSettings map[string]string
 
-func (s stubSettings) Get(_ context.Context, key string, _ *uuid.UUID, def *string) (*string, error) {
+func (s stubSettings) Get(_ context.Context, key string, userID *uuid.UUID, def *string) (*string, error) {
+	if userID != nil {
+		return def, nil
+	}
 	if v, ok := s[key]; ok {
 		copyV := v
 		return &copyV, nil
@@ -133,25 +139,34 @@ func TestNormalizeMessagesAndProviders(t *testing.T) {
 	assert.Equal(t, "google", DetectProvider("https://generativelanguage.googleapis.com/v1beta"))
 }
 
-func TestAiChatHandlerAndTestConnection(t *testing.T) {
-	llmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"Connection successful."}}]}`))
-	}))
-	defer llmSrv.Close()
+type providerTransport func(*http.Request) (*http.Response, error)
 
+func (f providerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestAiChatHandlerAndTestConnection(t *testing.T) {
+	const providerURL = "https://api.openai.com/v1"
 	repo := &stubRepo{convs: make(map[uuid.UUID]sqlc.Conversation)}
 	settings := stubSettings{
 		"ai_enabled":          "true",
-		"ai_api_url":          llmSrv.URL,
+		"ai_api_url":          providerURL,
 		"ai_api_key":          "sk-test",
 		"ai_model":            "gpt-4o-mini",
 		"ai_greeting_message": "Welcome!",
 	}
 
-	svc := NewService(repo, settings, &config.Config{AIAllowedHosts: []string{"127.0.0.1"}, AIAllowPrivateEndpoints: true}, nil).(*service)
-	svc.resolveDestFn = func(_ context.Context, rawURL string, opts safehttp.Options) (*safehttp.Destination, error) {
-		return safehttp.ResolveSafeDestination(context.Background(), rawURL, opts)
+	svc := NewService(repo, settings, &config.Config{}, nil).(*service)
+	svc.resolveDestFn = func(_ context.Context, rawURL string, _ safehttp.Options) (*safehttp.Destination, error) {
+		require.Equal(t, providerURL, rawURL)
+		client := &http.Client{Transport: providerTransport(func(req *http.Request) (*http.Response, error) {
+			assert.Equal(t, "Bearer sk-test", req.Header.Get("Authorization"))
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"Connection successful."}}]}`)),
+			}, nil
+		})}
+		return &safehttp.Destination{URL: rawURL, Client: client}, nil
 	}
 
 	h := NewHandler(svc)
@@ -159,7 +174,9 @@ func TestAiChatHandlerAndTestConnection(t *testing.T) {
 	r := chi.NewRouter()
 	r.Mount("/ai-chat", Routes(h, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			next.ServeHTTP(w, req.WithContext(ctxhelper.WithUserID(req.Context(), userID.String())))
+			ctx := ctxhelper.WithUserID(req.Context(), userID.String())
+			ctx = ctxhelper.WithUserRole(ctx, req.Header.Get("Test-Role"))
+			next.ServeHTTP(w, req.WithContext(ctx))
 		})
 	}))
 
@@ -169,13 +186,25 @@ func TestAiChatHandlerAndTestConnection(t *testing.T) {
 	assert.Equal(t, http.StatusOK, cfgRec.Code)
 	assert.Contains(t, cfgRec.Body.String(), `"greetingMessage":"Welcome!"`)
 
-	tcBody, _ := json.Marshal(TestConnectionRequest{APIKey: "sk-test", Model: "gpt-4o-mini", APIURL: llmSrv.URL})
-	tcReq := httptest.NewRequest(http.MethodPost, "/ai-chat/test-connection", bytes.NewReader(tcBody))
-	tcReq.Header.Set("Content-Type", "application/json")
-	tcRec := httptest.NewRecorder()
-	r.ServeHTTP(tcRec, tcReq)
-	assert.Equal(t, http.StatusOK, tcRec.Code)
-	assert.Contains(t, tcRec.Body.String(), `"success":true`)
+	for _, tc := range []struct {
+		role, providerURL string
+		status            int
+		body              string
+	}{
+		{"MEMBER", providerURL, http.StatusForbidden, "Insufficient privileges"},
+		{"SUPER_ADMIN", providerURL, http.StatusOK, `"success":true`},
+		{"SUPER_ADMIN", providerURL + "/different", http.StatusOK, `"success":false`},
+	} {
+		tcBody, err := json.Marshal(TestConnectionRequest{APIKey: settingstore.MaskedSecret, Model: "gpt-4o-mini", APIURL: tc.providerURL})
+		require.NoError(t, err)
+		tcReq := httptest.NewRequest(http.MethodPost, "/ai-chat/test-connection", bytes.NewReader(tcBody))
+		tcReq.Header.Set("Content-Type", "application/json")
+		tcReq.Header.Set("Test-Role", tc.role)
+		tcRec := httptest.NewRecorder()
+		r.ServeHTTP(tcRec, tcReq)
+		assert.Equal(t, tc.status, tcRec.Code)
+		assert.Contains(t, tcRec.Body.String(), tc.body)
+	}
 
 	chatBody, _ := json.Marshal(ChatRequest{Message: "How do I create a task?", SessionID: "sess-1"})
 	chatReq := httptest.NewRequest(http.MethodPost, "/ai-chat/chat", bytes.NewReader(chatBody))

@@ -3,12 +3,29 @@ package settings
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/orbito/api-go/internal/platform/crypto"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
+	"github.com/orbito/api-go/internal/shared/apperror"
 )
+
+const MaskedSecret = "••••••••"
+
+func isCredential(key string) bool {
+	switch key {
+	case "ai_api_key", "smtp_pass", "sso_client_secret", "s3_secret_key":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSystemSetting(key string) bool {
+	return strings.HasPrefix(key, "ai_") || isCredential(key)
+}
 
 // Service provides business logic for managing settings.
 type Service struct {
@@ -26,6 +43,18 @@ func NewService(repo Repository, crypto *crypto.FieldCrypto) *Service {
 
 // Get retrieves a setting value, prioritizing user-specific settings over global ones.
 func (s *Service) Get(ctx context.Context, key string, userID *uuid.UUID, defaultValue *string) (*string, error) {
+	return s.get(ctx, key, userID, defaultValue, false)
+}
+
+// GetUserSetting serves the settings API without exposing system configuration.
+func (s *Service) GetUserSetting(ctx context.Context, key string, userID uuid.UUID, defaultValue *string) (*string, error) {
+	if isSystemSetting(key) {
+		return nil, apperror.NotFound("Setting not found")
+	}
+	return s.get(ctx, key, &userID, defaultValue, true)
+}
+
+func (s *Service) get(ctx context.Context, key string, userID *uuid.UUID, defaultValue *string, hideGlobalSecrets bool) (*string, error) {
 	if s.repo == nil {
 		return defaultValue, nil
 	}
@@ -46,6 +75,9 @@ func (s *Service) Get(ctx context.Context, key string, userID *uuid.UUID, defaul
 	}
 
 	if globalSetting != nil {
+		if hideGlobalSecrets && globalSetting.IsEncrypted {
+			return nil, apperror.NotFound("Setting not found")
+		}
 		val := s.extractValue(globalSetting.Value, globalSetting.IsEncrypted)
 		return val, nil
 	}
@@ -55,12 +87,18 @@ func (s *Service) Get(ctx context.Context, key string, userID *uuid.UUID, defaul
 
 // Set creates or updates a setting for a specific user or globally.
 func (s *Service) Set(ctx context.Context, dto SetSettingDTO, userID *uuid.UUID) error {
+	if userID != nil && isSystemSetting(dto.Key) {
+		return apperror.Forbidden("This setting is managed by the system administrator")
+	}
 	if s.repo == nil {
 		return fmt.Errorf("database repository is not initialized")
 	}
 	finalVal := dto.Value
-	isEncrypted := dto.IsEncrypted != nil && *dto.IsEncrypted
-	if isEncrypted && finalVal != "" && s.crypto != nil {
+	isEncrypted := isCredential(dto.Key) || (dto.IsEncrypted != nil && *dto.IsEncrypted)
+	if isEncrypted && finalVal != "" {
+		if s.crypto == nil {
+			return fmt.Errorf("settings encryption is unavailable")
+		}
 		encrypted, err := s.crypto.Encrypt(finalVal)
 		if err != nil {
 			return fmt.Errorf("encryption failed: %w", err)
@@ -166,6 +204,9 @@ func (s *Service) GetAll(ctx context.Context, userID *uuid.UUID, category *strin
 		}
 
 		for _, row := range userSettings {
+			if isSystemSetting(row.Key) {
+				continue
+			}
 			userKeys[row.Key] = struct{}{}
 			val := s.extractValue(row.Value, row.IsEncrypted)
 			var desc *string
@@ -190,10 +231,13 @@ func (s *Service) GetAll(ctx context.Context, userID *uuid.UUID, category *strin
 	}
 
 	for _, row := range globalSettings {
+		if isSystemSetting(row.Key) || row.IsEncrypted {
+			continue
+		}
 		if _, exists := userKeys[row.Key]; exists {
 			continue // User setting overrides global setting
 		}
-		val := s.extractValue(row.Value, row.IsEncrypted)
+		val := s.extractValue(row.Value, false)
 		var desc *string
 		if row.Description.Valid {
 			d := row.Description.String
@@ -229,7 +273,15 @@ func (s *Service) GetGlobalSettings(ctx context.Context, category *string) ([]Se
 
 	result := make([]SettingResponse, len(settings))
 	for i, row := range settings {
-		val := s.extractValue(row.Value, row.IsEncrypted)
+		isEncrypted := row.IsEncrypted || isCredential(row.Key)
+		var val *string
+		if row.Value.Valid {
+			value := row.Value.String
+			if isEncrypted && value != "" {
+				value = MaskedSecret
+			}
+			val = &value
+		}
 		var desc *string
 		if row.Description.Valid {
 			d := row.Description.String
@@ -241,7 +293,7 @@ func (s *Service) GetGlobalSettings(ctx context.Context, category *string) ([]Se
 			Description:    desc,
 			Category:       row.Category,
 			IsUserSpecific: false,
-			IsEncrypted:    row.IsEncrypted,
+			IsEncrypted:    isEncrypted,
 		}
 	}
 

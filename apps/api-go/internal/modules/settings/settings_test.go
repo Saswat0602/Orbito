@@ -9,9 +9,11 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/orbito/api-go/internal/platform/crypto"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/shared/ctxhelper"
+	"github.com/stretchr/testify/require"
 )
 
 // mockRepo is an in-memory implementation of Repository for testing.
@@ -299,5 +301,55 @@ func TestSettingsHTTPHandler(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &regRes)
 	if !regRes.Enabled {
 		t.Fatalf("Expected enabled true, got false")
+	}
+}
+
+func TestSettingsCredentialVisibility(t *testing.T) {
+	fieldCrypto, err := crypto.NewFieldCrypto("settings-test-encryption")
+	require.NoError(t, err)
+	repo := newMockRepo()
+	svc := NewService(repo, fieldCrypto)
+	ctx := context.Background()
+	const credential = "test-provider-credential"
+	require.NoError(t, svc.Set(ctx, SetSettingDTO{Key: "ai_api_key", Value: credential}, nil))
+	require.True(t, repo.globalSettings["ai_api_key"].IsEncrypted)
+	require.NotEqual(t, credential, repo.globalSettings["ai_api_key"].Value.String)
+	stored, err := svc.Get(ctx, "ai_api_key", nil, nil)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	require.Equal(t, credential, *stored)
+
+	// Legacy credentials may have been written without the encryption flag.
+	repo.globalSettings["smtp_pass"] = sqlc.Setting{
+		Key: "smtp_pass", Value: pgtype.Text{String: "legacy-test-password", Valid: true},
+	}
+	adminSettings, err := svc.GetGlobalSettings(ctx, nil)
+	require.NoError(t, err)
+	require.Len(t, adminSettings, 2)
+	for _, setting := range adminSettings {
+		require.True(t, setting.IsEncrypted)
+		require.NotNil(t, setting.Value)
+		require.Equal(t, MaskedSecret, *setting.Value)
+	}
+
+	router := Routes(NewHandler(svc), nil)
+	userID := uuid.New().String()
+	for _, tc := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{http.MethodGet, "/", "", http.StatusOK},
+		{http.MethodGet, "/ai_api_key", "", http.StatusNotFound},
+		{http.MethodPost, "/", `{"key":"ai_enabled","value":"true"}`, http.StatusForbidden},
+		{http.MethodPost, "/bulk", `{"settings":[{"key":"ai_api_url","value":"https://api.example.com"}]}`, http.StatusForbidden},
+	} {
+		request := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+		request.Header.Set("Content-Type", "application/json")
+		request = request.WithContext(ctxhelper.WithUserID(request.Context(), userID))
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		require.Equal(t, tc.status, response.Code, "%s %s", tc.method, tc.path)
+		require.NotContains(t, response.Body.String(), credential)
+		require.NotContains(t, response.Body.String(), "legacy-test-password")
 	}
 }
