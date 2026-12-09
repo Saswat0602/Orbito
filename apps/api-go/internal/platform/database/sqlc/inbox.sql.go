@@ -226,8 +226,13 @@ func (q *Queries) FindInboxMessageByMessageID(ctx context.Context, arg FindInbox
 }
 
 const findTaskByEmailThreadID = `-- name: FindTaskByEmailThreadID :one
-SELECT id, project_id, title, slug FROM "tasks" WHERE email_thread_id = $1 LIMIT 1
+SELECT id, project_id, title, slug FROM "tasks" WHERE email_thread_id = $1 AND project_id = $2 LIMIT 1
 `
+
+type FindTaskByEmailThreadIDParams struct {
+	EmailThreadID pgtype.Text `json:"email_thread_id"`
+	ProjectID     uuid.UUID   `json:"project_id"`
+}
 
 type FindTaskByEmailThreadIDRow struct {
 	ID        uuid.UUID `json:"id"`
@@ -236,8 +241,8 @@ type FindTaskByEmailThreadIDRow struct {
 	Slug      string    `json:"slug"`
 }
 
-func (q *Queries) FindTaskByEmailThreadID(ctx context.Context, emailThreadID pgtype.Text) (FindTaskByEmailThreadIDRow, error) {
-	row := q.db.QueryRow(ctx, findTaskByEmailThreadID, emailThreadID)
+func (q *Queries) FindTaskByEmailThreadID(ctx context.Context, arg FindTaskByEmailThreadIDParams) (FindTaskByEmailThreadIDRow, error) {
+	row := q.db.QueryRow(ctx, findTaskByEmailThreadID, arg.EmailThreadID, arg.ProjectID)
 	var i FindTaskByEmailThreadIDRow
 	err := row.Scan(
 		&i.ID,
@@ -260,8 +265,8 @@ SELECT
 FROM "task_comments" tc
 JOIN "tasks" t ON tc.task_id = t.id
 JOIN "users" a ON tc.author_id = a.id
-LEFT JOIN "inbox_messages" im ON t.inbox_message_id = im.id
-LEFT JOIN "project_inboxes" pi ON im.project_inbox_id = pi.id OR pi.project_id = t.project_id
+LEFT JOIN "project_inboxes" pi ON pi.project_id = t.project_id
+LEFT JOIN "inbox_messages" im ON t.inbox_message_id = im.id AND im.project_inbox_id = pi.id
 LEFT JOIN "email_accounts" ea ON ea.project_inbox_id = pi.id
 WHERE tc.id = $1
 LIMIT 1
@@ -543,7 +548,7 @@ FROM "inbox_messages" im
 JOIN "project_inboxes" pi ON im.project_inbox_id = pi.id
 JOIN "projects" p ON pi.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
-LEFT JOIN "tasks" t ON t.inbox_message_id = im.id
+LEFT JOIN "tasks" t ON t.inbox_message_id = im.id AND t.project_id = pi.project_id
 LEFT JOIN "users" u ON im.converted_by = u.id
 WHERE im.id = $1
 LIMIT 1
@@ -653,6 +658,82 @@ func (q *Queries) GetInboxMessageDetailByID(ctx context.Context, id uuid.UUID) (
 		&i.ConvUserFirstName,
 		&i.ConvUserLastName,
 	)
+	return i, err
+}
+
+const getInboxProjectAccess = `-- name: GetInboxProjectAccess :one
+SELECT CASE
+    WHEN u.role = 'SUPER_ADMIN' OR o.owner_id = u.id THEN 'OWNER'
+    WHEN pm.role IS NOT NULL THEN pm.role::text
+    WHEN p.visibility = 'INTERNAL' THEN COALESCE(wm.role::text, '')
+    ELSE ''
+END::text AS role
+FROM "projects" p
+JOIN "workspaces" w ON w.id = p.workspace_id
+JOIN "organizations" o ON o.id = w.organization_id
+JOIN "users" u ON u.id = $1::uuid
+LEFT JOIN "project_members" pm ON pm.user_id = u.id AND pm.project_id = p.id
+LEFT JOIN "workspace_members" wm ON wm.user_id = u.id AND wm.workspace_id = w.id
+LEFT JOIN "project_inboxes" pi ON pi.project_id = p.id
+WHERE p.id = $2::uuid
+  AND NOT p.archive AND NOT w.archive AND NOT o.archive
+  AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
+  AND CASE $3::text
+      WHEN '' THEN true
+      WHEN 'messageId' THEN EXISTS (
+          SELECT 1 FROM "inbox_messages" im WHERE im.id = $4::uuid AND im.project_inbox_id = pi.id
+      )
+      WHEN 'ruleId' THEN EXISTS (
+          SELECT 1 FROM "inbox_rules" ir WHERE ir.id = $4::uuid AND ir.project_inbox_id = pi.id
+      )
+      WHEN 'accountId' THEN EXISTS (
+          SELECT 1 FROM "email_accounts" ea WHERE ea.id = $4::uuid AND ea.project_inbox_id = pi.id
+      )
+      ELSE false
+  END
+`
+
+type GetInboxProjectAccessParams struct {
+	ActorID      uuid.UUID `json:"actor_id"`
+	ProjectID    uuid.UUID `json:"project_id"`
+	ResourceType string    `json:"resource_type"`
+	ResourceID   uuid.UUID `json:"resource_id"`
+}
+
+func (q *Queries) GetInboxProjectAccess(ctx context.Context, arg GetInboxProjectAccessParams) (string, error) {
+	row := q.db.QueryRow(ctx, getInboxProjectAccess,
+		arg.ActorID,
+		arg.ProjectID,
+		arg.ResourceType,
+		arg.ResourceID,
+	)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
+const getInboxReplyTarget = `-- name: GetInboxReplyTarget :one
+SELECT t.project_id, tc.author_id
+FROM "task_comments" tc
+JOIN "tasks" t ON t.id = tc.task_id
+WHERE tc.id = $1::uuid AND t.id = $2::uuid
+  AND NOT t.is_archived
+`
+
+type GetInboxReplyTargetParams struct {
+	CommentID uuid.UUID `json:"comment_id"`
+	TaskID    uuid.UUID `json:"task_id"`
+}
+
+type GetInboxReplyTargetRow struct {
+	ProjectID uuid.UUID `json:"project_id"`
+	AuthorID  uuid.UUID `json:"author_id"`
+}
+
+func (q *Queries) GetInboxReplyTarget(ctx context.Context, arg GetInboxReplyTargetParams) (GetInboxReplyTargetRow, error) {
+	row := q.db.QueryRow(ctx, getInboxReplyTarget, arg.CommentID, arg.TaskID)
+	var i GetInboxReplyTargetRow
+	err := row.Scan(&i.ProjectID, &i.AuthorID)
 	return i, err
 }
 
@@ -992,7 +1073,8 @@ SELECT
     ts.name AS task_status_name, ts.color AS task_status_color,
     u.id AS conv_user_id, u.first_name AS conv_user_first_name, u.last_name AS conv_user_last_name
 FROM "inbox_messages" im
-LEFT JOIN "tasks" t ON t.inbox_message_id = im.id
+JOIN "project_inboxes" pi ON pi.id = im.project_inbox_id
+LEFT JOIN "tasks" t ON t.inbox_message_id = im.id AND t.project_id = pi.project_id
 LEFT JOIN "task_statuses" ts ON t.status_id = ts.id
 LEFT JOIN "users" u ON im.converted_by = u.id
 WHERE im.project_inbox_id = $1::uuid

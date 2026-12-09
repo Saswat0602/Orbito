@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/orbito/api-go/internal/platform/crypto"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
@@ -27,6 +28,22 @@ type stubRepo struct {
 	inserted  []sqlc.InsertInboxMessageRecordParams
 	rules     []sqlc.InboxRule
 	converted bool
+}
+
+type stubProjectInboxAccess struct {
+	project, message uuid.UUID
+	role             string
+}
+
+func (a stubProjectInboxAccess) ProjectRole(_ context.Context, arg sqlc.GetInboxProjectAccessParams) (string, error) {
+	if arg.ProjectID != a.project || (arg.ResourceType != "" && (arg.ResourceType != "messageId" || arg.ResourceID != a.message)) {
+		return "", pgx.ErrNoRows
+	}
+	return a.role, nil
+}
+
+func (stubProjectInboxAccess) ReplyTarget(context.Context, sqlc.GetInboxReplyTargetParams) (sqlc.GetInboxReplyTargetRow, error) {
+	return sqlc.GetInboxReplyTargetRow{}, pgx.ErrNoRows
 }
 
 func (s *stubRepo) GetProjectByID(_ context.Context, id uuid.UUID) (*sqlc.GetProjectByIDForInboxRow, error) {
@@ -104,7 +121,7 @@ func (s *stubRepo) InsertInboxMessage(_ context.Context, arg sqlc.InsertInboxMes
 	s.inserted = append(s.inserted, arg)
 	return sqlc.InboxMessage{ID: arg.ID}, nil
 }
-func (s *stubRepo) FindTaskByThreadID(_ context.Context, _ string) (*sqlc.FindTaskByEmailThreadIDRow, error) {
+func (s *stubRepo) FindTaskByThreadID(_ context.Context, _ uuid.UUID, _ string) (*sqlc.FindTaskByEmailThreadIDRow, error) {
 	return nil, nil
 }
 func (s *stubRepo) CreateCommentFromMessage(_ context.Context, _, _ uuid.UUID, _, _ string) error {
@@ -217,7 +234,7 @@ func TestInboxEncryptionRulesSyncAndConvert(t *testing.T) {
 
 	// HTTP route smoke check for templates + inbox convert
 	r := chi.NewRouter()
-	h := NewHandler(svc)
+	h := NewHandler(svc, stubProjectInboxAccess{project: projID, message: msgID, role: "MEMBER"})
 	r.Mount("/projects/{projectId}/inbox", ProjectInboxRoutes(h, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			next.ServeHTTP(w, req.WithContext(ctxhelper.WithUserID(req.Context(), userID.String())))
@@ -236,4 +253,19 @@ func TestInboxEncryptionRulesSyncAndConvert(t *testing.T) {
 	ignRec := httptest.NewRecorder()
 	r.ServeHTTP(ignRec, ignReq)
 	assert.Equal(t, http.StatusOK, ignRec.Code)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		status int
+	}{
+		{http.MethodGet, "/projects/" + projID.String() + "/inbox", http.StatusForbidden},
+		{http.MethodGet, "/projects/" + uuid.NewString() + "/inbox/messages/" + msgID.String(), http.StatusNotFound},
+		{http.MethodPost, "/projects/" + projID.String() + "/inbox/messages/" + uuid.NewString() + "/ignore", http.StatusNotFound},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		assert.Equal(t, tc.status, rec.Code, "%s %s", tc.method, tc.path)
+	}
 }

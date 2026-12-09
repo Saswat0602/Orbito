@@ -344,7 +344,6 @@ export default function ProjectSettingsPage() {
           <ProjectInboxTab
             projectId={project.id}
             workspaceMembers={workspaceMembers}
-            canEdit={isManager || isOwner || isSuperAdmin}
           />
         </TabsContent>
 

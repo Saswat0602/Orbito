@@ -5,6 +5,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/shared/apperror"
 	"github.com/orbito/api-go/internal/shared/ctxhelper"
 	"github.com/orbito/api-go/internal/shared/httpx"
@@ -13,11 +14,24 @@ import (
 // Handler handles project inbox, templates, and comment-email HTTP routes.
 type Handler struct {
 	service Service
+	access  AccessPolicy
 }
 
 // NewHandler creates an inbox HTTP handler.
-func NewHandler(svc Service) *Handler {
-	return &Handler{service: svc}
+func NewHandler(svc Service, access AccessPolicy) *Handler {
+	return &Handler{service: svc, access: access}
+}
+
+func (h *Handler) GetCapabilities(w http.ResponseWriter, r *http.Request) {
+	role, err := h.projectRequestRole(r, "")
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
+	httpx.RespondJSON(w, http.StatusOK, map[string]bool{
+		"canManage": middleware.RoleRank[role] >= middleware.RoleRank[middleware.RoleManager],
+		"canTriage": middleware.RoleRank[role] >= middleware.RoleRank[middleware.RoleMember],
+	})
 }
 
 // CreateInbox handles POST /api/projects/{projectId}/inbox.
@@ -283,6 +297,10 @@ func (h *Handler) SendCommentAsEmail(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondError(w, r, err)
 		return
 	}
+	if err := h.authorizeReply(r, commentID); err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
 	res, err := h.service.SendCommentAsEmail(r.Context(), commentID)
 	if err != nil {
 		httpx.RespondError(w, r, err)
@@ -295,20 +313,24 @@ func (h *Handler) SendCommentAsEmail(w http.ResponseWriter, r *http.Request) {
 func ProjectInboxRoutes(h *Handler, authMw func(http.Handler) http.Handler) chi.Router {
 	r := chi.NewRouter()
 	r.Use(authMw)
-	r.Post("/", h.CreateInbox)
-	r.Get("/", h.GetInbox)
-	r.Put("/", h.UpdateInbox)
-	r.Put("/email-account", h.SetupEmailAccount)
-	r.Post("/sync", h.TriggerSync)
-	r.Get("/messages", h.GetMessages)
-	r.Get("/messages/{messageId}", h.GetMessage)
-	r.Post("/messages/{messageId}/convert", h.ConvertToTask)
-	r.Post("/messages/{messageId}/ignore", h.IgnoreMessage)
-	r.Get("/rules", h.GetRules)
-	r.Post("/rules", h.CreateRule)
-	r.Put("/rules/{ruleId}", h.UpdateRule)
-	r.Delete("/rules/{ruleId}", h.DeleteRule)
-	r.Post("/test-email/{accountId}", h.TestEmailConfig)
+	r.Get("/capabilities", h.GetCapabilities)
+	r.Group(func(manage chi.Router) {
+		manage.Use(h.requireProject(middleware.RoleManager, ""))
+		manage.Post("/", h.CreateInbox)
+		manage.Get("/", h.GetInbox)
+		manage.Put("/", h.UpdateInbox)
+		manage.Put("/email-account", h.SetupEmailAccount)
+		manage.Post("/sync", h.TriggerSync)
+		manage.Get("/rules", h.GetRules)
+		manage.Post("/rules", h.CreateRule)
+	})
+	r.With(h.requireProject(middleware.RoleManager, "ruleId")).Put("/rules/{ruleId}", h.UpdateRule)
+	r.With(h.requireProject(middleware.RoleManager, "ruleId")).Delete("/rules/{ruleId}", h.DeleteRule)
+	r.With(h.requireProject(middleware.RoleManager, "accountId")).Post("/test-email/{accountId}", h.TestEmailConfig)
+	r.With(h.requireProject(middleware.RoleViewer, "")).Get("/messages", h.GetMessages)
+	r.With(h.requireProject(middleware.RoleViewer, "messageId")).Get("/messages/{messageId}", h.GetMessage)
+	r.With(h.requireProject(middleware.RoleMember, "messageId")).Post("/messages/{messageId}/convert", h.ConvertToTask)
+	r.With(h.requireProject(middleware.RoleMember, "messageId")).Post("/messages/{messageId}/ignore", h.IgnoreMessage)
 	return r
 }
 

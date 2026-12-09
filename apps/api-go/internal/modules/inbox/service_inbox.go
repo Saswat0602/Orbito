@@ -408,7 +408,7 @@ func (s *service) ConvertToTask(ctx context.Context, messageID, userID uuid.UUID
 	}
 
 	if detail.ThreadID != "" {
-		existingTask, tErr := s.repo.FindTaskByThreadID(ctx, detail.ThreadID)
+		existingTask, tErr := s.repo.FindTaskByThreadID(ctx, detail.ProjectID, detail.ThreadID)
 		if tErr == nil && existingTask != nil {
 			content := detail.BodyText.String
 			if content == "" {

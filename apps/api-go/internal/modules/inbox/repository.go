@@ -38,7 +38,7 @@ type Repository interface {
 	GetMessageDetailByID(ctx context.Context, messageID uuid.UUID) (*sqlc.GetInboxMessageDetailByIDRow, error)
 	InboxMessageExists(ctx context.Context, inboxID uuid.UUID, messageID string) (bool, error)
 	InsertInboxMessage(ctx context.Context, arg sqlc.InsertInboxMessageRecordParams) (sqlc.InboxMessage, error)
-	FindTaskByThreadID(ctx context.Context, threadID string) (*sqlc.FindTaskByEmailThreadIDRow, error)
+	FindTaskByThreadID(ctx context.Context, projectID uuid.UUID, threadID string) (*sqlc.FindTaskByEmailThreadIDRow, error)
 	CreateCommentFromMessage(ctx context.Context, taskID, authorID uuid.UUID, content, emailMessageID string) error
 	CreateTaskFromMessageTx(ctx context.Context, msg *sqlc.GetInboxMessageDetailByIDRow, taskType sqlc.TaskType, priority sqlc.TaskPriority, userID uuid.UUID) (*sqlc.InsertTaskFromInboxMessageRow, error)
 	MarkMessageConverted(ctx context.Context, messageID, userID uuid.UUID) error
@@ -235,8 +235,10 @@ func (r *pgRepository) InsertInboxMessage(ctx context.Context, arg sqlc.InsertIn
 	return r.queries.InsertInboxMessageRecord(ctx, arg)
 }
 
-func (r *pgRepository) FindTaskByThreadID(ctx context.Context, threadID string) (*sqlc.FindTaskByEmailThreadIDRow, error) {
-	row, err := r.queries.FindTaskByEmailThreadID(ctx, pgtype.Text{String: threadID, Valid: threadID != ""})
+func (r *pgRepository) FindTaskByThreadID(ctx context.Context, projectID uuid.UUID, threadID string) (*sqlc.FindTaskByEmailThreadIDRow, error) {
+	row, err := r.queries.FindTaskByEmailThreadID(ctx, sqlc.FindTaskByEmailThreadIDParams{
+		ProjectID: projectID, EmailThreadID: pgtype.Text{String: threadID, Valid: threadID != ""},
+	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil

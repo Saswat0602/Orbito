@@ -8,7 +8,7 @@ import (
 )
 
 func mountIntegrationRoutes(r, projectsRouter, tasksRouter chi.Router, d *platformDeps) {
-	inboxHandler := inbox.NewHandler(d.inboxSvc)
+	inboxHandler := inbox.NewHandler(d.inboxSvc, inbox.NewAccessPolicy(d.db))
 	if projectsRouter != nil {
 		projectsRouter.Mount("/{projectId}/inbox", inbox.ProjectInboxRoutes(inboxHandler, d.authMw))
 	}

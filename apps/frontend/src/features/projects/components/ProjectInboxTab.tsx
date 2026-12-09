@@ -29,6 +29,7 @@ import type {
 } from '@/types';
 import {
   useGetProjectInboxQuery,
+  useGetInboxCapabilitiesQuery,
   useUpdateProjectInboxMutation,
   useSetupEmailAccountMutation,
   useTestEmailConnectionMutation,
@@ -72,7 +73,6 @@ import { ConfirmationModal } from '@/components/modals/ConfirmationModal';
 interface ProjectInboxTabProps {
   projectId: string;
   workspaceMembers?: WorkspaceMember[];
-  canEdit: boolean;
 }
 
 const PROVIDER_PRESETS = [
@@ -99,21 +99,27 @@ const PROVIDER_PRESETS = [
 export function ProjectInboxTab({
   projectId,
   workspaceMembers = [],
-  canEdit,
 }: ProjectInboxTabProps) {
-  const [activeSection, setActiveSection] = useState<'config' | 'rules' | 'messages'>('config');
+  const [selectedSection, setActiveSection] = useState<'config' | 'rules' | 'messages'>('config');
   const [ruleToDelete, setRuleToDelete] = useState<{ id: string; name: string } | null>(null);
+
+  const { currentData: capabilities, isLoading: isAccessLoading } = useGetInboxCapabilitiesQuery(projectId, {
+    skip: !projectId,
+  });
+  const canEdit = capabilities?.canManage === true;
+  const canTriage = capabilities?.canTriage === true;
+  const activeSection = canEdit ? selectedSection : 'messages';
 
   // Queries
   const { data: inbox, isLoading: isInboxLoading } = useGetProjectInboxQuery(projectId, {
-    skip: !projectId,
+    skip: !canEdit,
   });
   const { data: rules = [], isLoading: isRulesLoading } = useGetInboxRulesQuery(projectId, {
-    skip: !projectId,
+    skip: !canEdit,
   });
   const { data: messages = [], isLoading: isMessagesLoading } = useGetInboxMessagesQuery(
     { projectId },
-    { skip: !projectId }
+    { skip: !capabilities }
   );
 
   // Mutations
@@ -328,6 +334,14 @@ export function ProjectInboxTab({
   const isConfigured = Boolean(inbox?.emailAccount?.emailAddress);
   const pendingCount = messages.filter((m) => m.status === 'PENDING').length;
 
+  if (!capabilities) {
+    return (
+      <p className="text-xs text-zinc-400" role="status">
+        {isAccessLoading ? 'Checking inbox access…' : 'Inbox unavailable for this project.'}
+      </p>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Top Overview & Action Banner */}
@@ -339,7 +353,7 @@ export function ProjectInboxTab({
               <CardTitle className="text-base text-zinc-100">
                 Inbound Email & Auto-Creation
               </CardTitle>
-              {isConfigured ? (
+              {canEdit && (isConfigured ? (
                 <Badge
                   variant="outline"
                   className="text-[10px] bg-emerald-950/60 text-emerald-300 border-emerald-800/60 font-mono"
@@ -354,7 +368,7 @@ export function ProjectInboxTab({
                 >
                   Not Configured
                 </Badge>
-              )}
+              ))}
             </div>
             <CardDescription className="text-xs text-zinc-400">
               Ingest support emails and customer tickets directly into tasks
@@ -362,49 +376,55 @@ export function ProjectInboxTab({
             </CardDescription>
           </div>
 
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!isConfigured || isSyncing}
-              onClick={handleSyncNow}
-              className="gap-1.5 text-xs border-zinc-700 bg-zinc-950/80 hover:bg-zinc-800 text-zinc-200"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>{isSyncing ? 'Syncing...' : 'Sync Now'}</span>
-            </Button>
-          </div>
+          {canEdit && (
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!isConfigured || isSyncing}
+                onClick={handleSyncNow}
+                className="gap-1.5 text-xs border-zinc-700 bg-zinc-950/80 hover:bg-zinc-800 text-zinc-200"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                <span>{isSyncing ? 'Syncing...' : 'Sync Now'}</span>
+              </Button>
+            </div>
+          )}
         </CardHeader>
 
         {/* Section Navigation Tabs */}
         <div className="px-6 pt-4 flex items-center gap-2 border-b border-zinc-800/60 overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setActiveSection('config')}
-            className={`pb-3 text-xs font-medium border-b-2 transition-colors flex items-center gap-2 ${
-              activeSection === 'config'
-                ? 'border-zinc-100 text-zinc-100'
-                : 'border-transparent text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <span>Mailbox Connection</span>
-          </button>
+          {canEdit && (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveSection('config')}
+                className={`pb-3 text-xs font-medium border-b-2 transition-colors flex items-center gap-2 ${
+                  activeSection === 'config'
+                    ? 'border-zinc-100 text-zinc-100'
+                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <span>Mailbox Connection</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveSection('rules')}
-            className={`pb-3 text-xs font-medium border-b-2 transition-colors flex items-center gap-2 ${
-              activeSection === 'rules'
-                ? 'border-zinc-100 text-zinc-100'
-                : 'border-transparent text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <span>Automation Rules</span>
-            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-zinc-800 text-zinc-300">
-              {rules.length}
-            </span>
-          </button>
+              <button
+                type="button"
+                onClick={() => setActiveSection('rules')}
+                className={`pb-3 text-xs font-medium border-b-2 transition-colors flex items-center gap-2 ${
+                  activeSection === 'rules'
+                    ? 'border-zinc-100 text-zinc-100'
+                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <span>Automation Rules</span>
+                <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-zinc-800 text-zinc-300">
+                  {rules.length}
+                </span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -791,7 +811,7 @@ export function ProjectInboxTab({
                 </div>
               ) : messages.length === 0 ? (
                 <div className="py-12 text-center text-xs text-zinc-500 border border-dashed border-zinc-800 rounded-md">
-                  No incoming emails received yet. Click &ldquo;Sync Now&rdquo; to fetch from IMAP.
+                  No incoming emails received yet.
                 </div>
               ) : (
                 <div className="divide-y divide-zinc-800 border border-zinc-850 rounded-md overflow-hidden">
@@ -839,7 +859,7 @@ export function ProjectInboxTab({
                         </div>
 
                         <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
-                          {isPending && canEdit && (
+                          {isPending && canTriage && (
                             <>
                               <Button
                                 type="button"

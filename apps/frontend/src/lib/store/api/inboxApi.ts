@@ -13,6 +13,9 @@ import { ENDPOINTS } from '../../api/endpoint';
 
 export const inboxApi = apiSlice.injectEndpoints({
   endpoints: (builder) => ({
+    getInboxCapabilities: builder.query<{ canManage: boolean; canTriage: boolean }, string>({
+      query: (projectId) => ENDPOINTS.inbox.capabilities(projectId),
+    }),
     getProjectInbox: builder.query<ProjectInbox | null, string>({
       query: (projectId) => ENDPOINTS.inbox.projectInbox(projectId),
       providesTags: (_result, _err, projectId) => [
@@ -218,6 +221,7 @@ export const inboxApi = apiSlice.injectEndpoints({
 });
 
 export const {
+  useGetInboxCapabilitiesQuery,
   useGetProjectInboxQuery,
   useCreateProjectInboxMutation,
   useUpdateProjectInboxMutation,

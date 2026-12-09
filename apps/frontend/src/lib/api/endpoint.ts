@@ -290,6 +290,7 @@ export const ENDPOINTS = {
 
   inbox: {
     projectInbox: (projectId: string) => `/projects/${projectId}/inbox`,
+    capabilities: (projectId: string) => `/projects/${projectId}/inbox/capabilities`,
     emailAccount: (projectId: string) =>
       `/projects/${projectId}/inbox/email-account`,
     sync: (projectId: string) => `/projects/${projectId}/inbox/sync`,
