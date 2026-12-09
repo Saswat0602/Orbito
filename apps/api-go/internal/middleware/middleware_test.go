@@ -54,7 +54,7 @@ func TestRequestIDMiddleware(t *testing.T) {
 
 func TestLoggerMiddleware(t *testing.T) {
 	var buf bytes.Buffer
-	testLogger := logger.New(false, &buf)
+	testLogger := logger.New(true, &buf)
 
 	stack := RequestID(Logger(testLogger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
