@@ -17,41 +17,35 @@ SELECT COUNT(*)::bigint
 FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
-WHERE (
-    (cardinality($1::uuid[]) > 0 AND w.organization_id = ANY($1::uuid[]))
-    OR (cardinality($2::uuid[]) > 0 AND p.workspace_id = ANY($2::uuid[]))
-    OR (cardinality($3::uuid[]) > 0 AND t.project_id = ANY($3::uuid[]))
-)
-AND ($4::uuid IS NULL OR w.organization_id = $4::uuid)
-AND ($5::uuid IS NULL OR p.workspace_id = $5::uuid)
-AND ($6::uuid IS NULL OR t.project_id = $6::uuid)
-AND ($7::text IS NULL OR (
-    t.title ILIKE '%' || $7::text || '%' ESCAPE '\'
-    OR COALESCE(t.description, '') ILIKE '%' || $7::text || '%' ESCAPE '\'
-    OR t.slug ILIKE '%' || $7::text || '%' ESCAPE '\'
+WHERE p.id = ANY($1::uuid[])
+AND ($2::uuid IS NULL OR w.organization_id = $2::uuid)
+AND ($3::uuid IS NULL OR p.workspace_id = $3::uuid)
+AND ($4::uuid IS NULL OR t.project_id = $4::uuid)
+AND ($5::text IS NULL OR (
+    t.title ILIKE '%' || $5::text || '%' ESCAPE '\'
+    OR COALESCE(t.description, '') ILIKE '%' || $5::text || '%' ESCAPE '\'
+    OR t.slug ILIKE '%' || $5::text || '%' ESCAPE '\'
 ))
-AND (cardinality($8::"TaskType"[]) = 0 OR t.type = ANY($8::"TaskType"[]))
-AND (cardinality($9::"TaskPriority"[]) = 0 OR t.priority = ANY($9::"TaskPriority"[]))
-AND (cardinality($10::uuid[]) = 0 OR t.status_id = ANY($10::uuid[]))
-AND (cardinality($11::uuid[]) = 0 OR t.sprint_id = ANY($11::uuid[]))
+AND (cardinality($6::"TaskType"[]) = 0 OR t.type = ANY($6::"TaskType"[]))
+AND (cardinality($7::"TaskPriority"[]) = 0 OR t.priority = ANY($7::"TaskPriority"[]))
+AND (cardinality($8::uuid[]) = 0 OR t.status_id = ANY($8::uuid[]))
+AND (cardinality($9::uuid[]) = 0 OR t.sprint_id = ANY($9::uuid[]))
+AND (cardinality($10::uuid[]) = 0 OR EXISTS (
+    SELECT 1 FROM "task_assignees" ta WHERE ta.task_id = t.id AND ta.user_id = ANY($10::uuid[])
+))
+AND (cardinality($11::uuid[]) = 0 OR EXISTS (
+    SELECT 1 FROM "task_reporters" tr WHERE tr.task_id = t.id AND tr.user_id = ANY($11::uuid[])
+))
 AND (cardinality($12::uuid[]) = 0 OR EXISTS (
-    SELECT 1 FROM "task_assignees" ta WHERE ta.task_id = t.id AND ta.user_id = ANY($12::uuid[])
+    SELECT 1 FROM "task_labels" tl WHERE tl.task_id = t.id AND tl.label_id = ANY($12::uuid[])
 ))
-AND (cardinality($13::uuid[]) = 0 OR EXISTS (
-    SELECT 1 FROM "task_reporters" tr WHERE tr.task_id = t.id AND tr.user_id = ANY($13::uuid[])
-))
-AND (cardinality($14::uuid[]) = 0 OR EXISTS (
-    SELECT 1 FROM "task_labels" tl WHERE tl.task_id = t.id AND tl.label_id = ANY($14::uuid[])
-))
-AND ($15::timestamp IS NULL OR t.due_date >= $15::timestamp)
-AND ($16::timestamp IS NULL OR t.due_date <= $16::timestamp)
-AND ($17::timestamp IS NULL OR t.created_at >= $17::timestamp)
-AND ($18::timestamp IS NULL OR t.created_at <= $18::timestamp)
+AND ($13::timestamp IS NULL OR t.due_date >= $13::timestamp)
+AND ($14::timestamp IS NULL OR t.due_date <= $14::timestamp)
+AND ($15::timestamp IS NULL OR t.created_at >= $15::timestamp)
+AND ($16::timestamp IS NULL OR t.created_at <= $16::timestamp)
 `
 
 type CountTasksAdvancedQueryParams struct {
-	OrgIds       []uuid.UUID      `json:"org_ids"`
-	WsIds        []uuid.UUID      `json:"ws_ids"`
 	ProjIds      []uuid.UUID      `json:"proj_ids"`
 	FilterOrgID  pgtype.UUID      `json:"filter_org_id"`
 	FilterWsID   pgtype.UUID      `json:"filter_ws_id"`
@@ -72,8 +66,6 @@ type CountTasksAdvancedQueryParams struct {
 
 func (q *Queries) CountTasksAdvancedQuery(ctx context.Context, arg CountTasksAdvancedQueryParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countTasksAdvancedQuery,
-		arg.OrgIds,
-		arg.WsIds,
 		arg.ProjIds,
 		arg.FilterOrgID,
 		arg.FilterWsID,
@@ -121,7 +113,26 @@ func (q *Queries) GetUserAccessibleOrganizationIDsForSearch(ctx context.Context,
 }
 
 const getUserAccessibleProjectIDsForSearch = `-- name: GetUserAccessibleProjectIDsForSearch :many
-SELECT project_id FROM "project_members" WHERE user_id = $1
+SELECT p.id
+FROM "projects" p
+JOIN "workspaces" w ON w.id = p.workspace_id
+JOIN "organizations" o ON o.id = w.organization_id
+WHERE NOT p.archive AND NOT w.archive AND NOT o.archive
+  AND (
+      o.owner_id = $1::uuid
+      OR EXISTS (
+          SELECT 1 FROM "project_members" m
+          WHERE m.project_id = p.id AND m.user_id = $1::uuid
+      )
+      OR (p.visibility IN ('INTERNAL', 'PUBLIC') AND EXISTS (
+          SELECT 1 FROM "workspace_members" m
+          WHERE m.workspace_id = w.id AND m.user_id = $1::uuid
+      ))
+      OR (p.visibility = 'PUBLIC' AND EXISTS (
+          SELECT 1 FROM "organization_members" m
+          WHERE m.organization_id = o.id AND m.user_id = $1::uuid
+      ))
+  )
 `
 
 func (q *Queries) GetUserAccessibleProjectIDsForSearch(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
@@ -132,11 +143,11 @@ func (q *Queries) GetUserAccessibleProjectIDsForSearch(ctx context.Context, user
 	defer rows.Close()
 	items := []uuid.UUID{}
 	for rows.Next() {
-		var project_id uuid.UUID
-		if err := rows.Scan(&project_id); err != nil {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		items = append(items, project_id)
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -179,23 +190,17 @@ JOIN "tasks" t ON ta.task_id = t.id
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 WHERE ta.file_name ILIKE '%' || $1::text || '%' ESCAPE '\'
-AND (
-    (cardinality($2::uuid[]) > 0 AND w.organization_id = ANY($2::uuid[]))
-    OR (cardinality($3::uuid[]) > 0 AND p.workspace_id = ANY($3::uuid[]))
-    OR (cardinality($4::uuid[]) > 0 AND t.project_id = ANY($4::uuid[]))
-)
-AND ($5::uuid IS NULL OR w.organization_id = $5::uuid)
-AND ($6::uuid IS NULL OR p.workspace_id = $6::uuid)
-AND ($7::uuid IS NULL OR t.project_id = $7::uuid)
+AND p.id = ANY($2::uuid[])
+AND ($3::uuid IS NULL OR w.organization_id = $3::uuid)
+AND ($4::uuid IS NULL OR p.workspace_id = $4::uuid)
+AND ($5::uuid IS NULL OR t.project_id = $5::uuid)
 ORDER BY ta.updated_at DESC
-LIMIT $9::integer
-OFFSET $8::integer
+LIMIT $7::integer
+OFFSET $6::integer
 `
 
 type SearchAttachmentsGlobalQueryParams struct {
 	QueryText    string      `json:"query_text"`
-	OrgIds       []uuid.UUID `json:"org_ids"`
-	WsIds        []uuid.UUID `json:"ws_ids"`
 	ProjIds      []uuid.UUID `json:"proj_ids"`
 	FilterOrgID  pgtype.UUID `json:"filter_org_id"`
 	FilterWsID   pgtype.UUID `json:"filter_ws_id"`
@@ -223,8 +228,6 @@ type SearchAttachmentsGlobalQueryRow struct {
 func (q *Queries) SearchAttachmentsGlobalQuery(ctx context.Context, arg SearchAttachmentsGlobalQueryParams) ([]SearchAttachmentsGlobalQueryRow, error) {
 	rows, err := q.db.Query(ctx, searchAttachmentsGlobalQuery,
 		arg.QueryText,
-		arg.OrgIds,
-		arg.WsIds,
 		arg.ProjIds,
 		arg.FilterOrgID,
 		arg.FilterWsID,
@@ -277,23 +280,17 @@ JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 JOIN "users" u ON tc.author_id = u.id
 WHERE tc.content ILIKE '%' || $1::text || '%' ESCAPE '\'
-AND (
-    (cardinality($2::uuid[]) > 0 AND w.organization_id = ANY($2::uuid[]))
-    OR (cardinality($3::uuid[]) > 0 AND p.workspace_id = ANY($3::uuid[]))
-    OR (cardinality($4::uuid[]) > 0 AND t.project_id = ANY($4::uuid[]))
-)
-AND ($5::uuid IS NULL OR w.organization_id = $5::uuid)
-AND ($6::uuid IS NULL OR p.workspace_id = $6::uuid)
-AND ($7::uuid IS NULL OR t.project_id = $7::uuid)
+AND p.id = ANY($2::uuid[])
+AND ($3::uuid IS NULL OR w.organization_id = $3::uuid)
+AND ($4::uuid IS NULL OR p.workspace_id = $4::uuid)
+AND ($5::uuid IS NULL OR t.project_id = $5::uuid)
 ORDER BY tc.updated_at DESC
-LIMIT $9::integer
-OFFSET $8::integer
+LIMIT $7::integer
+OFFSET $6::integer
 `
 
 type SearchCommentsGlobalQueryParams struct {
 	QueryText    string      `json:"query_text"`
-	OrgIds       []uuid.UUID `json:"org_ids"`
-	WsIds        []uuid.UUID `json:"ws_ids"`
 	ProjIds      []uuid.UUID `json:"proj_ids"`
 	FilterOrgID  pgtype.UUID `json:"filter_org_id"`
 	FilterWsID   pgtype.UUID `json:"filter_ws_id"`
@@ -322,8 +319,6 @@ type SearchCommentsGlobalQueryRow struct {
 func (q *Queries) SearchCommentsGlobalQuery(ctx context.Context, arg SearchCommentsGlobalQueryParams) ([]SearchCommentsGlobalQueryRow, error) {
 	rows, err := q.db.Query(ctx, searchCommentsGlobalQuery,
 		arg.QueryText,
-		arg.OrgIds,
-		arg.WsIds,
 		arg.ProjIds,
 		arg.FilterOrgID,
 		arg.FilterWsID,
@@ -369,30 +364,18 @@ SELECT p.name
 FROM "projects" p
 JOIN "workspaces" w ON p.workspace_id = w.id
 WHERE p.name ILIKE '%' || $1::text || '%' ESCAPE '\'
-AND (
-    (cardinality($2::uuid[]) > 0 AND w.organization_id = ANY($2::uuid[]))
-    OR (cardinality($3::uuid[]) > 0 AND p.workspace_id = ANY($3::uuid[]))
-    OR (cardinality($4::uuid[]) > 0 AND p.id = ANY($4::uuid[]))
-)
-LIMIT $5::integer
+AND p.id = ANY($2::uuid[])
+LIMIT $3::integer
 `
 
 type SearchProjectNameSuggestionsParams struct {
 	QueryText string      `json:"query_text"`
-	OrgIds    []uuid.UUID `json:"org_ids"`
-	WsIds     []uuid.UUID `json:"ws_ids"`
 	ProjIds   []uuid.UUID `json:"proj_ids"`
 	LimitVal  int32       `json:"limit_val"`
 }
 
 func (q *Queries) SearchProjectNameSuggestions(ctx context.Context, arg SearchProjectNameSuggestionsParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, searchProjectNameSuggestions,
-		arg.QueryText,
-		arg.OrgIds,
-		arg.WsIds,
-		arg.ProjIds,
-		arg.LimitVal,
-	)
+	rows, err := q.db.Query(ctx, searchProjectNameSuggestions, arg.QueryText, arg.ProjIds, arg.LimitVal)
 	if err != nil {
 		return nil, err
 	}
@@ -422,23 +405,17 @@ WHERE (
     OR COALESCE(p.description, '') ILIKE '%' || $1::text || '%' ESCAPE '\'
     OR p.slug ILIKE '%' || $1::text || '%' ESCAPE '\'
 )
-AND (
-    (cardinality($2::uuid[]) > 0 AND w.organization_id = ANY($2::uuid[]))
-    OR (cardinality($3::uuid[]) > 0 AND p.workspace_id = ANY($3::uuid[]))
-    OR (cardinality($4::uuid[]) > 0 AND p.id = ANY($4::uuid[]))
-)
-AND ($5::uuid IS NULL OR w.organization_id = $5::uuid)
-AND ($6::uuid IS NULL OR p.workspace_id = $6::uuid)
-AND ($7::uuid IS NULL OR p.id = $7::uuid)
+AND p.id = ANY($2::uuid[])
+AND ($3::uuid IS NULL OR w.organization_id = $3::uuid)
+AND ($4::uuid IS NULL OR p.workspace_id = $4::uuid)
+AND ($5::uuid IS NULL OR p.id = $5::uuid)
 ORDER BY p.updated_at DESC
-LIMIT $9::integer
-OFFSET $8::integer
+LIMIT $7::integer
+OFFSET $6::integer
 `
 
 type SearchProjectsGlobalQueryParams struct {
 	QueryText    string      `json:"query_text"`
-	OrgIds       []uuid.UUID `json:"org_ids"`
-	WsIds        []uuid.UUID `json:"ws_ids"`
 	ProjIds      []uuid.UUID `json:"proj_ids"`
 	FilterOrgID  pgtype.UUID `json:"filter_org_id"`
 	FilterWsID   pgtype.UUID `json:"filter_ws_id"`
@@ -464,8 +441,6 @@ type SearchProjectsGlobalQueryRow struct {
 func (q *Queries) SearchProjectsGlobalQuery(ctx context.Context, arg SearchProjectsGlobalQueryParams) ([]SearchProjectsGlobalQueryRow, error) {
 	rows, err := q.db.Query(ctx, searchProjectsGlobalQuery,
 		arg.QueryText,
-		arg.OrgIds,
-		arg.WsIds,
 		arg.ProjIds,
 		arg.FilterOrgID,
 		arg.FilterWsID,
@@ -515,23 +490,17 @@ WHERE (
     s.name ILIKE '%' || $1::text || '%' ESCAPE '\'
     OR COALESCE(s.goal, '') ILIKE '%' || $1::text || '%' ESCAPE '\'
 )
-AND (
-    (cardinality($2::uuid[]) > 0 AND w.organization_id = ANY($2::uuid[]))
-    OR (cardinality($3::uuid[]) > 0 AND p.workspace_id = ANY($3::uuid[]))
-    OR (cardinality($4::uuid[]) > 0 AND s.project_id = ANY($4::uuid[]))
-)
-AND ($5::uuid IS NULL OR w.organization_id = $5::uuid)
-AND ($6::uuid IS NULL OR p.workspace_id = $6::uuid)
-AND ($7::uuid IS NULL OR s.project_id = $7::uuid)
+AND p.id = ANY($2::uuid[])
+AND ($3::uuid IS NULL OR w.organization_id = $3::uuid)
+AND ($4::uuid IS NULL OR p.workspace_id = $4::uuid)
+AND ($5::uuid IS NULL OR s.project_id = $5::uuid)
 ORDER BY s.updated_at DESC
-LIMIT $9::integer
-OFFSET $8::integer
+LIMIT $7::integer
+OFFSET $6::integer
 `
 
 type SearchSprintsGlobalQueryParams struct {
 	QueryText    string      `json:"query_text"`
-	OrgIds       []uuid.UUID `json:"org_ids"`
-	WsIds        []uuid.UUID `json:"ws_ids"`
 	ProjIds      []uuid.UUID `json:"proj_ids"`
 	FilterOrgID  pgtype.UUID `json:"filter_org_id"`
 	FilterWsID   pgtype.UUID `json:"filter_ws_id"`
@@ -558,8 +527,6 @@ type SearchSprintsGlobalQueryRow struct {
 func (q *Queries) SearchSprintsGlobalQuery(ctx context.Context, arg SearchSprintsGlobalQueryParams) ([]SearchSprintsGlobalQueryRow, error) {
 	rows, err := q.db.Query(ctx, searchSprintsGlobalQuery,
 		arg.QueryText,
-		arg.OrgIds,
-		arg.WsIds,
 		arg.ProjIds,
 		arg.FilterOrgID,
 		arg.FilterWsID,
@@ -604,30 +571,18 @@ FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 WHERE t.title ILIKE '%' || $1::text || '%' ESCAPE '\'
-AND (
-    (cardinality($2::uuid[]) > 0 AND w.organization_id = ANY($2::uuid[]))
-    OR (cardinality($3::uuid[]) > 0 AND p.workspace_id = ANY($3::uuid[]))
-    OR (cardinality($4::uuid[]) > 0 AND t.project_id = ANY($4::uuid[]))
-)
-LIMIT $5::integer
+AND p.id = ANY($2::uuid[])
+LIMIT $3::integer
 `
 
 type SearchTaskTitleSuggestionsParams struct {
 	QueryText string      `json:"query_text"`
-	OrgIds    []uuid.UUID `json:"org_ids"`
-	WsIds     []uuid.UUID `json:"ws_ids"`
 	ProjIds   []uuid.UUID `json:"proj_ids"`
 	LimitVal  int32       `json:"limit_val"`
 }
 
 func (q *Queries) SearchTaskTitleSuggestions(ctx context.Context, arg SearchTaskTitleSuggestionsParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, searchTaskTitleSuggestions,
-		arg.QueryText,
-		arg.OrgIds,
-		arg.WsIds,
-		arg.ProjIds,
-		arg.LimitVal,
-	)
+	rows, err := q.db.Query(ctx, searchTaskTitleSuggestions, arg.QueryText, arg.ProjIds, arg.LimitVal)
 	if err != nil {
 		return nil, err
 	}
@@ -659,44 +614,38 @@ JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 LEFT JOIN "task_statuses" ts ON t.status_id = ts.id
 LEFT JOIN "sprints" sp ON t.sprint_id = sp.id
-WHERE (
-    (cardinality($1::uuid[]) > 0 AND w.organization_id = ANY($1::uuid[]))
-    OR (cardinality($2::uuid[]) > 0 AND p.workspace_id = ANY($2::uuid[]))
-    OR (cardinality($3::uuid[]) > 0 AND t.project_id = ANY($3::uuid[]))
-)
-AND ($4::uuid IS NULL OR w.organization_id = $4::uuid)
-AND ($5::uuid IS NULL OR p.workspace_id = $5::uuid)
-AND ($6::uuid IS NULL OR t.project_id = $6::uuid)
-AND ($7::text IS NULL OR (
-    t.title ILIKE '%' || $7::text || '%' ESCAPE '\'
-    OR COALESCE(t.description, '') ILIKE '%' || $7::text || '%' ESCAPE '\'
-    OR t.slug ILIKE '%' || $7::text || '%' ESCAPE '\'
+WHERE p.id = ANY($1::uuid[])
+AND ($2::uuid IS NULL OR w.organization_id = $2::uuid)
+AND ($3::uuid IS NULL OR p.workspace_id = $3::uuid)
+AND ($4::uuid IS NULL OR t.project_id = $4::uuid)
+AND ($5::text IS NULL OR (
+    t.title ILIKE '%' || $5::text || '%' ESCAPE '\'
+    OR COALESCE(t.description, '') ILIKE '%' || $5::text || '%' ESCAPE '\'
+    OR t.slug ILIKE '%' || $5::text || '%' ESCAPE '\'
 ))
-AND (cardinality($8::"TaskType"[]) = 0 OR t.type = ANY($8::"TaskType"[]))
-AND (cardinality($9::"TaskPriority"[]) = 0 OR t.priority = ANY($9::"TaskPriority"[]))
-AND (cardinality($10::uuid[]) = 0 OR t.status_id = ANY($10::uuid[]))
-AND (cardinality($11::uuid[]) = 0 OR t.sprint_id = ANY($11::uuid[]))
+AND (cardinality($6::"TaskType"[]) = 0 OR t.type = ANY($6::"TaskType"[]))
+AND (cardinality($7::"TaskPriority"[]) = 0 OR t.priority = ANY($7::"TaskPriority"[]))
+AND (cardinality($8::uuid[]) = 0 OR t.status_id = ANY($8::uuid[]))
+AND (cardinality($9::uuid[]) = 0 OR t.sprint_id = ANY($9::uuid[]))
+AND (cardinality($10::uuid[]) = 0 OR EXISTS (
+    SELECT 1 FROM "task_assignees" ta WHERE ta.task_id = t.id AND ta.user_id = ANY($10::uuid[])
+))
+AND (cardinality($11::uuid[]) = 0 OR EXISTS (
+    SELECT 1 FROM "task_reporters" tr WHERE tr.task_id = t.id AND tr.user_id = ANY($11::uuid[])
+))
 AND (cardinality($12::uuid[]) = 0 OR EXISTS (
-    SELECT 1 FROM "task_assignees" ta WHERE ta.task_id = t.id AND ta.user_id = ANY($12::uuid[])
+    SELECT 1 FROM "task_labels" tl WHERE tl.task_id = t.id AND tl.label_id = ANY($12::uuid[])
 ))
-AND (cardinality($13::uuid[]) = 0 OR EXISTS (
-    SELECT 1 FROM "task_reporters" tr WHERE tr.task_id = t.id AND tr.user_id = ANY($13::uuid[])
-))
-AND (cardinality($14::uuid[]) = 0 OR EXISTS (
-    SELECT 1 FROM "task_labels" tl WHERE tl.task_id = t.id AND tl.label_id = ANY($14::uuid[])
-))
-AND ($15::timestamp IS NULL OR t.due_date >= $15::timestamp)
-AND ($16::timestamp IS NULL OR t.due_date <= $16::timestamp)
-AND ($17::timestamp IS NULL OR t.created_at >= $17::timestamp)
-AND ($18::timestamp IS NULL OR t.created_at <= $18::timestamp)
+AND ($13::timestamp IS NULL OR t.due_date >= $13::timestamp)
+AND ($14::timestamp IS NULL OR t.due_date <= $14::timestamp)
+AND ($15::timestamp IS NULL OR t.created_at >= $15::timestamp)
+AND ($16::timestamp IS NULL OR t.created_at <= $16::timestamp)
 ORDER BY t.updated_at DESC
-LIMIT $20::integer
-OFFSET $19::integer
+LIMIT $18::integer
+OFFSET $17::integer
 `
 
 type SearchTasksAdvancedQueryParams struct {
-	OrgIds       []uuid.UUID      `json:"org_ids"`
-	WsIds        []uuid.UUID      `json:"ws_ids"`
 	ProjIds      []uuid.UUID      `json:"proj_ids"`
 	FilterOrgID  pgtype.UUID      `json:"filter_org_id"`
 	FilterWsID   pgtype.UUID      `json:"filter_ws_id"`
@@ -742,8 +691,6 @@ type SearchTasksAdvancedQueryRow struct {
 
 func (q *Queries) SearchTasksAdvancedQuery(ctx context.Context, arg SearchTasksAdvancedQueryParams) ([]SearchTasksAdvancedQueryRow, error) {
 	rows, err := q.db.Query(ctx, searchTasksAdvancedQuery,
-		arg.OrgIds,
-		arg.WsIds,
 		arg.ProjIds,
 		arg.FilterOrgID,
 		arg.FilterWsID,
@@ -818,23 +765,17 @@ WHERE (
     OR COALESCE(t.description, '') ILIKE '%' || $1::text || '%' ESCAPE '\'
     OR t.slug ILIKE '%' || $1::text || '%' ESCAPE '\'
 )
-AND (
-    (cardinality($2::uuid[]) > 0 AND w.organization_id = ANY($2::uuid[]))
-    OR (cardinality($3::uuid[]) > 0 AND p.workspace_id = ANY($3::uuid[]))
-    OR (cardinality($4::uuid[]) > 0 AND t.project_id = ANY($4::uuid[]))
-)
-AND ($5::uuid IS NULL OR w.organization_id = $5::uuid)
-AND ($6::uuid IS NULL OR p.workspace_id = $6::uuid)
-AND ($7::uuid IS NULL OR t.project_id = $7::uuid)
+AND p.id = ANY($2::uuid[])
+AND ($3::uuid IS NULL OR w.organization_id = $3::uuid)
+AND ($4::uuid IS NULL OR p.workspace_id = $4::uuid)
+AND ($5::uuid IS NULL OR t.project_id = $5::uuid)
 ORDER BY t.updated_at DESC
-LIMIT $9::integer
-OFFSET $8::integer
+LIMIT $7::integer
+OFFSET $6::integer
 `
 
 type SearchTasksGlobalQueryParams struct {
 	QueryText    string      `json:"query_text"`
-	OrgIds       []uuid.UUID `json:"org_ids"`
-	WsIds        []uuid.UUID `json:"ws_ids"`
 	ProjIds      []uuid.UUID `json:"proj_ids"`
 	FilterOrgID  pgtype.UUID `json:"filter_org_id"`
 	FilterWsID   pgtype.UUID `json:"filter_ws_id"`
@@ -866,8 +807,6 @@ type SearchTasksGlobalQueryRow struct {
 func (q *Queries) SearchTasksGlobalQuery(ctx context.Context, arg SearchTasksGlobalQueryParams) ([]SearchTasksGlobalQueryRow, error) {
 	rows, err := q.db.Query(ctx, searchTasksGlobalQuery,
 		arg.QueryText,
-		arg.OrgIds,
-		arg.WsIds,
 		arg.ProjIds,
 		arg.FilterOrgID,
 		arg.FilterWsID,

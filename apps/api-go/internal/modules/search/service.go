@@ -89,7 +89,7 @@ func (s *service) collectGlobalResults(
 
 	if entityType == "all" || entityType == "tasks" {
 		rows, err := s.repo.SearchTasksGlobal(ctx, sqlc.SearchTasksGlobalQueryParams{
-			QueryText: escaped, OrgIds: scopes.OrganizationIDs, WsIds: scopes.WorkspaceIDs, ProjIds: scopes.ProjectIDs,
+			QueryText: escaped, ProjIds: scopes.ProjectIDs,
 			FilterOrgID: filterOrg, FilterWsID: filterWs, FilterProjID: filterProj, LimitVal: limit, OffsetVal: offset,
 		})
 		if err != nil {
@@ -100,7 +100,7 @@ func (s *service) collectGlobalResults(
 
 	if entityType == "all" || entityType == "projects" {
 		rows, err := s.repo.SearchProjectsGlobal(ctx, sqlc.SearchProjectsGlobalQueryParams{
-			QueryText: escaped, OrgIds: scopes.OrganizationIDs, WsIds: scopes.WorkspaceIDs, ProjIds: scopes.ProjectIDs,
+			QueryText: escaped, ProjIds: scopes.ProjectIDs,
 			FilterOrgID: filterOrg, FilterWsID: filterWs, FilterProjID: filterProj, LimitVal: limit, OffsetVal: offset,
 		})
 		if err != nil {
@@ -122,7 +122,7 @@ func (s *service) collectGlobalResults(
 
 	if entityType == "all" || entityType == "comments" {
 		rows, err := s.repo.SearchCommentsGlobal(ctx, sqlc.SearchCommentsGlobalQueryParams{
-			QueryText: escaped, OrgIds: scopes.OrganizationIDs, WsIds: scopes.WorkspaceIDs, ProjIds: scopes.ProjectIDs,
+			QueryText: escaped, ProjIds: scopes.ProjectIDs,
 			FilterOrgID: filterOrg, FilterWsID: filterWs, FilterProjID: filterProj, LimitVal: limit, OffsetVal: offset,
 		})
 		if err != nil {
@@ -133,7 +133,7 @@ func (s *service) collectGlobalResults(
 
 	if entityType == "all" || entityType == "attachments" {
 		rows, err := s.repo.SearchAttachmentsGlobal(ctx, sqlc.SearchAttachmentsGlobalQueryParams{
-			QueryText: escaped, OrgIds: scopes.OrganizationIDs, WsIds: scopes.WorkspaceIDs, ProjIds: scopes.ProjectIDs,
+			QueryText: escaped, ProjIds: scopes.ProjectIDs,
 			FilterOrgID: filterOrg, FilterWsID: filterWs, FilterProjID: filterProj, LimitVal: limit, OffsetVal: offset,
 		})
 		if err != nil {
@@ -144,7 +144,7 @@ func (s *service) collectGlobalResults(
 
 	if entityType == "all" || entityType == "sprints" {
 		rows, err := s.repo.SearchSprintsGlobal(ctx, sqlc.SearchSprintsGlobalQueryParams{
-			QueryText: escaped, OrgIds: scopes.OrganizationIDs, WsIds: scopes.WorkspaceIDs, ProjIds: scopes.ProjectIDs,
+			QueryText: escaped, ProjIds: scopes.ProjectIDs,
 			FilterOrgID: filterOrg, FilterWsID: filterWs, FilterProjID: filterProj, LimitVal: limit, OffsetVal: offset,
 		})
 		if err != nil {
@@ -213,13 +213,13 @@ func (s *service) GetSuggestions(ctx context.Context, query string, limit int, u
 	escaped := escapeLikePattern(trimmed)
 	limitVal := clampInt32(limit)
 	titles, err := s.repo.SearchTaskTitleSuggestions(ctx, sqlc.SearchTaskTitleSuggestionsParams{
-		QueryText: escaped, OrgIds: scopes.OrganizationIDs, WsIds: scopes.WorkspaceIDs, ProjIds: scopes.ProjectIDs, LimitVal: limitVal,
+		QueryText: escaped, ProjIds: scopes.ProjectIDs, LimitVal: limitVal,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("task title suggestions: %w", err)
 	}
 	projNames, err := s.repo.SearchProjectNameSuggestions(ctx, sqlc.SearchProjectNameSuggestionsParams{
-		QueryText: escaped, OrgIds: scopes.OrganizationIDs, WsIds: scopes.WorkspaceIDs, ProjIds: scopes.ProjectIDs, LimitVal: limitVal,
+		QueryText: escaped, ProjIds: scopes.ProjectIDs, LimitVal: limitVal,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("project name suggestions: %w", err)

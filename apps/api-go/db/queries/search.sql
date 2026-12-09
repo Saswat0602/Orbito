@@ -5,7 +5,26 @@ SELECT organization_id FROM "organization_members" WHERE user_id = $1;
 SELECT workspace_id FROM "workspace_members" WHERE user_id = $1;
 
 -- name: GetUserAccessibleProjectIDsForSearch :many
-SELECT project_id FROM "project_members" WHERE user_id = $1;
+SELECT p.id
+FROM "projects" p
+JOIN "workspaces" w ON w.id = p.workspace_id
+JOIN "organizations" o ON o.id = w.organization_id
+WHERE NOT p.archive AND NOT w.archive AND NOT o.archive
+  AND (
+      o.owner_id = sqlc.arg(user_id)::uuid
+      OR EXISTS (
+          SELECT 1 FROM "project_members" m
+          WHERE m.project_id = p.id AND m.user_id = sqlc.arg(user_id)::uuid
+      )
+      OR (p.visibility IN ('INTERNAL', 'PUBLIC') AND EXISTS (
+          SELECT 1 FROM "workspace_members" m
+          WHERE m.workspace_id = w.id AND m.user_id = sqlc.arg(user_id)::uuid
+      ))
+      OR (p.visibility = 'PUBLIC' AND EXISTS (
+          SELECT 1 FROM "organization_members" m
+          WHERE m.organization_id = o.id AND m.user_id = sqlc.arg(user_id)::uuid
+      ))
+  );
 
 -- name: SearchTasksGlobalQuery :many
 SELECT
@@ -23,11 +42,7 @@ WHERE (
     OR COALESCE(t.description, '') ILIKE '%' || sqlc.arg(query_text)::text || '%' ESCAPE '\'
     OR t.slug ILIKE '%' || sqlc.arg(query_text)::text || '%' ESCAPE '\'
 )
-AND (
-    (cardinality(sqlc.arg(org_ids)::uuid[]) > 0 AND w.organization_id = ANY(sqlc.arg(org_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(ws_ids)::uuid[]) > 0 AND p.workspace_id = ANY(sqlc.arg(ws_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(proj_ids)::uuid[]) > 0 AND t.project_id = ANY(sqlc.arg(proj_ids)::uuid[]))
-)
+AND p.id = ANY(sqlc.arg(proj_ids)::uuid[])
 AND (sqlc.narg(filter_org_id)::uuid IS NULL OR w.organization_id = sqlc.narg(filter_org_id)::uuid)
 AND (sqlc.narg(filter_ws_id)::uuid IS NULL OR p.workspace_id = sqlc.narg(filter_ws_id)::uuid)
 AND (sqlc.narg(filter_proj_id)::uuid IS NULL OR t.project_id = sqlc.narg(filter_proj_id)::uuid)
@@ -46,11 +61,7 @@ WHERE (
     OR COALESCE(p.description, '') ILIKE '%' || sqlc.arg(query_text)::text || '%' ESCAPE '\'
     OR p.slug ILIKE '%' || sqlc.arg(query_text)::text || '%' ESCAPE '\'
 )
-AND (
-    (cardinality(sqlc.arg(org_ids)::uuid[]) > 0 AND w.organization_id = ANY(sqlc.arg(org_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(ws_ids)::uuid[]) > 0 AND p.workspace_id = ANY(sqlc.arg(ws_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(proj_ids)::uuid[]) > 0 AND p.id = ANY(sqlc.arg(proj_ids)::uuid[]))
-)
+AND p.id = ANY(sqlc.arg(proj_ids)::uuid[])
 AND (sqlc.narg(filter_org_id)::uuid IS NULL OR w.organization_id = sqlc.narg(filter_org_id)::uuid)
 AND (sqlc.narg(filter_ws_id)::uuid IS NULL OR p.workspace_id = sqlc.narg(filter_ws_id)::uuid)
 AND (sqlc.narg(filter_proj_id)::uuid IS NULL OR p.id = sqlc.narg(filter_proj_id)::uuid)
@@ -93,11 +104,7 @@ JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 JOIN "users" u ON tc.author_id = u.id
 WHERE tc.content ILIKE '%' || sqlc.arg(query_text)::text || '%' ESCAPE '\'
-AND (
-    (cardinality(sqlc.arg(org_ids)::uuid[]) > 0 AND w.organization_id = ANY(sqlc.arg(org_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(ws_ids)::uuid[]) > 0 AND p.workspace_id = ANY(sqlc.arg(ws_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(proj_ids)::uuid[]) > 0 AND t.project_id = ANY(sqlc.arg(proj_ids)::uuid[]))
-)
+AND p.id = ANY(sqlc.arg(proj_ids)::uuid[])
 AND (sqlc.narg(filter_org_id)::uuid IS NULL OR w.organization_id = sqlc.narg(filter_org_id)::uuid)
 AND (sqlc.narg(filter_ws_id)::uuid IS NULL OR p.workspace_id = sqlc.narg(filter_ws_id)::uuid)
 AND (sqlc.narg(filter_proj_id)::uuid IS NULL OR t.project_id = sqlc.narg(filter_proj_id)::uuid)
@@ -116,11 +123,7 @@ JOIN "tasks" t ON ta.task_id = t.id
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 WHERE ta.file_name ILIKE '%' || sqlc.arg(query_text)::text || '%' ESCAPE '\'
-AND (
-    (cardinality(sqlc.arg(org_ids)::uuid[]) > 0 AND w.organization_id = ANY(sqlc.arg(org_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(ws_ids)::uuid[]) > 0 AND p.workspace_id = ANY(sqlc.arg(ws_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(proj_ids)::uuid[]) > 0 AND t.project_id = ANY(sqlc.arg(proj_ids)::uuid[]))
-)
+AND p.id = ANY(sqlc.arg(proj_ids)::uuid[])
 AND (sqlc.narg(filter_org_id)::uuid IS NULL OR w.organization_id = sqlc.narg(filter_org_id)::uuid)
 AND (sqlc.narg(filter_ws_id)::uuid IS NULL OR p.workspace_id = sqlc.narg(filter_ws_id)::uuid)
 AND (sqlc.narg(filter_proj_id)::uuid IS NULL OR t.project_id = sqlc.narg(filter_proj_id)::uuid)
@@ -140,11 +143,7 @@ WHERE (
     s.name ILIKE '%' || sqlc.arg(query_text)::text || '%' ESCAPE '\'
     OR COALESCE(s.goal, '') ILIKE '%' || sqlc.arg(query_text)::text || '%' ESCAPE '\'
 )
-AND (
-    (cardinality(sqlc.arg(org_ids)::uuid[]) > 0 AND w.organization_id = ANY(sqlc.arg(org_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(ws_ids)::uuid[]) > 0 AND p.workspace_id = ANY(sqlc.arg(ws_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(proj_ids)::uuid[]) > 0 AND s.project_id = ANY(sqlc.arg(proj_ids)::uuid[]))
-)
+AND p.id = ANY(sqlc.arg(proj_ids)::uuid[])
 AND (sqlc.narg(filter_org_id)::uuid IS NULL OR w.organization_id = sqlc.narg(filter_org_id)::uuid)
 AND (sqlc.narg(filter_ws_id)::uuid IS NULL OR p.workspace_id = sqlc.narg(filter_ws_id)::uuid)
 AND (sqlc.narg(filter_proj_id)::uuid IS NULL OR s.project_id = sqlc.narg(filter_proj_id)::uuid)
@@ -157,11 +156,7 @@ SELECT COUNT(*)::bigint
 FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
-WHERE (
-    (cardinality(sqlc.arg(org_ids)::uuid[]) > 0 AND w.organization_id = ANY(sqlc.arg(org_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(ws_ids)::uuid[]) > 0 AND p.workspace_id = ANY(sqlc.arg(ws_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(proj_ids)::uuid[]) > 0 AND t.project_id = ANY(sqlc.arg(proj_ids)::uuid[]))
-)
+WHERE p.id = ANY(sqlc.arg(proj_ids)::uuid[])
 AND (sqlc.narg(filter_org_id)::uuid IS NULL OR w.organization_id = sqlc.narg(filter_org_id)::uuid)
 AND (sqlc.narg(filter_ws_id)::uuid IS NULL OR p.workspace_id = sqlc.narg(filter_ws_id)::uuid)
 AND (sqlc.narg(filter_proj_id)::uuid IS NULL OR t.project_id = sqlc.narg(filter_proj_id)::uuid)
@@ -201,11 +196,7 @@ JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 LEFT JOIN "task_statuses" ts ON t.status_id = ts.id
 LEFT JOIN "sprints" sp ON t.sprint_id = sp.id
-WHERE (
-    (cardinality(sqlc.arg(org_ids)::uuid[]) > 0 AND w.organization_id = ANY(sqlc.arg(org_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(ws_ids)::uuid[]) > 0 AND p.workspace_id = ANY(sqlc.arg(ws_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(proj_ids)::uuid[]) > 0 AND t.project_id = ANY(sqlc.arg(proj_ids)::uuid[]))
-)
+WHERE p.id = ANY(sqlc.arg(proj_ids)::uuid[])
 AND (sqlc.narg(filter_org_id)::uuid IS NULL OR w.organization_id = sqlc.narg(filter_org_id)::uuid)
 AND (sqlc.narg(filter_ws_id)::uuid IS NULL OR p.workspace_id = sqlc.narg(filter_ws_id)::uuid)
 AND (sqlc.narg(filter_proj_id)::uuid IS NULL OR t.project_id = sqlc.narg(filter_proj_id)::uuid)
@@ -241,11 +232,7 @@ FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 WHERE t.title ILIKE '%' || sqlc.arg(query_text)::text || '%' ESCAPE '\'
-AND (
-    (cardinality(sqlc.arg(org_ids)::uuid[]) > 0 AND w.organization_id = ANY(sqlc.arg(org_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(ws_ids)::uuid[]) > 0 AND p.workspace_id = ANY(sqlc.arg(ws_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(proj_ids)::uuid[]) > 0 AND t.project_id = ANY(sqlc.arg(proj_ids)::uuid[]))
-)
+AND p.id = ANY(sqlc.arg(proj_ids)::uuid[])
 LIMIT sqlc.arg(limit_val)::integer;
 
 -- name: SearchProjectNameSuggestions :many
@@ -253,9 +240,5 @@ SELECT p.name
 FROM "projects" p
 JOIN "workspaces" w ON p.workspace_id = w.id
 WHERE p.name ILIKE '%' || sqlc.arg(query_text)::text || '%' ESCAPE '\'
-AND (
-    (cardinality(sqlc.arg(org_ids)::uuid[]) > 0 AND w.organization_id = ANY(sqlc.arg(org_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(ws_ids)::uuid[]) > 0 AND p.workspace_id = ANY(sqlc.arg(ws_ids)::uuid[]))
-    OR (cardinality(sqlc.arg(proj_ids)::uuid[]) > 0 AND p.id = ANY(sqlc.arg(proj_ids)::uuid[]))
-)
+AND p.id = ANY(sqlc.arg(proj_ids)::uuid[])
 LIMIT sqlc.arg(limit_val)::integer;

@@ -75,7 +75,7 @@ func buildAdvancedParams(
 
 	return advancedParamPair{
 		count: sqlc.CountTasksAdvancedQueryParams{
-			OrgIds: scopes.OrganizationIDs, WsIds: scopes.WorkspaceIDs, ProjIds: scopes.ProjectIDs,
+			ProjIds:     scopes.ProjectIDs,
 			FilterOrgID: filterOrg, FilterWsID: filterWs, FilterProjID: filterProj,
 			QueryText: qText, TaskTypes: taskTypes, Priorities: priorities,
 			StatusIds: statuses, SprintIds: sprints, AssigneeIds: assignees,
@@ -83,7 +83,7 @@ func buildAdvancedParams(
 			DueFrom: dueFrom, DueTo: dueTo, CreatedFrom: createdFrom, CreatedTo: createdTo,
 		},
 		query: sqlc.SearchTasksAdvancedQueryParams{
-			OrgIds: scopes.OrganizationIDs, WsIds: scopes.WorkspaceIDs, ProjIds: scopes.ProjectIDs,
+			ProjIds:     scopes.ProjectIDs,
 			FilterOrgID: filterOrg, FilterWsID: filterWs, FilterProjID: filterProj,
 			QueryText: qText, TaskTypes: taskTypes, Priorities: priorities,
 			StatusIds: statuses, SprintIds: sprints, AssigneeIds: assignees,
