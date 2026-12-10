@@ -2,6 +2,7 @@ package task_ranks
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -21,16 +22,38 @@ type Repository interface {
 	FindTrueAfterRank(ctx context.Context, scopeType sqlc.ScopeType, scopeID uuid.UUID, viewType sqlc.ViewType, beforeRank float64) (*float64, error)
 	FindTrueBeforeRank(ctx context.Context, scopeType sqlc.ScopeType, scopeID uuid.UUID, viewType sqlc.ViewType, afterRank float64) (*float64, error)
 	UpsertTaskRank(ctx context.Context, taskID uuid.UUID, scopeType sqlc.ScopeType, scopeID uuid.UUID, viewType sqlc.ViewType, rank float64) error
+	RunInScopeTx(ctx context.Context, scopeType sqlc.ScopeType, scopeID uuid.UUID, viewType sqlc.ViewType, fn func(txRepo Repository) error) error
 }
 
 type pgRepository struct {
 	db      *database.DB
 	queries *sqlc.Queries
+	inTx    bool
 }
 
 // NewRepository constructs a PostgreSQL task_ranks repository.
 func NewRepository(db *database.DB) Repository {
 	return &pgRepository{db: db, queries: db.Queries()}
+}
+
+func (r *pgRepository) withQueries(ctx context.Context, fn func(q *sqlc.Queries) error) error {
+	if r.inTx {
+		return fn(r.queries)
+	}
+	return r.db.WithTx(ctx, fn)
+}
+
+func (r *pgRepository) RunInScopeTx(ctx context.Context, scopeType sqlc.ScopeType, scopeID uuid.UUID, viewType sqlc.ViewType, fn func(txRepo Repository) error) error {
+	if r.inTx {
+		return fn(r)
+	}
+	return r.db.WithTx(ctx, func(q *sqlc.Queries) error {
+		lockKey := fmt.Sprintf("task_ranks:%s:%s:%s", scopeType, scopeID.String(), viewType)
+		if err := q.AcquireTaskRankScopeLock(ctx, lockKey); err != nil {
+			return err
+		}
+		return fn(&pgRepository{db: r.db, queries: q, inTx: true})
+	})
 }
 
 func (r *pgRepository) ListIDsForRebalance(ctx context.Context, scopeType sqlc.ScopeType, scopeID uuid.UUID, viewType sqlc.ViewType) ([]uuid.UUID, error) {
@@ -42,7 +65,7 @@ func (r *pgRepository) ListIDsForRebalance(ctx context.Context, scopeType sqlc.S
 }
 
 func (r *pgRepository) RebalanceRowsTx(ctx context.Context, ids []uuid.UUID) error {
-	return r.db.WithTx(ctx, func(q *sqlc.Queries) error {
+	return r.withQueries(ctx, func(q *sqlc.Queries) error {
 		for idx, id := range ids {
 			if err := q.UpdateTaskRankValueByID(ctx, sqlc.UpdateTaskRankValueByIDParams{
 				ID:   id,
@@ -90,7 +113,7 @@ func (r *pgRepository) GetMaxRankSingleScope(ctx context.Context, scopeType sqlc
 }
 
 func (r *pgRepository) InsertRanksSkipConflictTx(ctx context.Context, params []sqlc.InsertTaskRankSkipConflictParams) error {
-	return r.db.WithTx(ctx, func(q *sqlc.Queries) error {
+	return r.withQueries(ctx, func(q *sqlc.Queries) error {
 		for _, item := range params {
 			if err := q.InsertTaskRankSkipConflict(ctx, item); err != nil {
 				return err

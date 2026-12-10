@@ -519,6 +519,21 @@ func validateTaskParentChange(ctx context.Context, q *sqlc.Queries, projectID, t
 
 func (r *pgRepository) UpdateTaskTx(ctx context.Context, params sqlc.UpdateTaskCoreByIDParams, parentTaskRaw *string, assigneeIDs, reporterIDs *[]uuid.UUID) error {
 	return r.db.WithTx(ctx, func(q *sqlc.Queries) error {
+		if params.ExpectedVersion.Valid {
+			currentVersion, lockErr := q.LockTaskVersionForUpdate(ctx, sqlc.LockTaskVersionForUpdateParams{
+				ID:        params.ID,
+				ProjectID: params.ProjectID,
+			})
+			if lockErr != nil {
+				if errors.Is(lockErr, pgx.ErrNoRows) {
+					return apperror.NotFound("Task not found")
+				}
+				return lockErr
+			}
+			if currentVersion != params.ExpectedVersion.Int32 {
+				return apperror.Conflict(fmt.Sprintf("Task was modified concurrently (expected version %d, latest %d). Reload and retry.", params.ExpectedVersion.Int32, currentVersion))
+			}
+		}
 		if !params.ClearParentTaskID && parentTaskRaw != nil && *parentTaskRaw != "" {
 			parent, err := validateTaskParentChange(ctx, q, params.ProjectID, params.ID, parentTaskRaw)
 			if err != nil {
@@ -540,9 +555,15 @@ func (r *pgRepository) UpdateTaskTx(ctx context.Context, params sqlc.UpdateTaskC
 		if err := validateTaskParticipants(ctx, q, []uuid.UUID{params.ProjectID}, changedTaskParticipants(assigneeIDs, reporterIDs)); err != nil {
 			return err
 		}
-		if _, err := q.UpdateTaskCoreByID(ctx, params); err != nil {
-			return err
+	if _, err := q.UpdateTaskCoreByID(ctx, params); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			if params.ExpectedVersion.Valid {
+				return apperror.Conflict("Task was modified concurrently. Reload and retry.")
+			}
+			return apperror.NotFound("Task not found")
 		}
+		return err
+	}
 		if assigneeIDs != nil {
 			if err := q.DeleteTaskAssigneesByTaskID(ctx, params.ID); err != nil {
 				return err
@@ -887,7 +908,31 @@ func (r *pgRepository) FindTasksDynamic(
 		dir = "ASC"
 	}
 	orderCol := "t.created_at " + dir
+	listFromSQL := fromSQL
+	listArgs := append([]any(nil), b.args...)
 	switch q.SortBy {
+	case "rank":
+		rankDir := "ASC"
+		if strings.EqualFold(q.SortOrder, "desc") {
+			rankDir = "DESC"
+		}
+		scopeType := "ORGANIZATION"
+		scopeID := orgID
+		if len(projectIDs) == 1 {
+			scopeType = "PROJECT"
+			scopeID = projectIDs[0]
+		} else if len(workspaceIDs) == 1 {
+			scopeType = "WORKSPACE"
+			scopeID = workspaceIDs[0]
+		}
+		viewType := "BOARD"
+		if strings.EqualFold(q.ViewType, "LIST") || strings.EqualFold(q.ViewType, "GANTT") {
+			viewType = strings.ToUpper(q.ViewType)
+		}
+		listArgs = append(listArgs, scopeType, scopeID, viewType)
+		sIdx, idIdx, vIdx := len(listArgs)-2, len(listArgs)-1, len(listArgs)
+		listFromSQL += fmt.Sprintf(` LEFT JOIN "task_ranks" trk ON trk.task_id = t.id AND trk.scope_type = $%d::"ScopeType" AND trk.scope_id = $%d AND trk.view_type = $%d::"ViewType"`, sIdx, idIdx, vIdx)
+		orderCol = fmt.Sprintf("COALESCE(trk.rank, 999999999) %s, t.task_number ASC", rankDir)
 	case "title":
 		orderCol = "t.title " + dir
 	case "priority":
@@ -904,9 +949,8 @@ func (r *pgRepository) FindTasksDynamic(
 	limit := min(max(1, q.Limit), 100)
 	offset := (page - 1) * limit
 
-	listArgs := append([]any(nil), b.args...)
 	listArgs = append(listArgs, limit, offset)
-	listSQL := fmt.Sprintf("SELECT t.id %s WHERE %s ORDER BY %s LIMIT $%d OFFSET $%d", fromSQL, whereSQL, orderCol, len(listArgs)-1, len(listArgs))
+	listSQL := fmt.Sprintf("SELECT t.id %s WHERE %s ORDER BY %s LIMIT $%d OFFSET $%d", listFromSQL, whereSQL, orderCol, len(listArgs)-1, len(listArgs))
 	rows, err := pool.Query(ctx, listSQL, listArgs...)
 	if err != nil {
 		return nil, 0, FilterCountsResponse{}, err
@@ -1077,7 +1121,7 @@ func (r *pgRepository) QueryColumnTasks(ctx context.Context, projectID, statusID
 			AND trk.scope_id = %s
 			AND trk.view_type = 'BOARD'::"ViewType"
 		WHERE %s
-		ORDER BY trk.rank DESC NULLS LAST, t.created_at DESC
+		ORDER BY trk.rank ASC NULLS LAST, t.created_at DESC
 		LIMIT %s OFFSET %s`, pRef, whereSQL, lRef, oRef), b.args...)
 	if err != nil {
 		return nil, 0, err

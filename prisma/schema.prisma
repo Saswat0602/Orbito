@@ -333,6 +333,7 @@ model Task {
   updatedBy         String?      @map("updated_by_id") @db.Uuid
   createdAt         DateTime     @default(now()) @map("created_at")
   updatedAt         DateTime     @updatedAt @map("updated_at")
+  version           Int          @default(1)
   isArchived        Boolean      @default(false) @map("is_archived")
   archivedBy        String?      @map("archived_by") @db.Uuid
   // Inbox Integration

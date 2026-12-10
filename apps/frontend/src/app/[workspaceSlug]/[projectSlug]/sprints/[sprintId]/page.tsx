@@ -29,7 +29,7 @@ import type { Task, TaskPriority } from '@orbito/types';
 import { useProjectRbac } from '@/lib/hooks/useScopedRbac';
 import { useGetProjectBySlugQuery } from '@/lib/store/api/projectsApi';
 import { useGetSprintQuery } from '@/lib/store/api/sprintsApi';
-import { useGetTasksQuery } from '@/lib/store/api/tasksApi';
+import { useGetTasksQuery, useGetTaskStatusesByProjectQuery } from '@/lib/store/api/tasksApi';
 import { useAppDispatch } from '@/lib/store/hooks';
 import { setTaskDrawerId } from '@/lib/store/slices/uiSlice';
 import {
@@ -88,6 +88,11 @@ export default function DedicatedSprintBoardPage() {
 
   const { data: allProjectTasks = [], isLoading: isTasksLoading } = useGetTasksQuery(
     project?.id ? { projectId: project.id } : undefined,
+    { skip: !project?.id }
+  );
+
+  const { data: projectStatuses = [] } = useGetTaskStatusesByProjectQuery(
+    project?.id || '',
     { skip: !project?.id }
   );
 
@@ -445,6 +450,7 @@ export default function DedicatedSprintBoardPage() {
             <KanbanBoard
               tasks={filteredTasks}
               projectId={project.id}
+              statuses={projectStatuses}
               canEdit={canEdit}
               onAddTask={canEdit ? (category) => handleOpenCreateTask(category) : undefined}
             />

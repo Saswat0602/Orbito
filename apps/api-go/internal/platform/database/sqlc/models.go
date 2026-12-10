@@ -1718,6 +1718,7 @@ type Task struct {
 	JiraIssueID       pgtype.Text      `json:"jira_issue_id"`
 	IsRecurring       bool             `json:"is_recurring"`
 	RecurringTaskID   pgtype.UUID      `json:"recurring_task_id"`
+	Version           int32            `json:"version"`
 }
 
 type TaskAssignee struct {

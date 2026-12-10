@@ -172,3 +172,4 @@ func (m *memoryAuthRepo) RevokeAllUserSessionsByUserID(_ context.Context, userID
 	}
 	return nil
 }
+

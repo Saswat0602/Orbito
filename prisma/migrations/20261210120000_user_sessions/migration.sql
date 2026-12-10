@@ -24,3 +24,4 @@ CREATE INDEX "user_sessions_refresh_token_hash_idx" ON "user_sessions"("refresh_
 
 -- AddForeignKey
 ALTER TABLE "user_sessions" ADD CONSTRAINT "user_sessions_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+

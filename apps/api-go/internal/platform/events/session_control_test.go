@@ -102,3 +102,4 @@ func TestGateway_DisconnectSessionAcrossDevices(t *testing.T) {
 	assert.Contains(t, readWSMsg(t, cRetry), `"error"`)
 	require.Equal(t, "41/events", readWSMsg(t, cRetry))
 }
+

@@ -235,3 +235,4 @@ func TestMultiDeviceSessionsAndCrossDeviceRevocation(t *testing.T) {
 	assert.Contains(t, hook.users, user.ID.String())
 	hook.mu.Unlock()
 }
+

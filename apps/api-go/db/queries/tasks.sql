@@ -146,6 +146,7 @@ SELECT
     sp.name AS sprint_name, sp.slug AS sprint_slug, sp.status AS sprint_status, sp.start_date AS sprint_start_date, sp.end_date AS sprint_end_date,
     pt.title AS parent_title, pt.slug AS parent_slug, pt.type AS parent_type,
     cu.first_name AS creator_first_name, cu.last_name AS creator_last_name,
+    tr.rank AS board_rank,
     (SELECT COUNT(*) FROM "tasks" ct WHERE ct.parent_task_id = t.id AND ct.project_id = t.project_id) AS child_task_count,
     (SELECT COUNT(*) FROM "task_comments" tc WHERE tc.task_id = t.id) AS comment_count,
     (SELECT COUNT(*) FROM "task_attachments" tat WHERE tat.task_id = t.id) AS attachment_count,
@@ -159,6 +160,7 @@ JOIN "task_statuses" ts ON t.status_id = ts.id
 LEFT JOIN "sprints" sp ON t.sprint_id = sp.id AND t.project_id = sp.project_id
 LEFT JOIN "tasks" pt ON t.parent_task_id = pt.id AND t.project_id = pt.project_id
 LEFT JOIN "users" cu ON t.created_by_id = cu.id
+LEFT JOIN "task_ranks" tr ON tr.task_id = t.id AND tr.scope_type = 'PROJECT'::"ScopeType" AND tr.scope_id = t.project_id AND tr.view_type = 'BOARD'::"ViewType"
 WHERE t.id = $1;
 
 -- name: ListTaskAssigneesBatch :many
@@ -233,6 +235,12 @@ JOIN "task_statuses" ts ON ts.workflow_id = p.workflow_id
 WHERE p.id = sqlc.arg(project_id) AND ts.id = sqlc.arg(status_id) AND ts.deleted_at IS NULL
 FOR SHARE OF p, ts;
 
+-- name: LockTaskVersionForUpdate :one
+SELECT version
+FROM "tasks"
+WHERE id = $1 AND project_id = $2
+FOR UPDATE;
+
 -- name: UpdateTaskCoreByID :one
 UPDATE "tasks"
 SET
@@ -252,8 +260,11 @@ SET
     parent_task_id = CASE WHEN sqlc.arg(clear_parent_task_id)::boolean THEN NULL ELSE COALESCE(sqlc.narg(parent_task_id), parent_task_id) END,
     allow_email_replies = COALESCE(sqlc.narg(allow_email_replies), allow_email_replies),
     updated_by_id = sqlc.narg(updated_by_id),
+    version = version + 1,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = sqlc.arg(id) AND project_id = sqlc.arg(project_id)
+WHERE id = sqlc.arg(id)
+  AND project_id = sqlc.arg(project_id)
+  AND (sqlc.narg(expected_version)::integer IS NULL OR version = sqlc.narg(expected_version)::integer)
 RETURNING id;
 
 -- name: DeleteTaskByID :execrows

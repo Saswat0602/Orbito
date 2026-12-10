@@ -12,6 +12,7 @@ import (
 )
 
 type Querier interface {
+	AcquireTaskRankScopeLock(ctx context.Context, lockKey string) error
 	ActivatePlanningSprintsForCron(ctx context.Context, startDate pgtype.Timestamp) (int64, error)
 	AddOrganizationMember(ctx context.Context, arg AddOrganizationMemberParams) error
 	AdminClearUsersDefaultOrg(ctx context.Context, orgID pgtype.UUID) error
@@ -500,6 +501,7 @@ type Querier interface {
 	LockProjectForTaskWrite(ctx context.Context, id uuid.UUID) (LockProjectForTaskWriteRow, error)
 	LockRecurringTaskForCron(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LockSprintForTaskAssignment(ctx context.Context, arg LockSprintForTaskAssignmentParams) (uuid.UUID, error)
+	LockTaskVersionForUpdate(ctx context.Context, arg LockTaskVersionForUpdateParams) (int32, error)
 	MarkAllNotificationsAsRead(ctx context.Context, arg MarkAllNotificationsAsReadParams) (int64, error)
 	MarkCommentSentAsEmail(ctx context.Context, arg MarkCommentSentAsEmailParams) error
 	MarkInboxMessageConverted(ctx context.Context, arg MarkInboxMessageConvertedParams) error

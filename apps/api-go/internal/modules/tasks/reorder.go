@@ -10,6 +10,16 @@ import (
 	"github.com/orbito/api-go/internal/shared/apperror"
 )
 
+// ReorderEventEmitter broadcasts task reorder updates to connected collaborators.
+type ReorderEventEmitter interface {
+	EmitTaskReordered(projectID string, payload any)
+}
+
+// RankReader resolves the persisted numeric rank after reordering.
+type RankReader interface {
+	GetCurrentRank(ctx context.Context, taskID uuid.UUID, scopeType sqlc.ScopeType, scopeID uuid.UUID, viewType sqlc.ViewType) (*float64, error)
+}
+
 func (s *service) ReorderTask(ctx context.Context, taskIDOrSlug string, req task_ranks.ReorderRequest, userID uuid.UUID, isSuperAdmin bool) error {
 	if s.rankSvc == nil || s.repo == nil {
 		return apperror.Internal("Task ordering is unavailable")
@@ -43,7 +53,28 @@ func (s *service) ReorderTask(ctx context.Context, taskIDOrSlug string, req task
 		id := row.ID.String()
 		*neighbor = &id
 	}
-	return s.rankSvc.Reorder(ctx, task.ID, req)
+	if err := s.rankSvc.Reorder(ctx, task.ID, req); err != nil {
+		return err
+	}
+	if s.emitter != nil {
+		if ext, ok := s.emitter.(ReorderEventEmitter); ok {
+			var newRank *float64
+			if rr, okReader := s.rankSvc.(RankReader); okReader {
+				newRank, _ = rr.GetCurrentRank(ctx, task.ID, scope, scopeID, sqlc.ViewType(req.ViewType))
+			}
+			ext.EmitTaskReordered(task.ProjectID.String(), map[string]any{
+				"taskId":       task.ID.String(),
+				"projectId":    task.ProjectID.String(),
+				"scopeType":    req.ScopeType,
+				"scopeId":      req.ScopeID,
+				"viewType":     req.ViewType,
+				"afterTaskId":  req.AfterTaskID,
+				"beforeTaskId": req.BeforeTaskID,
+				"rank":         newRank,
+			})
+		}
+	}
+	return nil
 }
 
 func taskInRankScope(task *sqlc.GetTaskAccessDetailsRow, scope sqlc.ScopeType, id uuid.UUID) bool {

@@ -503,6 +503,9 @@ func (s *service) Update(ctx context.Context, idOrSlug string, req UpdateTaskReq
 		ProjectID:   taskRow.ProjectID,
 		UpdatedByID: pgtype.UUID{Bytes: userID, Valid: true},
 	}
+	if req.ExpectedVersion != nil {
+		params.ExpectedVersion = pgtype.Int4{Int32: *req.ExpectedVersion, Valid: true}
+	}
 
 	if req.Title != nil {
 		params.Title = pgtype.Text{String: sanitize.Text(*req.Title), Valid: true}

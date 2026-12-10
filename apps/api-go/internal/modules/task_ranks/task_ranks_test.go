@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -17,6 +19,7 @@ import (
 )
 
 type mockRepo struct {
+	mu         sync.Mutex
 	ranks      map[uuid.UUID]float64
 	rebalanced bool
 	maxRank    float64
@@ -28,11 +31,23 @@ func newMockRepo() *mockRepo {
 	}
 }
 
+func (m *mockRepo) RunInScopeTx(_ context.Context, _ sqlc.ScopeType, _ uuid.UUID, _ sqlc.ViewType, fn func(txRepo Repository) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return fn(m)
+}
+
 func (m *mockRepo) ListIDsForRebalance(_ context.Context, _ sqlc.ScopeType, _ uuid.UUID, _ sqlc.ViewType) ([]uuid.UUID, error) {
 	ids := make([]uuid.UUID, 0, len(m.ranks))
 	for id := range m.ranks {
 		ids = append(ids, id)
 	}
+	sort.Slice(ids, func(i, j int) bool {
+		if m.ranks[ids[i]] == m.ranks[ids[j]] {
+			return ids[i].String() < ids[j].String()
+		}
+		return m.ranks[ids[i]] < m.ranks[ids[j]]
+	})
 	return ids, nil
 }
 
@@ -63,12 +78,26 @@ func (m *mockRepo) GetTaskRank(_ context.Context, taskID uuid.UUID, _ sqlc.Scope
 	return nil, nil
 }
 
-func (m *mockRepo) FindTrueAfterRank(_ context.Context, _ sqlc.ScopeType, _ uuid.UUID, _ sqlc.ViewType, _ float64) (*float64, error) {
-	return nil, nil
+func (m *mockRepo) FindTrueAfterRank(_ context.Context, _ sqlc.ScopeType, _ uuid.UUID, _ sqlc.ViewType, beforeRank float64) (*float64, error) {
+	var best *float64
+	for _, r := range m.ranks {
+		if r < beforeRank && (best == nil || r > *best) {
+			v := r
+			best = &v
+		}
+	}
+	return best, nil
 }
 
-func (m *mockRepo) FindTrueBeforeRank(_ context.Context, _ sqlc.ScopeType, _ uuid.UUID, _ sqlc.ViewType, _ float64) (*float64, error) {
-	return nil, nil
+func (m *mockRepo) FindTrueBeforeRank(_ context.Context, _ sqlc.ScopeType, _ uuid.UUID, _ sqlc.ViewType, afterRank float64) (*float64, error) {
+	var best *float64
+	for _, r := range m.ranks {
+		if r > afterRank && (best == nil || r < *best) {
+			v := r
+			best = &v
+		}
+	}
+	return best, nil
 }
 
 func (m *mockRepo) UpsertTaskRank(_ context.Context, taskID uuid.UUID, _ sqlc.ScopeType, _ uuid.UUID, _ sqlc.ViewType, rank float64) error {
@@ -144,4 +173,65 @@ func TestTaskRanksHandler_Routes(t *testing.T) {
 	router.ServeHTTP(denied, rankReq)
 	assert.Equal(t, http.StatusForbidden, denied.Code)
 	assert.Contains(t, denied.Body.String(), "Ordering denied by task service")
+}
+
+func TestReorder_ConcurrentAndConflict(t *testing.T) {
+	repo := newMockRepo()
+	svc := NewService(repo)
+	ctx := context.Background()
+	scopeID := uuid.New()
+
+	a, b := uuid.New(), uuid.New()
+	repo.ranks[a] = 1.0
+	repo.ranks[b] = 2.0
+
+	// Inverted anchors (afterRank >= beforeRank) must return 409 Conflict instead of corrupting order.
+	aStr, bStr := a.String(), b.String()
+	err := svc.Reorder(ctx, uuid.New(), ReorderRequest{
+		ScopeType:    "PROJECT",
+		ScopeID:      scopeID.String(),
+		ViewType:     "BOARD",
+		AfterTaskID:  &bStr,
+		BeforeTaskID: &aStr,
+	})
+	require.Error(t, err)
+	assert.Equal(t, http.StatusConflict, apperror.Map(err).StatusCode)
+
+	// Concurrent reorders insertion after 'a' must serialize cleanly and produce distinct monotonic ranks.
+	const workers = 12
+	ids := make([]uuid.UUID, workers)
+	for i := range ids {
+		ids[i] = uuid.New()
+	}
+
+	var wg sync.WaitGroup
+	errs := make([]error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			after := a.String()
+			errs[idx] = svc.Reorder(ctx, ids[idx], ReorderRequest{
+				ScopeType:   "PROJECT",
+				ScopeID:     scopeID.String(),
+				ViewType:    "BOARD",
+				AfterTaskID: &after,
+			})
+		}(i)
+	}
+	wg.Wait()
+
+	for _, e := range errs {
+		require.NoError(t, e)
+	}
+
+	seenRanks := make(map[float64]bool)
+	for _, id := range ids {
+		r, ok := repo.ranks[id]
+		require.True(t, ok)
+		assert.False(t, seenRanks[r], "duplicate rank assigned under concurrent reorder: %v", r)
+		seenRanks[r] = true
+		assert.Greater(t, r, repo.ranks[a])
+		assert.Less(t, r, repo.ranks[b])
+	}
 }

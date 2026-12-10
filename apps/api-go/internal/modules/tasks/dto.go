@@ -71,6 +71,7 @@ type UpdateTaskRequest struct {
 	StopRecurrence    *bool                    `json:"stopRecurrence"`
 	RecurrenceConfig  *RecurrenceConfigRequest `json:"recurrenceConfig"`
 	ProjectID         *string                  `json:"projectId" validate:"omitempty,uuid"`
+	ExpectedVersion   *int32                   `json:"expectedVersion,omitempty"`
 }
 
 // UpdateStatusRequest represents PATCH /api/tasks/:id/status.
@@ -409,6 +410,8 @@ type TaskResponse struct {
 	IsArchived        bool                `json:"isArchived"`
 	AllowEmailReplies bool                `json:"allowEmailReplies"`
 	IsRecurring       bool                `json:"isRecurring"`
+	Version           int32               `json:"version"`
+	Rank              *float64            `json:"rank,omitempty"`
 	Project           *ProjectBrief       `json:"project,omitempty"`
 	Status            *StatusBrief        `json:"status,omitempty"`
 	Sprint            *SprintBrief        `json:"sprint,omitempty"`
@@ -597,6 +600,14 @@ func pgTSPtr(ts pgtype.Timestamp) *string {
 func pgInt4Ptr(v pgtype.Int4) *int32 {
 	if v.Valid {
 		return &v.Int32
+	}
+	return nil
+}
+
+func pgFloat8Ptr(v pgtype.Float8) *float64 {
+	if v.Valid {
+		val := v.Float64
+		return &val
 	}
 	return nil
 }

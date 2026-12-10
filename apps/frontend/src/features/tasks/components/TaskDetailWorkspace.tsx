@@ -165,6 +165,7 @@ export function TaskDetailWorkspace({
     data: task,
     isLoading: isTaskLoading,
     isError,
+    refetch: refetchTask,
   } = useGetTaskQuery(taskId, { skip: !taskId });
 
   // Effective Slugs
@@ -226,6 +227,7 @@ export function TaskDetailWorkspace({
   const [isCopiedSlug, setIsCopiedSlug] = useState(false);
   const [isDeleteTaskModalOpen, setIsDeleteTaskModalOpen] = useState(false);
   const [commentToDelete, setCommentToDelete] = useState<string | null>(null);
+  const [conflictMessage, setConflictMessage] = useState<string | null>(null);
 
   const mentionMembers: MentionMember[] = useMemo(() => {
     return workspaceMembers.map((m) => {
@@ -284,10 +286,14 @@ export function TaskDetailWorkspace({
 
   useEffect(() => {
     if (task) {
-      setTitleDraft(task.title || '');
-      setDescriptionDraft(task.description || '');
+      if (!isEditingTitle) {
+        setTitleDraft(task.title || '');
+      }
+      if (!isEditingDescription) {
+        setDescriptionDraft(task.description || '');
+      }
     }
-  }, [task]);
+  }, [task, isEditingTitle, isEditingDescription]);
 
   if (!taskId) return null;
 
@@ -322,6 +328,50 @@ export function TaskDetailWorkspace({
     }
   };
 
+  const applyVersionedTaskUpdate = async (
+    updates: Parameters<typeof updateTask>[0]['updates'],
+    successMsg: string,
+    errorMsg: string
+  ): Promise<boolean> => {
+    if (!task || !canEdit) return false;
+    try {
+      await updateTask({
+        id: task.id,
+        updates: {
+          ...updates,
+          expectedVersion: task.version,
+        },
+      }).unwrap();
+      setConflictMessage(null);
+      if (successMsg) {
+        toast.success(successMsg);
+      }
+      return true;
+    } catch (err: unknown) {
+      const status =
+        err && typeof err === 'object' && 'status' in err
+          ? (err as { status?: unknown }).status
+          : undefined;
+      if (status === 409) {
+        setConflictMessage(
+          'This task was updated by a teammate while you had it open. Reload latest changes before saving.'
+        );
+        toast.error('Concurrent edit conflict — reload latest task state');
+      } else {
+        toast.error(errorMsg);
+      }
+      return false;
+    }
+  };
+
+  const handleReloadLatest = async () => {
+    setConflictMessage(null);
+    setIsEditingTitle(false);
+    setIsEditingDescription(false);
+    await refetchTask();
+    toast.success('Task reloaded to latest version');
+  };
+
   const handleSaveTitle = async () => {
     if (!task || !canEdit) return;
     const trimmed = titleDraft.trim();
@@ -333,29 +383,20 @@ export function TaskDetailWorkspace({
       setIsEditingTitle(false);
       return;
     }
-    try {
-      await updateTask({
-        id: task.id,
-        updates: { title: trimmed },
-      }).unwrap();
+    if (await applyVersionedTaskUpdate({ title: trimmed }, 'Title updated', 'Failed to update title')) {
       setIsEditingTitle(false);
-      toast.success('Title updated');
-    } catch {
-      toast.error('Failed to update title');
     }
   };
 
   const handleSaveDescription = async () => {
-    if (!task || !canEdit) return;
-    try {
-      await updateTask({
-        id: task.id,
-        updates: { description: descriptionDraft.trim() },
-      }).unwrap();
+    if (
+      await applyVersionedTaskUpdate(
+        { description: descriptionDraft.trim() },
+        'Description updated',
+        'Failed to update description'
+      )
+    ) {
       setIsEditingDescription(false);
-      toast.success('Description updated');
-    } catch {
-      toast.error('Failed to update description');
     }
   };
 
@@ -370,12 +411,15 @@ export function TaskDetailWorkspace({
       const res = await generateDescription({ title: sourceTitle }).unwrap();
       if (res.description) {
         setDescriptionDraft(res.description);
-        await updateTask({
-          id: task.id,
-          updates: { description: res.description },
-        }).unwrap();
-        setIsEditingDescription(false);
-        toast.success('Description generated & saved with AI');
+        if (
+          await applyVersionedTaskUpdate(
+            { description: res.description },
+            'Description generated & saved with AI',
+            'Failed to save generated description'
+          )
+        ) {
+          setIsEditingDescription(false);
+        }
       }
     } catch {
       toast.error('Failed to generate description. Ensure AI is enabled in settings.');
@@ -383,106 +427,55 @@ export function TaskDetailWorkspace({
   };
 
   const handleStatusChange = async (newStatusId: string) => {
-    if (!task || !canEdit) return;
-    try {
-      await updateTask({
-        id: task.id,
-        updates: { statusId: newStatusId },
-      }).unwrap();
-      const matched = projectStatuses.find((s) => s.id === newStatusId);
-      toast.success(`Status updated to ${matched?.name || 'new status'}`);
-    } catch {
-      toast.error('Failed to update status');
-    }
+    const matched = projectStatuses.find((s) => s.id === newStatusId);
+    await applyVersionedTaskUpdate(
+      { statusId: newStatusId },
+      `Status updated to ${matched?.name || 'new status'}`,
+      'Failed to update status'
+    );
   };
 
   const handlePriorityChange = async (newPriority: TaskPriority) => {
-    if (!task || !canEdit) return;
-    try {
-      await updateTask({
-        id: task.id,
-        updates: { priority: newPriority },
-      }).unwrap();
-      toast.success(`Priority updated to ${newPriority}`);
-    } catch {
-      toast.error('Failed to update priority');
-    }
+    await applyVersionedTaskUpdate(
+      { priority: newPriority },
+      `Priority updated to ${newPriority}`,
+      'Failed to update priority'
+    );
   };
 
   const handleTaskTypeChange = async (newType: TaskType) => {
-    if (!task || !canEdit) return;
-    try {
-      await updateTask({
-        id: task.id,
-        updates: { type: newType },
-      }).unwrap();
-      toast.success(`Task type updated to ${TASK_TYPE_CONFIG[newType]?.label || newType}`);
-    } catch {
-      toast.error('Failed to update task type');
-    }
+    await applyVersionedTaskUpdate(
+      { type: newType },
+      `Task type updated to ${TASK_TYPE_CONFIG[newType]?.label || newType}`,
+      'Failed to update task type'
+    );
   };
 
   const handleSprintChange = async (sprintIdValue: string) => {
-    if (!task || !canEdit) return;
-    try {
-      const sprintId = sprintIdValue === 'none' ? null : sprintIdValue;
-      await updateTask({
-        id: task.id,
-        updates: { sprintId },
-      }).unwrap();
-      toast.success(
-        sprintIdValue === 'none'
-          ? 'Moved to Backlog (No sprint)'
-          : 'Sprint assignment updated'
-      );
-    } catch {
-      toast.error('Failed to update sprint assignment');
-    }
+    const sprintId = sprintIdValue === 'none' ? null : sprintIdValue;
+    await applyVersionedTaskUpdate(
+      { sprintId },
+      sprintIdValue === 'none' ? 'Moved to Backlog (No sprint)' : 'Sprint assignment updated',
+      'Failed to update sprint assignment'
+    );
   };
 
   const handleStoryPointsChange = async (points: number | null) => {
-    if (!task || !canEdit) return;
-    try {
-      await updateTask({
-        id: task.id,
-        updates: { storyPoints: points },
-      }).unwrap();
-      toast.success(
-        points === null
-          ? 'Cleared story points'
-          : `Story points set to ${points}`
-      );
-    } catch {
-      toast.error('Failed to update story points');
-    }
+    await applyVersionedTaskUpdate(
+      { storyPoints: points },
+      points === null ? 'Cleared story points' : `Story points set to ${points}`,
+      'Failed to update story points'
+    );
   };
 
   const handleStartDateChange = async (val: string) => {
-    if (!task || !canEdit) return;
-    try {
-      const iso = val ? new Date(val).toISOString() : null;
-      await updateTask({
-        id: task.id,
-        updates: { startDate: iso },
-      }).unwrap();
-      toast.success('Start date updated');
-    } catch {
-      toast.error('Failed to update start date');
-    }
+    const iso = val ? new Date(val).toISOString() : null;
+    await applyVersionedTaskUpdate({ startDate: iso }, 'Start date updated', 'Failed to update start date');
   };
 
   const handleDueDateChange = async (val: string) => {
-    if (!task || !canEdit) return;
-    try {
-      const iso = val ? new Date(val).toISOString() : null;
-      await updateTask({
-        id: task.id,
-        updates: { dueDate: iso },
-      }).unwrap();
-      toast.success('Due date updated');
-    } catch {
-      toast.error('Failed to update due date');
-    }
+    const iso = val ? new Date(val).toISOString() : null;
+    await applyVersionedTaskUpdate({ dueDate: iso }, 'Due date updated', 'Failed to update due date');
   };
 
   const handleAssigneeChange = async (userId: string) => {
@@ -497,16 +490,7 @@ export function TaskDetailWorkspace({
   };
 
   const handleReporterChange = async (userId: string) => {
-    if (!task || !canEdit) return;
-    try {
-      await updateTask({
-        id: task.id,
-        updates: { reporterIds: [userId] },
-      }).unwrap();
-      toast.success('Reporter updated');
-    } catch {
-      toast.error('Failed to update reporter');
-    }
+    await applyVersionedTaskUpdate({ reporterIds: [userId] }, 'Reporter updated', 'Failed to update reporter');
   };
 
   const handleCommentSubmit = async (e: React.FormEvent) => {
@@ -731,6 +715,40 @@ export function TaskDetailWorkspace({
           )}
         </div>
       </div>
+
+      {conflictMessage && (
+        <div
+          role="alert"
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-700/60 bg-amber-950/30 px-4 py-2.5 text-xs text-amber-200 ${
+            mode === 'drawer' ? 'mx-6 mt-4' : ''
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+            <span>{conflictMessage}</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void handleReloadLatest()}
+              className="h-7 px-2.5 text-xs border-amber-600/60 bg-amber-900/40 text-amber-100 hover:bg-amber-900/70"
+            >
+              Reload latest
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setConflictMessage(null)}
+              className="h-7 px-2 text-xs text-amber-300 hover:text-amber-100"
+            >
+              Dismiss
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Main Workspace Layout (2-Column Split) */}
       <div

@@ -204,3 +204,4 @@ func extractHandshakeTokenFromRequest(r *http.Request) string {
 	}
 	return strings.TrimSpace(r.URL.Query().Get("token"))
 }
+

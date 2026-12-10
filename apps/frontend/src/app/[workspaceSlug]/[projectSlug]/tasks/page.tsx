@@ -583,6 +583,7 @@ export default function ProjectTasksPage() {
           <KanbanBoard
             tasks={sortedTasks}
             projectId={project.id}
+            statuses={projectStatuses}
             canEdit={canEdit}
             onAddTask={canEdit ? (category) => handleOpenCreateModal(category) : undefined}
           />

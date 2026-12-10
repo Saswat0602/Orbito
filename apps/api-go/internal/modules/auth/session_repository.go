@@ -118,3 +118,4 @@ func nullableText(val string) pgtype.Text {
 	}
 	return pgtype.Text{String: val, Valid: true}
 }
+

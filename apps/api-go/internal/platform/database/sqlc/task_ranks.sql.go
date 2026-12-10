@@ -12,6 +12,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const acquireTaskRankScopeLock = `-- name: AcquireTaskRankScopeLock :exec
+SELECT pg_advisory_xact_lock(hashtext($1::text))
+`
+
+func (q *Queries) AcquireTaskRankScopeLock(ctx context.Context, lockKey string) error {
+	_, err := q.db.Exec(ctx, acquireTaskRankScopeLock, lockKey)
+	return err
+}
+
 const findTrueAfterRank = `-- name: FindTrueAfterRank :one
 SELECT rank
 FROM "task_ranks"

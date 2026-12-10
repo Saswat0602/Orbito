@@ -54,21 +54,25 @@ func NeedsRebalance(afterRank, beforeRank *float64, newRank float64) bool {
 }
 
 func (s *service) Rebalance(ctx context.Context, scopeType sqlc.ScopeType, scopeID uuid.UUID, viewType sqlc.ViewType) error {
-	ids, err := s.repo.ListIDsForRebalance(ctx, scopeType, scopeID, viewType)
+	return rebalanceWithRepo(ctx, s.repo, scopeType, scopeID, viewType)
+}
+
+func rebalanceWithRepo(ctx context.Context, repo Repository, scopeType sqlc.ScopeType, scopeID uuid.UUID, viewType sqlc.ViewType) error {
+	ids, err := repo.ListIDsForRebalance(ctx, scopeType, scopeID, viewType)
 	if err != nil {
 		return fmt.Errorf("list ranks for rebalance: %w", err)
 	}
 	if len(ids) == 0 {
 		return nil
 	}
-	if err := s.repo.RebalanceRowsTx(ctx, ids); err != nil {
+	if err := repo.RebalanceRowsTx(ctx, ids); err != nil {
 		return fmt.Errorf("rebalance task ranks: %w", err)
 	}
 	return nil
 }
 
-func (s *service) ensureRanksSeeded(ctx context.Context, scopeType sqlc.ScopeType, scopeID uuid.UUID, viewType sqlc.ViewType) error {
-	unrankedIDs, err := s.repo.ListUnrankedTopTasks(ctx, scopeType, scopeID, viewType)
+func ensureRanksSeededWithRepo(ctx context.Context, repo Repository, scopeType sqlc.ScopeType, scopeID uuid.UUID, viewType sqlc.ViewType) error {
+	unrankedIDs, err := repo.ListUnrankedTopTasks(ctx, scopeType, scopeID, viewType)
 	if err != nil {
 		return fmt.Errorf("list unranked tasks: %w", err)
 	}
@@ -76,7 +80,7 @@ func (s *service) ensureRanksSeeded(ctx context.Context, scopeType sqlc.ScopeTyp
 		return nil
 	}
 
-	baseRank, err := s.repo.GetMaxRankSingleScope(ctx, scopeType, scopeID, viewType)
+	baseRank, err := repo.GetMaxRankSingleScope(ctx, scopeType, scopeID, viewType)
 	if err != nil {
 		return fmt.Errorf("get max rank: %w", err)
 	}
@@ -92,7 +96,7 @@ func (s *service) ensureRanksSeeded(ctx context.Context, scopeType sqlc.ScopeTyp
 			Rank:      pgtype.Float8{Float64: baseRank + float64(i+1), Valid: true},
 		})
 	}
-	if err := s.repo.InsertRanksSkipConflictTx(ctx, rows); err != nil {
+	if err := repo.InsertRanksSkipConflictTx(ctx, rows); err != nil {
 		return fmt.Errorf("seed missing task ranks: %w", err)
 	}
 	return nil
@@ -109,28 +113,29 @@ func parseOptionalUUID(raw *string, field string) (*uuid.UUID, error) {
 	return &id, nil
 }
 
-func (s *service) getNeighborRanks(
+func getNeighborRanksWithRepo(
 	ctx context.Context,
+	repo Repository,
 	scopeType sqlc.ScopeType,
 	scopeID uuid.UUID,
 	viewType sqlc.ViewType,
 	afterID, beforeID *uuid.UUID,
 ) (afterRank *float64, beforeRank *float64, err error) {
 	if afterID != nil {
-		afterRank, err = s.repo.GetTaskRank(ctx, *afterID, scopeType, scopeID, viewType)
+		afterRank, err = repo.GetTaskRank(ctx, *afterID, scopeType, scopeID, viewType)
 		if err != nil {
 			return nil, nil, fmt.Errorf("lookup after task rank: %w", err)
 		}
 	}
 	if beforeID != nil {
-		beforeRank, err = s.repo.GetTaskRank(ctx, *beforeID, scopeType, scopeID, viewType)
+		beforeRank, err = repo.GetTaskRank(ctx, *beforeID, scopeType, scopeID, viewType)
 		if err != nil {
 			return nil, nil, fmt.Errorf("lookup before task rank: %w", err)
 		}
 	}
 
 	if beforeRank != nil && afterRank == nil {
-		trueAfter, tErr := s.repo.FindTrueAfterRank(ctx, scopeType, scopeID, viewType, *beforeRank)
+		trueAfter, tErr := repo.FindTrueAfterRank(ctx, scopeType, scopeID, viewType, *beforeRank)
 		if tErr != nil {
 			return nil, nil, fmt.Errorf("find boundary after rank: %w", tErr)
 		}
@@ -138,7 +143,7 @@ func (s *service) getNeighborRanks(
 			afterRank = trueAfter
 		}
 	} else if afterRank != nil && beforeRank == nil {
-		trueBefore, tErr := s.repo.FindTrueBeforeRank(ctx, scopeType, scopeID, viewType, *afterRank)
+		trueBefore, tErr := repo.FindTrueBeforeRank(ctx, scopeType, scopeID, viewType, *afterRank)
 		if tErr != nil {
 			return nil, nil, fmt.Errorf("find boundary before rank: %w", tErr)
 		}
@@ -167,26 +172,36 @@ func (s *service) Reorder(ctx context.Context, taskID uuid.UUID, req ReorderRequ
 	scopeType := sqlc.ScopeType(req.ScopeType)
 	viewType := sqlc.ViewType(req.ViewType)
 
-	if seedErr := s.ensureRanksSeeded(ctx, scopeType, scopeID, viewType); seedErr != nil {
-		return seedErr
-	}
-
-	afterRank, beforeRank, err := s.getNeighborRanks(ctx, scopeType, scopeID, viewType, afterID, beforeID)
-	if err != nil {
-		return err
-	}
-
-	newRank := ComputeRank(afterRank, beforeRank)
-	if err := s.repo.UpsertTaskRank(ctx, taskID, scopeType, scopeID, viewType, newRank); err != nil {
-		return fmt.Errorf("upsert task rank: %w", err)
-	}
-
-	if NeedsRebalance(afterRank, beforeRank, newRank) {
-		if err := s.Rebalance(ctx, scopeType, scopeID, viewType); err != nil {
-			return err
+	return s.repo.RunInScopeTx(ctx, scopeType, scopeID, viewType, func(txRepo Repository) error {
+		if seedErr := ensureRanksSeededWithRepo(ctx, txRepo, scopeType, scopeID, viewType); seedErr != nil {
+			return seedErr
 		}
-	}
-	return nil
+
+		afterRank, beforeRank, rankErr := getNeighborRanksWithRepo(ctx, txRepo, scopeType, scopeID, viewType, afterID, beforeID)
+		if rankErr != nil {
+			return rankErr
+		}
+		if afterRank != nil && beforeRank != nil && *afterRank >= *beforeRank {
+			return apperror.Conflict("Board order changed concurrently; refresh and retry")
+		}
+
+		newRank := ComputeRank(afterRank, beforeRank)
+		if upErr := txRepo.UpsertTaskRank(ctx, taskID, scopeType, scopeID, viewType, newRank); upErr != nil {
+			return fmt.Errorf("upsert task rank: %w", upErr)
+		}
+
+		if NeedsRebalance(afterRank, beforeRank, newRank) {
+			if rebErr := rebalanceWithRepo(ctx, txRepo, scopeType, scopeID, viewType); rebErr != nil {
+				return rebErr
+			}
+		}
+		return nil
+	})
+}
+
+// GetCurrentRank looks up the current persisted float rank for a task inside a scope/view.
+func (s *service) GetCurrentRank(ctx context.Context, taskID uuid.UUID, scopeType sqlc.ScopeType, scopeID uuid.UUID, viewType sqlc.ViewType) (*float64, error) {
+	return s.repo.GetTaskRank(ctx, taskID, scopeType, scopeID, viewType)
 }
 
 // SeedForTasksBatchWithQueries seeds rank rows for one or more newly created tasks inside an active DB transaction.

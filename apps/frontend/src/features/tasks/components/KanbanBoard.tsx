@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -12,18 +12,15 @@ import {
   useSensors,
   DragStartEvent,
   DragEndEvent,
-  DragOverEvent,
 } from '@dnd-kit/core';
 import {
   SortableContext,
   verticalListSortingStrategy,
   useSortable,
 } from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
-import { Plus, MoreHorizontal } from 'lucide-react';
-import type { Task, TaskPriority } from '@orbito/types';
+import { Plus } from 'lucide-react';
+import type { Task, TaskStatus } from '@orbito/types';
 import { TaskCard } from './TaskCard';
-import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
   useUpdateTaskMutation,
@@ -38,6 +35,86 @@ export const KANBAN_COLUMNS = [
   { key: 'DONE', label: 'Done', color: 'border-emerald-500/60 text-emerald-400' },
 ] as const;
 
+type ColumnKey = (typeof KANBAN_COLUMNS)[number]['key'];
+
+function isReviewStatusName(name?: string | null): boolean {
+  return Boolean(name && name.toLowerCase().includes('review'));
+}
+
+function resolveTaskColumnKey(task: Task, hasReviewStatus: boolean): ColumnKey {
+  if (hasReviewStatus && isReviewStatusName(task.status?.name)) {
+    return 'IN_REVIEW';
+  }
+  const cat = task.status?.category;
+  if (cat === 'IN_PROGRESS' || cat === 'DONE') {
+    return cat;
+  }
+  return 'TODO';
+}
+
+function resolveTargetStatus(
+  columnKey: ColumnKey,
+  statuses: TaskStatus[],
+  tasks: Task[],
+  hasReviewStatus: boolean
+): TaskStatus | undefined {
+  if (statuses.length > 0) {
+    if (columnKey === 'IN_REVIEW') {
+      const reviewStatus = statuses.find((s) => isReviewStatusName(s.name));
+      if (reviewStatus) return reviewStatus;
+      return statuses.find((s) => s.category === 'IN_PROGRESS') ?? statuses[0];
+    }
+    if (columnKey === 'TODO') {
+      const exactTodo = statuses.find(
+        (s) => s.category === 'TODO' && s.name.toLowerCase().includes('to do')
+      );
+      if (exactTodo) return exactTodo;
+    }
+    if (columnKey === 'IN_PROGRESS') {
+      const nonReviewInProgress = statuses.find(
+        (s) => s.category === 'IN_PROGRESS' && !isReviewStatusName(s.name)
+      );
+      if (nonReviewInProgress) return nonReviewInProgress;
+    }
+    const matching = statuses.find((s) => s.category === columnKey);
+    if (matching) return matching;
+  }
+
+  const fallbackTask = tasks.find((t) => resolveTaskColumnKey(t, hasReviewStatus) === columnKey);
+  return fallbackTask?.status;
+}
+
+function numericRank(task: Task): number {
+  if (task.rank === undefined || task.rank === null || task.rank === '') {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  const n = Number(task.rank);
+  return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
+}
+
+function sortTasksByBoardRank(items: Task[]): Task[] {
+  return [...items].sort((a, b) => {
+    const ra = numericRank(a);
+    const rb = numericRank(b);
+    if (ra !== rb) return ra - rb;
+    return (a.taskNumber ?? 0) - (b.taskNumber ?? 0);
+  });
+}
+
+function computeOptimisticRank(afterTask: Task | undefined, beforeTask: Task | undefined): number {
+  const afterRank = afterTask && numericRank(afterTask) !== Number.MAX_SAFE_INTEGER ? numericRank(afterTask) : null;
+  const beforeRank = beforeTask && numericRank(beforeTask) !== Number.MAX_SAFE_INTEGER ? numericRank(beforeTask) : null;
+  if (afterRank === null && beforeRank === null) return 1.0;
+  if (afterRank === null && beforeRank !== null) return beforeRank - 1.0;
+  if (afterRank !== null && beforeRank === null) return afterRank + 1.0;
+  return ((afterRank ?? 0) + (beforeRank ?? 0)) / 2.0;
+}
+
+function isHttpConflictError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  return 'status' in err && (err as { status?: unknown }).status === 409;
+}
+
 interface KanbanColumnProps {
   id: string;
   label: string;
@@ -46,7 +123,13 @@ interface KanbanColumnProps {
   onAddTask?: (columnKey: string) => void;
 }
 
-const KanbanColumn = React.memo(function KanbanColumn({ id, label, color, tasks, onAddTask }: KanbanColumnProps) {
+const KanbanColumn = React.memo(function KanbanColumn({
+  id,
+  label,
+  color,
+  tasks,
+  onAddTask,
+}: KanbanColumnProps) {
   const { setNodeRef } = useSortable({
     id,
     data: {
@@ -116,6 +199,7 @@ const KanbanColumn = React.memo(function KanbanColumn({ id, label, color, tasks,
 interface KanbanBoardProps {
   tasks: Task[];
   projectId: string;
+  statuses?: TaskStatus[];
   canEdit?: boolean;
   onAddTask?: (columnKey: string) => void;
 }
@@ -123,10 +207,19 @@ interface KanbanBoardProps {
 export const KanbanBoard = React.memo(function KanbanBoard({
   tasks,
   projectId,
+  statuses = [],
   canEdit = false,
   onAddTask,
 }: KanbanBoardProps) {
   const [activeTask, setActiveTask] = useState<Task | null>(null);
+  const [optimisticTasks, setOptimisticTasks] = useState<Task[]>(tasks);
+  const pendingMovesRef = useRef(0);
+
+  useEffect(() => {
+    if (pendingMovesRef.current === 0) {
+      setOptimisticTasks(tasks);
+    }
+  }, [tasks]);
 
   const [updateTask] = useUpdateTaskMutation();
   const [reorderTask] = useReorderTaskMutation();
@@ -134,38 +227,45 @@ export const KanbanBoard = React.memo(function KanbanBoard({
   const sensors = useSensors(
     useSensor(PointerSensor, {
       activationConstraint: {
-        distance: 5, // 5px movement required before drag begins
+        distance: 5,
       },
     }),
     useSensor(KeyboardSensor)
   );
   const disabledSensors = useSensors();
 
-  // Group tasks by category
+  const hasReviewStatus = useMemo(
+    () =>
+      statuses.some((s) => isReviewStatusName(s.name)) ||
+      optimisticTasks.some((t) => isReviewStatusName(t.status?.name)),
+    [statuses, optimisticTasks]
+  );
+
+  // Group and deterministically sort tasks by Lexorank ascending inside each column
   const columns = useMemo(() => {
-    const map: Record<string, Task[]> = {
+    const map: Record<ColumnKey, Task[]> = {
       TODO: [],
       IN_PROGRESS: [],
       IN_REVIEW: [],
       DONE: [],
     };
 
-    tasks.forEach((t) => {
-      const cat = t.status?.category || 'TODO';
-      if (map[cat]) {
-        map[cat].push(t);
-      } else {
-        map.TODO.push(t);
-      }
+    optimisticTasks.forEach((t) => {
+      const colKey = resolveTaskColumnKey(t, hasReviewStatus);
+      map[colKey].push(t);
+    });
+
+    (Object.keys(map) as ColumnKey[]).forEach((key) => {
+      map[key] = sortTasksByBoardRank(map[key]);
     });
 
     return map;
-  }, [tasks]);
+  }, [optimisticTasks, hasReviewStatus]);
 
   const handleDragStart = (event: DragStartEvent) => {
     if (!canEdit) return;
     const { active } = event;
-    const task = tasks.find((t) => t.id === active.id);
+    const task = optimisticTasks.find((t) => t.id === active.id);
     if (task) {
       setActiveTask(task);
     }
@@ -181,65 +281,106 @@ export const KanbanBoard = React.memo(function KanbanBoard({
 
     if (!over) return;
 
-    const activeId = active.id as string;
-    const overId = over.id as string;
+    const activeId = String(active.id);
+    const overId = String(over.id);
+    if (activeId === overId) return;
 
-    const currentTask = tasks.find((t) => t.id === activeId);
+    const currentTask = optimisticTasks.find((t) => t.id === activeId);
     if (!currentTask) return;
 
-    // Check if dropped onto a column directly or onto another task
-    let targetCategory = '';
-    const isOverColumn = KANBAN_COLUMNS.some((col) => col.key === overId);
+    const sourceColumnKey = resolveTaskColumnKey(currentTask, hasReviewStatus);
+    const overColumnMatch = KANBAN_COLUMNS.find((col) => col.key === overId);
 
-    if (isOverColumn) {
-      targetCategory = overId;
-    } else {
-      const overTask = tasks.find((t) => t.id === overId);
-      if (overTask) {
-        targetCategory = overTask.status?.category || 'TODO';
+    let targetColumnKey: ColumnKey = sourceColumnKey;
+    const overTask = overColumnMatch ? undefined : optimisticTasks.find((t) => t.id === overId);
+    if (overColumnMatch) {
+      targetColumnKey = overColumnMatch.key;
+    } else if (overTask) {
+      targetColumnKey = resolveTaskColumnKey(overTask, hasReviewStatus);
+    }
+
+    const fullTargetList = columns[targetColumnKey] || [];
+    const targetWithoutActive = fullTargetList.filter((t) => t.id !== activeId);
+
+    let insertIndex = targetWithoutActive.length;
+    if (overTask) {
+      const idxWithoutActive = targetWithoutActive.findIndex((t) => t.id === overId);
+      if (idxWithoutActive !== -1) {
+        const sourceIdx = fullTargetList.findIndex((t) => t.id === activeId);
+        const overOriginalIdx = fullTargetList.findIndex((t) => t.id === overId);
+        const movingDownSameColumn =
+          targetColumnKey === sourceColumnKey && sourceIdx !== -1 && sourceIdx < overOriginalIdx;
+        insertIndex = movingDownSameColumn ? idxWithoutActive + 1 : idxWithoutActive;
       }
     }
 
-    const sourceCategory = currentTask.status?.category || 'TODO';
+    const afterTask = insertIndex > 0 ? targetWithoutActive[insertIndex - 1] : undefined;
+    const beforeTask = insertIndex < targetWithoutActive.length ? targetWithoutActive[insertIndex] : undefined;
+    const afterTaskId = afterTask ? afterTask.id : null;
+    const beforeTaskId = beforeTask ? beforeTask.id : null;
 
-    // 1. If moved to a different column/status:
-    if (targetCategory && targetCategory !== sourceCategory) {
-      try {
+    const columnChanged = targetColumnKey !== sourceColumnKey;
+    const targetStatus = columnChanged
+      ? resolveTargetStatus(targetColumnKey, statuses, optimisticTasks, hasReviewStatus)
+      : currentTask.status;
+
+    if (columnChanged && !targetStatus?.id) {
+      toast.error(`No workflow status configured for ${targetColumnKey}`);
+      return;
+    }
+
+    const statusChanged = Boolean(columnChanged && targetStatus?.id && targetStatus.id !== currentTask.statusId);
+    const previousSnapshot = optimisticTasks;
+    const nextRank = computeOptimisticRank(afterTask, beforeTask);
+
+    setOptimisticTasks((prev) =>
+      prev.map((item) =>
+        item.id === activeId
+          ? {
+              ...item,
+              rank: nextRank,
+              statusId: statusChanged && targetStatus ? targetStatus.id : item.statusId,
+              status: statusChanged && targetStatus ? targetStatus : item.status,
+            }
+          : item
+      )
+    );
+
+    pendingMovesRef.current += 1;
+    try {
+      if (statusChanged && targetStatus) {
         await updateTask({
           id: activeId,
           updates: {
-            // Updating status category directly
-            status: { ...currentTask.status, category: targetCategory as any } as any,
+            statusId: targetStatus.id,
+            expectedVersion: currentTask.version,
           },
         }).unwrap();
-        toast.success(`Task moved to ${targetCategory}`);
-      } catch {
-        toast.error('Failed to update task status');
       }
-    }
 
-    // 2. Reorder LexoRank positioning:
-    const targetColumnTasks = columns[targetCategory || sourceCategory] || [];
-    const overIndex = targetColumnTasks.findIndex((t) => t.id === overId);
+      await reorderTask({
+        taskId: activeId,
+        payload: {
+          scopeType: 'PROJECT',
+          scopeId: projectId,
+          viewType: 'BOARD',
+          afterTaskId,
+          beforeTaskId,
+        },
+      }).unwrap();
 
-    if (overIndex !== -1) {
-      const beforeTaskId = overIndex > 0 ? targetColumnTasks[overIndex - 1].id : null;
-      const afterTaskId = overIndex < targetColumnTasks.length - 1 ? targetColumnTasks[overIndex + 1].id : null;
-
-      try {
-        await reorderTask({
-          taskId: activeId,
-          payload: {
-            scopeType: 'PROJECT' as any,
-            scopeId: projectId,
-            viewType: 'BOARD' as any,
-            afterTaskId,
-            beforeTaskId,
-          },
-        }).unwrap();
-      } catch {
-        // Fallback silently if server recalculates
+      if (statusChanged && targetStatus) {
+        toast.success(`Task moved to ${targetStatus.name}`);
       }
+    } catch (err) {
+      setOptimisticTasks(previousSnapshot);
+      if (isHttpConflictError(err)) {
+        toast.error('Another teammate modified this task or board order. Reverted to latest.');
+      } else {
+        toast.error('Failed to move task; reverted position');
+      }
+    } finally {
+      pendingMovesRef.current = Math.max(0, pendingMovesRef.current - 1);
     }
   };
 
@@ -269,4 +410,3 @@ export const KanbanBoard = React.memo(function KanbanBoard({
     </DndContext>
   );
 });
-

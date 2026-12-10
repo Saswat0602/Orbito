@@ -161,6 +161,8 @@ func mapTaskRowBase(r *sqlc.GetTaskFullByIDRow) TaskResponse {
 		IsArchived:        r.IsArchived,
 		AllowEmailReplies: r.AllowEmailReplies,
 		IsRecurring:       r.IsRecurring,
+		Version:           max(int32(1), r.Version),
+		Rank:              pgFloat8Ptr(r.BoardRank),
 		Project: &ProjectBrief{
 			ID:   r.ProjectID.String(),
 			Name: r.ProjectName,

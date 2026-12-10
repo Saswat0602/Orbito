@@ -237,7 +237,7 @@ INSERT INTO "tasks" (
     $8, $9, $10, $11, $12, $13,
     $14, $15, $16, $17, $18,
     $19, $20, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, $21, $22
-) RETURNING id, title, description, type, priority, task_number, slug, start_date, due_date, completed_at, story_points, original_estimate, remaining_estimate, custom_fields, project_id, status_id, sprint_id, parent_task_id, created_by_id, updated_by_id, created_at, updated_at, is_archived, archived_by, inbox_message_id, email_thread_id, allow_email_replies, trello_card_id, jira_issue_id, is_recurring, recurring_task_id
+) RETURNING id, title, description, type, priority, task_number, slug, start_date, due_date, completed_at, story_points, original_estimate, remaining_estimate, custom_fields, project_id, status_id, sprint_id, parent_task_id, created_by_id, updated_by_id, created_at, updated_at, is_archived, archived_by, inbox_message_id, email_thread_id, allow_email_replies, trello_card_id, jira_issue_id, is_recurring, recurring_task_id, version
 `
 
 type CreateTaskRecordParams struct {
@@ -323,6 +323,7 @@ func (q *Queries) CreateTaskRecord(ctx context.Context, arg CreateTaskRecordPara
 		&i.JiraIssueID,
 		&i.IsRecurring,
 		&i.RecurringTaskID,
+		&i.Version,
 	)
 	return i, err
 }
@@ -604,7 +605,7 @@ func (q *Queries) GetTaskAccessDetails(ctx context.Context, arg GetTaskAccessDet
 
 const getTaskFullByID = `-- name: GetTaskFullByID :one
 SELECT
-    t.id, t.title, t.description, t.type, t.priority, t.task_number, t.slug, t.start_date, t.due_date, t.completed_at, t.story_points, t.original_estimate, t.remaining_estimate, t.custom_fields, t.project_id, t.status_id, t.sprint_id, t.parent_task_id, t.created_by_id, t.updated_by_id, t.created_at, t.updated_at, t.is_archived, t.archived_by, t.inbox_message_id, t.email_thread_id, t.allow_email_replies, t.trello_card_id, t.jira_issue_id, t.is_recurring, t.recurring_task_id,
+    t.id, t.title, t.description, t.type, t.priority, t.task_number, t.slug, t.start_date, t.due_date, t.completed_at, t.story_points, t.original_estimate, t.remaining_estimate, t.custom_fields, t.project_id, t.status_id, t.sprint_id, t.parent_task_id, t.created_by_id, t.updated_by_id, t.created_at, t.updated_at, t.is_archived, t.archived_by, t.inbox_message_id, t.email_thread_id, t.allow_email_replies, t.trello_card_id, t.jira_issue_id, t.is_recurring, t.recurring_task_id, t.version,
     p.name AS project_name, p.slug AS project_slug,
     w.id AS workspace_id, w.name AS workspace_name, w.slug AS workspace_slug, w.organization_id,
     o.name AS org_name, o.slug AS org_slug,
@@ -612,6 +613,7 @@ SELECT
     sp.name AS sprint_name, sp.slug AS sprint_slug, sp.status AS sprint_status, sp.start_date AS sprint_start_date, sp.end_date AS sprint_end_date,
     pt.title AS parent_title, pt.slug AS parent_slug, pt.type AS parent_type,
     cu.first_name AS creator_first_name, cu.last_name AS creator_last_name,
+    tr.rank AS board_rank,
     (SELECT COUNT(*) FROM "tasks" ct WHERE ct.parent_task_id = t.id AND ct.project_id = t.project_id) AS child_task_count,
     (SELECT COUNT(*) FROM "task_comments" tc WHERE tc.task_id = t.id) AS comment_count,
     (SELECT COUNT(*) FROM "task_attachments" tat WHERE tat.task_id = t.id) AS attachment_count,
@@ -625,6 +627,7 @@ JOIN "task_statuses" ts ON t.status_id = ts.id
 LEFT JOIN "sprints" sp ON t.sprint_id = sp.id AND t.project_id = sp.project_id
 LEFT JOIN "tasks" pt ON t.parent_task_id = pt.id AND t.project_id = pt.project_id
 LEFT JOIN "users" cu ON t.created_by_id = cu.id
+LEFT JOIN "task_ranks" tr ON tr.task_id = t.id AND tr.scope_type = 'PROJECT'::"ScopeType" AND tr.scope_id = t.project_id AND tr.view_type = 'BOARD'::"ViewType"
 WHERE t.id = $1
 `
 
@@ -660,6 +663,7 @@ type GetTaskFullByIDRow struct {
 	JiraIssueID       pgtype.Text      `json:"jira_issue_id"`
 	IsRecurring       bool             `json:"is_recurring"`
 	RecurringTaskID   pgtype.UUID      `json:"recurring_task_id"`
+	Version           int32            `json:"version"`
 	ProjectName       string           `json:"project_name"`
 	ProjectSlug       string           `json:"project_slug"`
 	WorkspaceID       uuid.UUID        `json:"workspace_id"`
@@ -681,6 +685,7 @@ type GetTaskFullByIDRow struct {
 	ParentType        NullTaskType     `json:"parent_type"`
 	CreatorFirstName  pgtype.Text      `json:"creator_first_name"`
 	CreatorLastName   pgtype.Text      `json:"creator_last_name"`
+	BoardRank         pgtype.Float8    `json:"board_rank"`
 	ChildTaskCount    int64            `json:"child_task_count"`
 	CommentCount      int64            `json:"comment_count"`
 	AttachmentCount   int64            `json:"attachment_count"`
@@ -723,6 +728,7 @@ func (q *Queries) GetTaskFullByID(ctx context.Context, id uuid.UUID) (GetTaskFul
 		&i.JiraIssueID,
 		&i.IsRecurring,
 		&i.RecurringTaskID,
+		&i.Version,
 		&i.ProjectName,
 		&i.ProjectSlug,
 		&i.WorkspaceID,
@@ -744,6 +750,7 @@ func (q *Queries) GetTaskFullByID(ctx context.Context, id uuid.UUID) (GetTaskFul
 		&i.ParentType,
 		&i.CreatorFirstName,
 		&i.CreatorLastName,
+		&i.BoardRank,
 		&i.ChildTaskCount,
 		&i.CommentCount,
 		&i.AttachmentCount,
@@ -972,7 +979,7 @@ func (q *Queries) ListActiveSharesForTask(ctx context.Context, taskID uuid.UUID)
 
 const listRecurringTasksByProjectID = `-- name: ListRecurringTasksByProjectID :many
 SELECT
-    t.id, t.title, t.description, t.type, t.priority, t.task_number, t.slug, t.start_date, t.due_date, t.completed_at, t.story_points, t.original_estimate, t.remaining_estimate, t.custom_fields, t.project_id, t.status_id, t.sprint_id, t.parent_task_id, t.created_by_id, t.updated_by_id, t.created_at, t.updated_at, t.is_archived, t.archived_by, t.inbox_message_id, t.email_thread_id, t.allow_email_replies, t.trello_card_id, t.jira_issue_id, t.is_recurring, t.recurring_task_id,
+    t.id, t.title, t.description, t.type, t.priority, t.task_number, t.slug, t.start_date, t.due_date, t.completed_at, t.story_points, t.original_estimate, t.remaining_estimate, t.custom_fields, t.project_id, t.status_id, t.sprint_id, t.parent_task_id, t.created_by_id, t.updated_by_id, t.created_at, t.updated_at, t.is_archived, t.archived_by, t.inbox_message_id, t.email_thread_id, t.allow_email_replies, t.trello_card_id, t.jira_issue_id, t.is_recurring, t.recurring_task_id, t.version,
     rt.id AS rec_id, rt.recurrence_type, rt.interval, rt.days_of_week, rt.day_of_month, rt.month_of_year,
     rt.end_type, rt.end_date, rt.occurrence_count, rt.current_occurrence, rt.is_active AS rec_is_active, rt.next_occurrence,
     ts.name AS status_name, ts.color AS status_color, ts.category AS status_category
@@ -1014,6 +1021,7 @@ type ListRecurringTasksByProjectIDRow struct {
 	JiraIssueID       pgtype.Text           `json:"jira_issue_id"`
 	IsRecurring       bool                  `json:"is_recurring"`
 	RecurringTaskID   pgtype.UUID           `json:"recurring_task_id"`
+	Version           int32                 `json:"version"`
 	RecID             pgtype.UUID           `json:"rec_id"`
 	RecurrenceType    NullRecurrenceType    `json:"recurrence_type"`
 	Interval          pgtype.Int4           `json:"interval"`
@@ -1072,6 +1080,7 @@ func (q *Queries) ListRecurringTasksByProjectID(ctx context.Context, projectID u
 			&i.JiraIssueID,
 			&i.IsRecurring,
 			&i.RecurringTaskID,
+			&i.Version,
 			&i.RecID,
 			&i.RecurrenceType,
 			&i.Interval,
@@ -1537,6 +1546,25 @@ func (q *Queries) LockSprintForTaskAssignment(ctx context.Context, arg LockSprin
 	return id, err
 }
 
+const lockTaskVersionForUpdate = `-- name: LockTaskVersionForUpdate :one
+SELECT version
+FROM "tasks"
+WHERE id = $1 AND project_id = $2
+FOR UPDATE
+`
+
+type LockTaskVersionForUpdateParams struct {
+	ID        uuid.UUID `json:"id"`
+	ProjectID uuid.UUID `json:"project_id"`
+}
+
+func (q *Queries) LockTaskVersionForUpdate(ctx context.Context, arg LockTaskVersionForUpdateParams) (int32, error) {
+	row := q.db.QueryRow(ctx, lockTaskVersionForUpdate, arg.ID, arg.ProjectID)
+	var version int32
+	err := row.Scan(&version)
+	return version, err
+}
+
 const resolveTaskIDBySlug = `-- name: ResolveTaskIDBySlug :one
 SELECT id
 FROM "tasks"
@@ -1561,7 +1589,7 @@ func (q *Queries) RevokePublicTaskShare(ctx context.Context, id uuid.UUID) error
 }
 
 const setTaskIsRecurring = `-- name: SetTaskIsRecurring :one
-UPDATE "tasks" SET is_recurring = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING id, title, description, type, priority, task_number, slug, start_date, due_date, completed_at, story_points, original_estimate, remaining_estimate, custom_fields, project_id, status_id, sprint_id, parent_task_id, created_by_id, updated_by_id, created_at, updated_at, is_archived, archived_by, inbox_message_id, email_thread_id, allow_email_replies, trello_card_id, jira_issue_id, is_recurring, recurring_task_id
+UPDATE "tasks" SET is_recurring = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING id, title, description, type, priority, task_number, slug, start_date, due_date, completed_at, story_points, original_estimate, remaining_estimate, custom_fields, project_id, status_id, sprint_id, parent_task_id, created_by_id, updated_by_id, created_at, updated_at, is_archived, archived_by, inbox_message_id, email_thread_id, allow_email_replies, trello_card_id, jira_issue_id, is_recurring, recurring_task_id, version
 `
 
 type SetTaskIsRecurringParams struct {
@@ -1604,6 +1632,7 @@ func (q *Queries) SetTaskIsRecurring(ctx context.Context, arg SetTaskIsRecurring
 		&i.JiraIssueID,
 		&i.IsRecurring,
 		&i.RecurringTaskID,
+		&i.Version,
 	)
 	return i, err
 }
@@ -1691,8 +1720,11 @@ SET
     parent_task_id = CASE WHEN $16::boolean THEN NULL ELSE COALESCE($17, parent_task_id) END,
     allow_email_replies = COALESCE($18, allow_email_replies),
     updated_by_id = $19,
+    version = version + 1,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = $20 AND project_id = $21
+WHERE id = $20
+  AND project_id = $21
+  AND ($22::integer IS NULL OR version = $22::integer)
 RETURNING id
 `
 
@@ -1718,6 +1750,7 @@ type UpdateTaskCoreByIDParams struct {
 	UpdatedByID       pgtype.UUID      `json:"updated_by_id"`
 	ID                uuid.UUID        `json:"id"`
 	ProjectID         uuid.UUID        `json:"project_id"`
+	ExpectedVersion   pgtype.Int4      `json:"expected_version"`
 }
 
 func (q *Queries) UpdateTaskCoreByID(ctx context.Context, arg UpdateTaskCoreByIDParams) (uuid.UUID, error) {
@@ -1743,6 +1776,7 @@ func (q *Queries) UpdateTaskCoreByID(ctx context.Context, arg UpdateTaskCoreByID
 		arg.UpdatedByID,
 		arg.ID,
 		arg.ProjectID,
+		arg.ExpectedVersion,
 	)
 	var id uuid.UUID
 	err := row.Scan(&id)

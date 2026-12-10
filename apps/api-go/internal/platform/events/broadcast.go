@@ -106,6 +106,14 @@ func (g *Gateway) EmitTaskDeleted(projectID, taskID string) {
 	g.emitToRoom("project:"+projectID, "task:deleted", map[string]any{"taskId": taskID})
 }
 
+// EmitTaskReordered broadcasts task:reordered to the project room so boards sync in real time.
+func (g *Gateway) EmitTaskReordered(projectID string, payload any) {
+	if projectID == "" {
+		return
+	}
+	g.emitToRoom("project:"+projectID, "task:reordered", payload)
+}
+
 // EmitTaskStatusChanged broadcasts task:status_changed to the project room.
 func (g *Gateway) EmitTaskStatusChanged(projectID, taskID string, statusChange any) {
 	g.emitToRoom("project:"+projectID, "task:status_changed", map[string]any{

@@ -48,3 +48,4 @@ func buildEventTokenValidator(tokenSvc *auth.TokenService, sessionChecker middle
 		sessionChecker: sessionChecker,
 	}
 }
+

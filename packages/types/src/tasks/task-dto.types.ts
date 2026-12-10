@@ -93,7 +93,9 @@ export interface CreateTaskDto {
   labels?: string[];
 }
 
-export interface UpdateTaskDto extends Partial<CreateTaskDto> {}
+export interface UpdateTaskDto extends Partial<CreateTaskDto> {
+  expectedVersion?: number;
+}
 
 export interface TaskFilter {
   search?: string;

@@ -1,3 +1,6 @@
+-- name: AcquireTaskRankScopeLock :exec
+SELECT pg_advisory_xact_lock(hashtext(sqlc.arg(lock_key)::text));
+
 -- name: GetTaskRanksForRebalance :many
 SELECT id
 FROM "task_ranks"

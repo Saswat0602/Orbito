@@ -20,7 +20,8 @@ export interface TaskSummary {
   taskType?: TaskType;
   statusId: string;
   projectId: string;
-  rank: string;
+  rank?: number | string | null;
+  version?: number;
   dueDate?: string | null;
   startDate?: string | null;
   estimatedHours?: number | null;

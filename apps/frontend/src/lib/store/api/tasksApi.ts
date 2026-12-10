@@ -49,7 +49,7 @@ export const tasksApi = apiSlice.injectEndpoints({
           { type: 'Task', id: 'LIST' },
         ];
       },
-      async onCacheEntryAdded(arg, { updateCachedData, cacheDataLoaded, cacheEntryRemoved }) {
+      async onCacheEntryAdded(arg, { dispatch, updateCachedData, cacheDataLoaded, cacheEntryRemoved }) {
         try {
           await cacheDataLoaded;
           const socket = getSocket();
@@ -58,28 +58,46 @@ export const tasksApi = apiSlice.injectEndpoints({
             socket.emit('join:project', { projectId: arg.projectId });
           }
 
-          const onTaskCreated = (payload: { data: Task }) => {
+          const onTaskCreated = (payload: { data?: Task }) => {
             updateCachedData((draft) => {
-              if (payload?.data && Array.isArray(draft) && !draft.some((t) => t.id === payload.data.id)) {
+              if (payload?.data && Array.isArray(draft) && !draft.some((t) => t.id === payload.data?.id)) {
                 draft.unshift(payload.data);
               }
             });
           };
 
           const onTaskUpdated = (payload: {
-            data: { taskId: string; updates: Partial<Task> };
+            data?: { taskId?: string; updates?: Partial<Task> };
           }) => {
+            const taskId = payload?.data?.taskId;
+            const updates = payload?.data?.updates;
+            if (!taskId || !updates) return;
             updateCachedData((draft) => {
               if (Array.isArray(draft)) {
-                const task = draft.find((t) => t.id === payload?.data?.taskId);
-                if (task && payload?.data?.updates) {
-                  Object.assign(task, payload.data.updates);
+                const task = draft.find((t) => t.id === taskId);
+                if (task) {
+                  Object.assign(task, updates);
                 }
               }
             });
           };
 
-          const onTaskDeleted = (payload: { data: { taskId: string } }) => {
+          const onTaskReordered = (payload: {
+            data?: { taskId?: string; projectId?: string; rank?: number | null };
+          }) => {
+            const d = payload?.data;
+            if (!d?.taskId) return;
+            updateCachedData((draft) => {
+              if (!Array.isArray(draft)) return;
+              const task = draft.find((t) => t.id === d.taskId);
+              if (task && d.rank !== undefined && d.rank !== null) {
+                task.rank = d.rank;
+              }
+            });
+            dispatch(tasksApi.util.invalidateTags([{ type: 'Task', id: 'LIST' }]));
+          };
+
+          const onTaskDeleted = (payload: { data?: { taskId?: string } }) => {
             updateCachedData((draft) => {
               if (Array.isArray(draft)) {
                 return draft.filter((t) => t.id !== payload?.data?.taskId);
@@ -90,6 +108,7 @@ export const tasksApi = apiSlice.injectEndpoints({
 
           socket.on('task:created', onTaskCreated);
           socket.on('task:updated', onTaskUpdated);
+          socket.on('task:reordered', onTaskReordered);
           socket.on('task:deleted', onTaskDeleted);
 
           await cacheEntryRemoved;
@@ -98,6 +117,7 @@ export const tasksApi = apiSlice.injectEndpoints({
           }
           socket.off('task:created', onTaskCreated);
           socket.off('task:updated', onTaskUpdated);
+          socket.off('task:reordered', onTaskReordered);
           socket.off('task:deleted', onTaskDeleted);
         } catch {
           // Socket gracefully handled
@@ -192,6 +212,7 @@ export const tasksApi = apiSlice.injectEndpoints({
           statusId?: string;
           parentTaskId?: string | null;
           stopRecurrence?: boolean;
+          expectedVersion?: number;
         };
       }
     >({
@@ -206,13 +227,16 @@ export const tasksApi = apiSlice.injectEndpoints({
       ],
     }),
 
-    reorderTask: builder.mutation<Task, { taskId: string; payload: TaskReorderPayload }>({
+    reorderTask: builder.mutation<void, { taskId: string; payload: TaskReorderPayload }>({
       query: ({ taskId, payload }) => ({
         url: ENDPOINTS.taskRanks.reorder(taskId),
         method: 'PATCH',
         body: payload,
       }),
-      invalidatesTags: [{ type: 'Task', id: 'LIST' }],
+      invalidatesTags: (_result, _err, { taskId }) => [
+        { type: 'Task', id: taskId },
+        { type: 'Task', id: 'LIST' },
+      ],
     }),
 
     deleteTask: builder.mutation<void, string>({
