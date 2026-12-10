@@ -1287,6 +1287,23 @@ type AutomationRule struct {
 	UpdatedAt      pgtype.Timestamp `json:"updated_at"`
 }
 
+type BackgroundJobOutbox struct {
+	ID             uuid.UUID        `json:"id"`
+	IdempotencyKey pgtype.Text      `json:"idempotency_key"`
+	QueueName      string           `json:"queue_name"`
+	TaskType       string           `json:"task_type"`
+	Payload        json.RawMessage  `json:"payload"`
+	Status         string           `json:"status"`
+	Attempts       int32            `json:"attempts"`
+	MaxAttempts    int32            `json:"max_attempts"`
+	NextRunAt      pgtype.Timestamp `json:"next_run_at"`
+	LastError      pgtype.Text      `json:"last_error"`
+	LockedAt       pgtype.Timestamp `json:"locked_at"`
+	CompletedAt    pgtype.Timestamp `json:"completed_at"`
+	CreatedAt      pgtype.Timestamp `json:"created_at"`
+	UpdatedAt      pgtype.Timestamp `json:"updated_at"`
+}
+
 type ChatMessage struct {
 	ID             uuid.UUID        `json:"id"`
 	Role           string           `json:"role"`

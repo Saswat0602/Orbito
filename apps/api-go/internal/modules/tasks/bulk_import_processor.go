@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/orbito/api-go/internal/platform/queue"
+	"github.com/orbito/api-go/internal/shared/apperror"
 )
 
 // BulkImportJobData matches NestJS BulkTaskImportJobData.
@@ -42,14 +43,18 @@ func RegisterBulkImportProcessor(rt *queue.Runtime, tasksSvc Service, log *slog.
 func (p *BulkImportProcessor) Process(ctx context.Context, payload []byte) error {
 	var data BulkImportJobData
 	if err := json.Unmarshal(payload, &data); err != nil {
-		return fmt.Errorf("decode bulk import job: %w", err)
+		return queue.Permanent(fmt.Errorf("decode bulk import job: %w", err))
 	}
 	uid, err := uuid.Parse(data.UserID)
 	if err != nil {
-		return fmt.Errorf("invalid bulk import userId: %w", err)
+		return queue.Permanent(fmt.Errorf("invalid bulk import userId: %w", err))
 	}
 	if _, err := p.tasksSvc.BulkCreate(ctx, data.Dto, uid, data.IsSuperAdmin); err != nil {
 		p.log.Error("Bulk task import job failed", slog.String("userId", data.UserID), slog.String("error", err.Error()))
+		appErr := apperror.Map(err)
+		if appErr.StatusCode >= 400 && appErr.StatusCode < 500 && appErr.StatusCode != 408 && appErr.StatusCode != 429 {
+			return queue.Permanent(err)
+		}
 		return err
 	}
 	return nil

@@ -109,6 +109,7 @@ type RuleStatsResponse struct {
 
 // ExecutionJobPayload is serialized onto the automation queue.
 type ExecutionJobPayload struct {
+	ExecutionKey  string         `json:"executionKey,omitempty"`
 	RuleID        uuid.UUID      `json:"ruleId"`
 	TriggerType   string         `json:"triggerType"`
 	TriggerData   map[string]any `json:"triggerData"`

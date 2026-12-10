@@ -68,10 +68,13 @@ type Querier interface {
 	CheckWorkspaceExistsForActivity(ctx context.Context, id uuid.UUID) (CheckWorkspaceExistsForActivityRow, error)
 	CheckWorkspaceMemberExists(ctx context.Context, arg CheckWorkspaceMemberExistsParams) (int64, error)
 	CheckWorkspaceSlugExists(ctx context.Context, arg CheckWorkspaceSlugExistsParams) (bool, error)
+	ClaimDueOutboxJobs(ctx context.Context, arg ClaimDueOutboxJobsParams) ([]ClaimDueOutboxJobsRow, error)
+	ClaimPendingOutboxForRedis(ctx context.Context, batchLimit int32) ([]ClaimPendingOutboxForRedisRow, error)
 	ClearTaskIsRecurringForCron(ctx context.Context, id uuid.UUID) error
 	ClearUserDefaultOrgIfMatches(ctx context.Context, arg ClearUserDefaultOrgIfMatchesParams) error
 	ClearUserDefaultOrganization(ctx context.Context, defaultOrganizationID pgtype.UUID) error
 	CompleteActiveSprintsForCron(ctx context.Context, endDate pgtype.Timestamp) (int64, error)
+	CompleteOutboxJob(ctx context.Context, id uuid.UUID) error
 	CopyMessageAttachmentsToTask(ctx context.Context, arg CopyMessageAttachmentsToTaskParams) error
 	CountAllWorkflowStatuses(ctx context.Context, workflowID uuid.UUID) (int64, error)
 	CountGlobalSetting(ctx context.Context, key string) (int64, error)
@@ -275,6 +278,7 @@ type Querier interface {
 	GetOrganizationMetaByID(ctx context.Context, id uuid.UUID) (GetOrganizationMetaByIDRow, error)
 	GetOrganizationMetaBySlug(ctx context.Context, slug string) (GetOrganizationMetaBySlugRow, error)
 	GetOrganizationOwnerAndUserRole(ctx context.Context, arg GetOrganizationOwnerAndUserRoleParams) (GetOrganizationOwnerAndUserRoleRow, error)
+	GetOutboxStats(ctx context.Context) (GetOutboxStatsRow, error)
 	GetProjectAccessForStatuses(ctx context.Context, arg GetProjectAccessForStatusesParams) (GetProjectAccessForStatusesRow, error)
 	GetProjectAccessInfoForSprint(ctx context.Context, arg GetProjectAccessInfoForSprintParams) (GetProjectAccessInfoForSprintRow, error)
 	GetProjectAccessInfoForSprintBySlug(ctx context.Context, arg GetProjectAccessInfoForSprintBySlugParams) (GetProjectAccessInfoForSprintBySlugRow, error)
@@ -362,12 +366,14 @@ type Querier interface {
 	GroupNotificationsByTypeForUser(ctx context.Context, arg GroupNotificationsByTypeForUserParams) ([]GroupNotificationsByTypeForUserRow, error)
 	GroupNotificationsByTypeForUserOrg(ctx context.Context, arg GroupNotificationsByTypeForUserOrgParams) ([]GroupNotificationsByTypeForUserOrgRow, error)
 	HasActiveSprintInProject(ctx context.Context, arg HasActiveSprintInProjectParams) (bool, error)
+	HasCompletedOutboxKey(ctx context.Context, idempotencyKey pgtype.Text) (bool, error)
 	HasIneligibleTaskParticipants(ctx context.Context, arg HasIneligibleTaskParticipantsParams) (bool, error)
 	IncrementAutomationRuleExecution(ctx context.Context, id uuid.UUID) error
 	IncrementRecurringOccurrence(ctx context.Context, arg IncrementRecurringOccurrenceParams) error
 	InsertChatMessageRecord(ctx context.Context, arg InsertChatMessageRecordParams) (ChatMessage, error)
 	InsertCommentFromEmailMessage(ctx context.Context, arg InsertCommentFromEmailMessageParams) (uuid.UUID, error)
 	InsertInboxMessageRecord(ctx context.Context, arg InsertInboxMessageRecordParams) (InboxMessage, error)
+	InsertOutboxJob(ctx context.Context, arg InsertOutboxJobParams) (uuid.UUID, error)
 	InsertRecurringOccurrenceTaskForCron(ctx context.Context, arg InsertRecurringOccurrenceTaskForCronParams) (uuid.UUID, error)
 	InsertTaskAssignee(ctx context.Context, arg InsertTaskAssigneeParams) error
 	InsertTaskAssigneeForAutomation(ctx context.Context, arg InsertTaskAssigneeForAutomationParams) error
@@ -506,6 +512,7 @@ type Querier interface {
 	MarkCommentSentAsEmail(ctx context.Context, arg MarkCommentSentAsEmailParams) error
 	MarkInboxMessageConverted(ctx context.Context, arg MarkInboxMessageConvertedParams) error
 	MarkNotificationAsRead(ctx context.Context, arg MarkNotificationAsReadParams) (int64, error)
+	MarkOutboxJobDead(ctx context.Context, arg MarkOutboxJobDeadParams) error
 	MoveTaskToSprintForAutomation(ctx context.Context, arg MoveTaskToSprintForAutomationParams) (int64, error)
 	PingDatabase(ctx context.Context) (int32, error)
 	ProjectMembersRoleStats(ctx context.Context, projectID uuid.UUID) ([]ProjectMembersRoleStatsRow, error)
@@ -525,6 +532,7 @@ type Querier interface {
 	RevokePublicTaskShare(ctx context.Context, id uuid.UUID) error
 	RevokeUserSessionByID(ctx context.Context, arg RevokeUserSessionByIDParams) (uuid.UUID, error)
 	RotateUserSessionToken(ctx context.Context, arg RotateUserSessionTokenParams) (UserSession, error)
+	ScheduleOutboxJobRetry(ctx context.Context, arg ScheduleOutboxJobRetryParams) error
 	SearchAttachmentsGlobalQuery(ctx context.Context, arg SearchAttachmentsGlobalQueryParams) ([]SearchAttachmentsGlobalQueryRow, error)
 	SearchCommentsGlobalQuery(ctx context.Context, arg SearchCommentsGlobalQueryParams) ([]SearchCommentsGlobalQueryRow, error)
 	SearchProjectNameSuggestions(ctx context.Context, arg SearchProjectNameSuggestionsParams) ([]string, error)

@@ -50,10 +50,15 @@ func RegisterProcessor(rt *queue.Runtime, svc Service) {
 	rt.RegisterHandler(queue.TaskSyncProjectInbox, func(ctx context.Context, raw []byte) error {
 		var job EmailSyncJobPayload
 		if err := json.Unmarshal(raw, &job); err != nil {
-			return fmt.Errorf("decode email sync payload: %w", err)
+			return queue.Permanent(fmt.Errorf("decode email sync payload: %w", err))
 		}
-		_, err := svc.SyncProjectInbox(ctx, job.ProjectID)
-		return err
+		if _, err := svc.SyncProjectInbox(ctx, job.ProjectID); err != nil {
+			if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "disabled") {
+				return queue.Permanent(err)
+			}
+			return err
+		}
+		return nil
 	})
 }
 

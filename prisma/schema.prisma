@@ -323,7 +323,7 @@ model Task {
   completedAt       DateTime?    @map("completed_at")
   storyPoints       Int?         @map("story_points")
   originalEstimate  Int?         @map("original_estimate")
-  remainingEstimate Int?         @map("remaining_estimate")
+  remainingEstimate Int?         @map("remaining_estimate") 
   customFields      Json?        @map("custom_fields")
   projectId         String       @map("project_id") @db.Uuid
   statusId          String       @map("status_id") @db.Uuid
@@ -1580,6 +1580,27 @@ model UserSession {
   @@index([userId, revokedAt, expiresAt])
   @@index([refreshTokenHash])
   @@map("user_sessions")
+}
+
+model BackgroundJobOutbox {
+  id             String    @id @default(uuid()) @db.Uuid
+  idempotencyKey String?   @unique @map("idempotency_key")
+  queueName      String    @map("queue_name")
+  taskType       String    @map("task_type")
+  payload        Json
+  status         String    @default("PENDING")
+  attempts       Int       @default(0)
+  maxAttempts    Int       @default(3) @map("max_attempts")
+  nextRunAt      DateTime  @default(now()) @map("next_run_at")
+  lastError      String?   @map("last_error")
+  lockedAt       DateTime? @map("locked_at")
+  completedAt    DateTime? @map("completed_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, nextRunAt])
+  @@index([status, lockedAt])
+  @@map("background_job_outbox")
 }
 
 

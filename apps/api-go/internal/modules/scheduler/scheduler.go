@@ -67,6 +67,11 @@ func New(repo Repository, notifier NotificationCreator, emailSvc EmailSender, lo
 	}
 }
 
+// LockRunner acquires a cluster-wide advisory lock before executing a periodic cron job.
+type LockRunner interface {
+	TryRunWithLock(ctx context.Context, lockKey string, fn func(context.Context)) bool
+}
+
 // Start registers all 7 Orbito cron jobs and starts the cron loop.
 func (s *Scheduler) Start() error {
 	s.mu.Lock()
@@ -93,8 +98,7 @@ func (s *Scheduler) Start() error {
 		if _, err := s.cron.AddFunc(j.spec, func() {
 			ctx, cancel := context.WithTimeout(s.baseCtx, 5*time.Minute)
 			defer cancel()
-			s.log.Debug("Executing scheduled job", slog.String("job", jobName))
-			jobFn(ctx)
+			s.runJobWithLock(ctx, jobName, jobFn)
 		}); err != nil {
 			return err
 		}
@@ -104,6 +108,21 @@ func (s *Scheduler) Start() error {
 	s.started = true
 	s.log.Info("Scheduler started", slog.Int("jobs", len(jobs)))
 	return nil
+}
+
+func (s *Scheduler) runJobWithLock(ctx context.Context, jobName string, jobFn func(context.Context)) {
+	if locker, ok := s.repo.(LockRunner); ok {
+		executed := locker.TryRunWithLock(ctx, jobName, func(lockedCtx context.Context) {
+			s.log.Debug("Executing scheduled job", slog.String("job", jobName))
+			jobFn(lockedCtx)
+		})
+		if !executed {
+			s.log.Debug("Skipped scheduled job; lock held by another worker", slog.String("job", jobName))
+		}
+		return
+	}
+	s.log.Debug("Executing scheduled job", slog.String("job", jobName))
+	jobFn(ctx)
 }
 
 // Stop halts the cron runner and waits for active jobs to finish.

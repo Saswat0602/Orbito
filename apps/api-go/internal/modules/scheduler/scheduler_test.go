@@ -24,6 +24,17 @@ type stubRepo struct {
 	deletedNotifsCalled bool
 	sprintUpdated       bool
 	orgIDs              []uuid.UUID
+	lockBusy            bool
+	lockedRuns          int
+}
+
+func (s *stubRepo) TryRunWithLock(ctx context.Context, _ string, fn func(context.Context)) bool {
+	if s.lockBusy {
+		return false
+	}
+	s.lockedRuns++
+	fn(ctx)
+	return true
 }
 
 func (s *stubRepo) ListTasksDueWithinWindow(_ context.Context, _, _ time.Time) ([]sqlc.ListTasksDueWithinWindowForCronRow, error) {
@@ -167,4 +178,15 @@ func TestSchedulerJobsAndLifecycle(t *testing.T) {
 
 	require.NoError(t, s.Start())
 	s.Stop()
+
+	// Verify advisory lock prevents duplicate execution when held by another replica.
+	repo.lockBusy = true
+	repo.deletedNotifsCalled = false
+	s.runJobWithLock(ctx, "cleanup-old-data", s.CleanupOldData)
+	assert.False(t, repo.deletedNotifsCalled)
+
+	repo.lockBusy = false
+	s.runJobWithLock(ctx, "cleanup-old-data", s.CleanupOldData)
+	assert.True(t, repo.deletedNotifsCalled)
+	assert.Equal(t, 1, repo.lockedRuns)
 }

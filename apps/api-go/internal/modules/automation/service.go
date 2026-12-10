@@ -20,6 +20,11 @@ type QueueEnqueuer interface {
 	Enqueue(ctx context.Context, queueName, taskType string, payload any) error
 }
 
+// KeyedQueueEnqueuer supports idempotency keys on enqueued background jobs.
+type KeyedQueueEnqueuer interface {
+	EnqueueWithKey(ctx context.Context, queueName, taskType, idempotencyKey string, payload any) error
+}
+
 // EventEmitter abstracts WebSocket broadcasts triggered by automation actions.
 type EventEmitter interface {
 	EmitTaskAssigned(projectID, taskID string, payload any)
@@ -479,13 +484,21 @@ func (s *service) dispatchTrigger(ctx context.Context, trig sqlc.TriggerType, pr
 		if !checkTriggerConfig(&rule, triggerData) {
 			continue
 		}
+		execKey := "auto-" + rule.ID.String() + "-" + uuid.NewString()
 		payload := ExecutionJobPayload{
+			ExecutionKey:  execKey,
 			RuleID:        rule.ID,
 			TriggerType:   string(trig),
 			TriggerData:   triggerData,
 			TriggeredByID: actorID,
 		}
-		if enqErr := s.enqueuer.Enqueue(ctx, queue.QueueAutomation, queue.TaskExecuteAutomationRule, payload); enqErr != nil {
+		var enqErr error
+		if keyed, ok := s.enqueuer.(KeyedQueueEnqueuer); ok {
+			enqErr = keyed.EnqueueWithKey(ctx, queue.QueueAutomation, queue.TaskExecuteAutomationRule, execKey, payload)
+		} else {
+			enqErr = s.enqueuer.Enqueue(ctx, queue.QueueAutomation, queue.TaskExecuteAutomationRule, payload)
+		}
+		if enqErr != nil {
 			s.log.Warn("Failed to enqueue automation rule execution", slog.String("ruleId", rule.ID.String()), slog.String("error", enqErr.Error()))
 		}
 	}

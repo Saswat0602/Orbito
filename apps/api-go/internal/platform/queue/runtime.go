@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -29,7 +30,11 @@ const (
 	// TaskSyncProjectInbox is the task type handled by the project inbox email sync processor.
 	TaskSyncProjectInbox = "inbox:sync-project"
 
-	defaultInMemoryBuffer = 256
+	defaultInMemoryBuffer       = 256
+	defaultOutboxPollInterval   = time.Second
+	defaultRedisMonitorInterval = 5 * time.Second
+	defaultStaleOutboxLease     = 2 * time.Minute
+	defaultAsynqShutdownTimeout = 10 * time.Second
 )
 
 // HandlerFunc processes a background job payload.
@@ -53,17 +58,19 @@ type HealthStats struct {
 
 // HealthResponse mirrors NestJS QueueHealthController output.
 type HealthResponse struct {
-	Backend          string      `json:"backend"`
-	RequestedBackend string      `json:"requestedBackend"`
-	FallbackOccurred bool        `json:"fallbackOccurred"`
-	RedisAvailable   bool        `json:"redisAvailable"`
-	Queues           []string    `json:"queues"`
-	Stats            HealthStats `json:"stats"`
-	Timestamp        string      `json:"timestamp"`
+	Backend          string       `json:"backend"`
+	RequestedBackend string       `json:"requestedBackend"`
+	FallbackOccurred bool         `json:"fallbackOccurred"`
+	RedisAvailable   bool         `json:"redisAvailable"`
+	Queues           []string     `json:"queues"`
+	Stats            HealthStats  `json:"stats"`
+	Outbox           *OutboxStats `json:"outbox,omitempty"`
+	Timestamp        string       `json:"timestamp"`
 }
 
-// Runtime manages asynq/Redis background queues with an automatic in-memory fallback pool.
+// Runtime manages asynq/Redis background queues with durable DB outbox fallback and live Redis recovery.
 type Runtime struct {
+	cfg              *config.Config
 	log              *slog.Logger
 	backend          string
 	requestedBackend string
@@ -72,21 +79,28 @@ type Runtime struct {
 	maxConcurrent    int
 	maxRetries       int
 
+	outboxPollInterval   time.Duration
+	redisMonitorInterval time.Duration
+	staleOutboxLease     time.Duration
+	redisPingFn          func(ctx context.Context) error
+
 	mu       sync.RWMutex
 	queues   map[string]struct{}
 	handlers map[string]HandlerFunc
+	outbox   OutboxStore
 
 	redisClient *redis.Client
 	asynqClient *asynq.Client
 	asynqServer *asynq.Server
 	asynqMux    *asynq.ServeMux
 
-	memCh   chan memoryJob
-	memWg   sync.WaitGroup
-	memCtx  context.Context
-	memStop context.CancelFunc
-	started atomic.Bool
-	closed  atomic.Bool
+	memCh        chan memoryJob
+	outboxWakeCh chan struct{}
+	memWg        sync.WaitGroup
+	memCtx       context.Context
+	memStop      context.CancelFunc
+	started      atomic.Bool
+	closed       atomic.Bool
 
 	totalJobs     atomic.Int64
 	completedJobs atomic.Int64
@@ -94,7 +108,7 @@ type Runtime struct {
 	activeJobs    atomic.Int64
 }
 
-// NewRuntime initializes Redis/asynq when available and falls back to an in-memory worker pool otherwise.
+// NewRuntime initializes Redis/asynq when available and falls back to durable outbox / in-memory workers otherwise.
 func NewRuntime(cfg *config.Config, log *slog.Logger) *Runtime {
 	if log == nil {
 		log = slog.Default()
@@ -109,29 +123,73 @@ func NewRuntime(cfg *config.Config, log *slog.Logger) *Runtime {
 	}
 
 	rt := &Runtime{
-		log:           log,
-		maxConcurrent: workers,
-		maxRetries:    retries,
+		cfg:                  cfg,
+		log:                  log,
+		maxConcurrent:        workers,
+		maxRetries:           retries,
+		outboxPollInterval:   defaultOutboxPollInterval,
+		redisMonitorInterval: defaultRedisMonitorInterval,
+		staleOutboxLease:     defaultStaleOutboxLease,
 		queues: map[string]struct{}{
 			QueueAutomation:     {},
 			QueueBulkTaskImport: {},
+			QueueEmailSync:      {},
 		},
-		handlers: make(map[string]HandlerFunc),
-		memCh:    make(chan memoryJob, defaultInMemoryBuffer),
+		handlers:     make(map[string]HandlerFunc),
+		memCh:        make(chan memoryJob, defaultInMemoryBuffer),
+		outboxWakeCh: make(chan struct{}, 1),
 	}
 
 	rt.initRedisOrFallback(cfg)
 	return rt
 }
 
+// AttachOutbox binds a PostgreSQL-backed outbox store used to persist jobs across Redis outages and restarts.
+func (r *Runtime) AttachOutbox(store OutboxStore) {
+	r.mu.Lock()
+	r.outbox = store
+	r.mu.Unlock()
+	r.wakeOutbox()
+}
+
+func (r *Runtime) getOutbox() OutboxStore {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.outbox
+}
+
+func (r *Runtime) wakeOutbox() {
+	select {
+	case r.outboxWakeCh <- struct{}{}:
+	default:
+	}
+}
+
 func (r *Runtime) initRedisOrFallback(cfg *config.Config) {
 	if cfg == nil || cfg.RedisHost == "" {
+		r.mu.Lock()
 		r.backend = "in-memory"
 		r.requestedBackend = "in-memory"
+		r.mu.Unlock()
 		return
 	}
 
+	r.mu.Lock()
 	r.requestedBackend = "redis"
+	r.mu.Unlock()
+
+	if err := r.connectRedisLocked(cfg); err != nil {
+		r.mu.Lock()
+		r.backend = "in-memory"
+		r.fallbackOccurred = true
+		r.redisAvailable = false
+		r.mu.Unlock()
+		r.log.Warn("Redis unavailable; using durable outbox/in-memory fallback", slog.String("error", err.Error()))
+		return
+	}
+}
+
+func (r *Runtime) connectRedisLocked(cfg *config.Config) error {
 	port := cfg.RedisPort
 	if port <= 0 {
 		port = 6379
@@ -148,11 +206,7 @@ func (r *Runtime) initRedisOrFallback(cfg *config.Config) {
 	defer cancel()
 	if pingErr := client.Ping(pingCtx).Err(); pingErr != nil {
 		_ = client.Close()
-		r.backend = "in-memory"
-		r.fallbackOccurred = true
-		r.redisAvailable = false
-		r.log.Warn("Redis unavailable; using in-memory queue fallback", slog.String("addr", addr), slog.String("error", pingErr.Error()))
-		return
+		return pingErr
 	}
 
 	opt := asynq.RedisClientOpt{
@@ -160,20 +214,47 @@ func (r *Runtime) initRedisOrFallback(cfg *config.Config) {
 		Password: cfg.RedisPassword,
 		DB:       cfg.RedisDB,
 	}
-	r.redisClient = client
-	r.asynqClient = asynq.NewClient(opt)
-	r.asynqMux = asynq.NewServeMux()
-	r.asynqServer = asynq.NewServer(opt, asynq.Config{
-		Concurrency: r.maxConcurrent,
+	mux := asynq.NewServeMux()
+	srv := asynq.NewServer(opt, asynq.Config{
+		Concurrency:     r.maxConcurrent,
+		ShutdownTimeout: defaultAsynqShutdownTimeout,
 		Queues: map[string]int{
 			QueueAutomation:     5,
 			QueueBulkTaskImport: 3,
+			QueueEmailSync:      3,
 			"default":           1,
 		},
 	})
+	asynqClient := asynq.NewClient(opt)
+
+	r.mu.Lock()
+	for taskType, h := range r.handlers {
+		r.bindAsynqHandler(mux, taskType, h)
+	}
+	r.redisClient = client
+	r.asynqClient = asynqClient
+	r.asynqMux = mux
+	r.asynqServer = srv
 	r.backend = "redis"
 	r.redisAvailable = true
+	r.mu.Unlock()
+
 	r.log.Info("Redis/asynq queue runtime initialized", slog.String("addr", addr))
+	return nil
+}
+
+func (r *Runtime) bindAsynqHandler(mux *asynq.ServeMux, taskType string, handler HandlerFunc) {
+	mux.HandleFunc(taskType, func(ctx context.Context, t *asynq.Task) error {
+		return r.executeWithMetrics(ctx, t.Type(), t.Payload(), handler)
+	})
+}
+
+func (r *Runtime) markRedisDown() {
+	r.mu.Lock()
+	r.redisAvailable = false
+	r.fallbackOccurred = true
+	r.backend = "in-memory"
+	r.mu.Unlock()
 }
 
 // RegisterQueue records a queue name in the health registry.
@@ -186,7 +267,7 @@ func (r *Runtime) RegisterQueue(name string) {
 	r.queues[name] = struct{}{}
 }
 
-// RegisterHandler binds a task type processor both for asynq and the in-memory fallback pool.
+// RegisterHandler binds a task type processor both for asynq and the outbox/in-memory fallback pool.
 func (r *Runtime) RegisterHandler(taskType string, handler HandlerFunc) {
 	if taskType == "" || handler == nil {
 		return
@@ -197,13 +278,11 @@ func (r *Runtime) RegisterHandler(taskType string, handler HandlerFunc) {
 	r.mu.Unlock()
 
 	if mux != nil {
-		mux.HandleFunc(taskType, func(ctx context.Context, t *asynq.Task) error {
-			return r.executeWithMetrics(ctx, t.Type(), t.Payload(), handler)
-		})
+		r.bindAsynqHandler(mux, taskType, handler)
 	}
 }
 
-// Start launches the asynq worker server (if Redis is connected) and in-memory fallback workers.
+// Start launches the asynq worker server (if Redis is connected), in-memory pool, DB outbox worker, and Redis monitor.
 func (r *Runtime) Start(ctx context.Context) error {
 	if !r.started.CompareAndSwap(false, true) {
 		return nil
@@ -217,18 +296,32 @@ func (r *Runtime) Start(ctx context.Context) error {
 		go r.runMemoryWorker()
 	}
 
-	if r.asynqServer != nil && r.asynqMux != nil {
-		if err := r.asynqServer.Start(r.asynqMux); err != nil {
-			r.log.Warn("Failed to start asynq server; relying on in-memory queue", slog.String("error", err.Error()))
-			r.redisAvailable = false
-			r.fallbackOccurred = true
-			r.backend = "in-memory"
+	r.mu.RLock()
+	srv := r.asynqServer
+	mux := r.asynqMux
+	hasOutbox := r.outbox != nil
+	hasRedisCfg := r.cfg != nil && r.cfg.RedisHost != ""
+	r.mu.RUnlock()
+
+	if srv != nil && mux != nil {
+		if err := srv.Start(mux); err != nil {
+			r.log.Warn("Failed to start asynq server; relying on fallback queue", slog.String("error", err.Error()))
+			r.markRedisDown()
 		}
+	}
+
+	if hasOutbox || !hasRedisCfg {
+		r.memWg.Add(1)
+		go r.runOutboxWorker()
+	}
+	if hasRedisCfg {
+		r.memWg.Add(1)
+		go r.runRedisMonitor()
 	}
 	return nil
 }
 
-// Close gracefully drains in-memory workers and shuts down asynq/Redis connections.
+// Close gracefully drains in-memory workers, retries, outbox loops, and asynq/Redis connections.
 func (r *Runtime) Close() error {
 	if !r.closed.CompareAndSwap(false, true) {
 		return nil
@@ -238,27 +331,44 @@ func (r *Runtime) Close() error {
 	}
 	r.memWg.Wait()
 
+	r.mu.Lock()
+	srv := r.asynqServer
+	client := r.asynqClient
+	rc := r.redisClient
+	r.asynqServer = nil
+	r.asynqClient = nil
+	r.redisClient = nil
+	r.mu.Unlock()
+
 	var firstErr error
-	if r.asynqServer != nil {
-		r.asynqServer.Shutdown()
+	if srv != nil {
+		srv.Shutdown()
 	}
-	if r.asynqClient != nil {
-		if err := r.asynqClient.Close(); err != nil {
+	if client != nil {
+		if err := client.Close(); err != nil {
 			firstErr = err
 		}
 	}
-	if r.redisClient != nil {
-		if err := r.redisClient.Close(); err != nil && firstErr == nil {
+	if rc != nil {
+		if err := rc.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
 	return firstErr
 }
 
-// Enqueue schedules a background job on Redis/asynq or falls back to the in-memory worker pool.
+// Enqueue schedules a background job on Redis/asynq or falls back cleanly to durable outbox / in-memory workers.
 func (r *Runtime) Enqueue(ctx context.Context, queueName, taskType string, payload any) error {
+	return r.EnqueueWithKey(ctx, queueName, taskType, "", payload)
+}
+
+// EnqueueWithKey schedules a background job with an optional deduplication/idempotency key.
+func (r *Runtime) EnqueueWithKey(ctx context.Context, queueName, taskType, idempotencyKey string, payload any) error {
 	if r.closed.Load() {
 		return fmt.Errorf("queue runtime is closed")
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	r.RegisterQueue(queueName)
 
@@ -268,16 +378,31 @@ func (r *Runtime) Enqueue(ctx context.Context, queueName, taskType string, paylo
 	}
 	r.totalJobs.Add(1)
 
-	if r.redisAvailable && r.asynqClient != nil {
-		opts := []asynq.Option{asynq.MaxRetry(r.maxRetries)}
-		if queueName != "" {
-			opts = append(opts, asynq.Queue(queueName))
-		}
-		_, enqErr := r.asynqClient.EnqueueContext(ctx, asynq.NewTask(taskType, raw), opts...)
-		if enqErr == nil {
+	r.mu.RLock()
+	redisUp := r.redisAvailable
+	client := r.asynqClient
+	outbox := r.outbox
+	r.mu.RUnlock()
+
+	if redisUp && client != nil {
+		if enqErr := r.enqueueAsynqRaw(ctx, client, queueName, taskType, idempotencyKey, raw); enqErr == nil {
 			return nil
+		} else {
+			r.log.Warn("asynq enqueue failed; failing over to durable outbox/in-memory queue", slog.String("task", taskType), slog.String("error", enqErr.Error()))
+			r.markRedisDown()
 		}
-		r.log.Warn("asynq enqueue failed; dispatching to in-memory queue", slog.String("task", taskType), slog.String("error", enqErr.Error()))
+	}
+
+	if outbox != nil {
+		inserted, insErr := outbox.InsertJob(ctx, idempotencyKey, queueName, taskType, raw, r.maxRetries)
+		if insErr != nil {
+			r.failedJobs.Add(1)
+			return fmt.Errorf("persist outbox fallback job: %w", insErr)
+		}
+		if inserted {
+			r.wakeOutbox()
+		}
+		return nil
 	}
 
 	if !r.started.Load() {
@@ -294,6 +419,21 @@ func (r *Runtime) Enqueue(ctx context.Context, queueName, taskType string, paylo
 		r.failedJobs.Add(1)
 		return ctx.Err()
 	}
+}
+
+func (r *Runtime) enqueueAsynqRaw(ctx context.Context, client *asynq.Client, queueName, taskType, idempotencyKey string, raw []byte) error {
+	opts := []asynq.Option{asynq.MaxRetry(r.maxRetries)}
+	if queueName != "" {
+		opts = append(opts, asynq.Queue(queueName))
+	}
+	if idempotencyKey != "" {
+		opts = append(opts, asynq.TaskID(idempotencyKey))
+	}
+	_, err := client.EnqueueContext(ctx, asynq.NewTask(taskType, raw), opts...)
+	if err != nil && (errors.Is(err, asynq.ErrTaskIDConflict) || errors.Is(err, asynq.ErrDuplicateTask)) {
+		return nil
+	}
+	return err
 }
 
 func (r *Runtime) runMemoryWorker() {
@@ -323,16 +463,22 @@ func (r *Runtime) handleMemoryJob(job memoryJob) {
 	if err == nil {
 		return
 	}
+	if IsPermanent(err) {
+		r.log.Error("Background job failed permanently (non-retryable)", slog.String("task", job.taskType), slog.Int("attempt", job.attempt+1), slog.String("error", err.Error()))
+		return
+	}
 	if job.attempt+1 < r.maxRetries && r.memCtx.Err() == nil {
 		next := job
 		next.attempt++
+		r.memWg.Add(1)
 		go r.requeueWithBackoff(next)
 		return
 	}
-	r.log.Error("Background job failed permanently", slog.String("task", job.taskType), slog.Int("attempt", job.attempt+1), slog.String("error", err.Error()))
+	r.log.Error("Background job exhausted retry budget", slog.String("task", job.taskType), slog.Int("attempt", job.attempt+1), slog.String("error", err.Error()))
 }
 
 func (r *Runtime) requeueWithBackoff(job memoryJob) {
+	defer r.memWg.Done()
 	delay := time.Duration(job.attempt) * 200 * time.Millisecond
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
@@ -344,6 +490,176 @@ func (r *Runtime) requeueWithBackoff(job memoryJob) {
 	select {
 	case r.memCh <- job:
 	case <-r.memCtx.Done():
+	}
+}
+
+func (r *Runtime) runOutboxWorker() {
+	defer r.memWg.Done()
+	interval := r.outboxPollInterval
+	if interval <= 0 {
+		interval = defaultOutboxPollInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		r.processOutboxBatch(r.memCtx)
+		select {
+		case <-r.memCtx.Done():
+			return
+		case <-r.outboxWakeCh:
+		case <-ticker.C:
+		}
+	}
+}
+
+func (r *Runtime) processOutboxBatch(ctx context.Context) {
+	outbox := r.getOutbox()
+	if outbox == nil || ctx.Err() != nil {
+		return
+	}
+	jobs, err := outbox.ClaimDueJobs(ctx, int32(max(1, r.maxConcurrent*2)), r.staleOutboxLease)
+	if err != nil || len(jobs) == 0 {
+		return
+	}
+
+	var batchWg sync.WaitGroup
+	for _, job := range jobs {
+		j := job
+		batchWg.Add(1)
+		go func() {
+			defer batchWg.Done()
+			r.executeOutboxJob(ctx, outbox, j)
+		}()
+	}
+	batchWg.Wait()
+}
+
+func (r *Runtime) executeOutboxJob(ctx context.Context, outbox OutboxStore, job OutboxJob) {
+	r.mu.RLock()
+	handler := r.handlers[job.TaskType]
+	r.mu.RUnlock()
+
+	if handler == nil {
+		r.failedJobs.Add(1)
+		_ = outbox.MarkDead(context.Background(), job.ID, "missing handler for task type "+job.TaskType)
+		return
+	}
+
+	err := r.executeWithMetrics(ctx, job.TaskType, job.Payload, handler)
+	if err == nil {
+		_ = outbox.CompleteJob(context.Background(), job.ID)
+		return
+	}
+	if IsPermanent(err) {
+		_ = outbox.MarkDead(context.Background(), job.ID, err.Error())
+		return
+	}
+	backoffSeconds := 1 << min(int(job.Attempts), 5)
+	nextRun := time.Now().UTC().Add(time.Duration(backoffSeconds) * time.Second)
+	_ = outbox.ScheduleRetry(context.Background(), job.ID, nextRun, err.Error())
+}
+
+func (r *Runtime) runRedisMonitor() {
+	defer r.memWg.Done()
+	interval := r.redisMonitorInterval
+	if interval <= 0 {
+		interval = defaultRedisMonitorInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-r.memCtx.Done():
+			return
+		case <-ticker.C:
+			r.checkRedisHealthAndRecover(r.memCtx)
+		}
+	}
+}
+
+func (r *Runtime) checkRedisHealthAndRecover(ctx context.Context) {
+	r.mu.RLock()
+	cfg := r.cfg
+	rc := r.redisClient
+	currentlyUp := r.redisAvailable
+	pingFn := r.redisPingFn
+	r.mu.RUnlock()
+
+	if cfg == nil || cfg.RedisHost == "" {
+		return
+	}
+
+	pingErr := error(nil)
+	if pingFn != nil {
+		pingErr = pingFn(ctx)
+	} else if rc != nil {
+		pCtx, cancel := context.WithTimeout(ctx, time.Second)
+		pingErr = rc.Ping(pCtx).Err()
+		cancel()
+	} else {
+		pingErr = r.connectRedisLocked(cfg)
+		if pingErr == nil {
+			r.mu.RLock()
+			srv := r.asynqServer
+			mux := r.asynqMux
+			r.mu.RUnlock()
+			if srv != nil && mux != nil {
+				if err := srv.Start(mux); err != nil {
+					r.log.Warn("Failed to start recovered asynq server", slog.String("error", err.Error()))
+					r.markRedisDown()
+					return
+				}
+			}
+			r.drainOutboxToRedis(ctx)
+			return
+		}
+	}
+
+	if pingErr != nil {
+		if currentlyUp {
+			r.log.Warn("Redis connection lost; failing over to DB outbox/in-memory", slog.String("error", pingErr.Error()))
+			r.markRedisDown()
+		}
+		return
+	}
+
+	if !currentlyUp {
+		r.mu.Lock()
+		r.redisAvailable = true
+		r.backend = "redis"
+		srv := r.asynqServer
+		mux := r.asynqMux
+		r.mu.Unlock()
+		if srv != nil && mux != nil {
+			_ = srv.Start(mux)
+		}
+		r.log.Info("Redis connection recovered; resuming asynq delivery")
+		r.drainOutboxToRedis(ctx)
+	}
+}
+
+func (r *Runtime) drainOutboxToRedis(ctx context.Context) {
+	outbox := r.getOutbox()
+	if outbox == nil {
+		return
+	}
+	r.mu.RLock()
+	client := r.asynqClient
+	up := r.redisAvailable
+	r.mu.RUnlock()
+	if !up || client == nil {
+		return
+	}
+	jobs, err := outbox.ClaimPendingForRedis(ctx, 50)
+	if err != nil || len(jobs) == 0 {
+		return
+	}
+	for _, job := range jobs {
+		if enqErr := r.enqueueAsynqRaw(ctx, client, job.QueueName, job.TaskType, job.IdempotencyKey, job.Payload); enqErr != nil {
+			_, _ = outbox.InsertJob(ctx, "", job.QueueName, job.TaskType, job.Payload, int(job.MaxAttempts))
+		}
 	}
 }
 
@@ -368,8 +684,20 @@ func (r *Runtime) Health() HealthResponse {
 	for name := range r.queues {
 		queues = append(queues, name)
 	}
+	backend := r.backend
+	requested := r.requestedBackend
+	fallback := r.fallbackOccurred
+	redisUp := r.redisAvailable
+	outbox := r.outbox
 	r.mu.RUnlock()
 	slices.Sort(queues)
+
+	var outboxStats *OutboxStats
+	if outbox != nil {
+		if st, err := outbox.Stats(context.Background()); err == nil {
+			outboxStats = &st
+		}
+	}
 
 	total := r.totalJobs.Load()
 	completed := r.completedJobs.Load()
@@ -382,10 +710,10 @@ func (r *Runtime) Health() HealthResponse {
 	}
 
 	return HealthResponse{
-		Backend:          r.backend,
-		RequestedBackend: r.requestedBackend,
-		FallbackOccurred: r.fallbackOccurred,
-		RedisAvailable:   r.redisAvailable,
+		Backend:          backend,
+		RequestedBackend: requested,
+		FallbackOccurred: fallback,
+		RedisAvailable:   redisUp,
 		Queues:           queues,
 		Stats: HealthStats{
 			TotalJobs:     total,
@@ -394,6 +722,7 @@ func (r *Runtime) Health() HealthResponse {
 			ActiveJobs:    active,
 			SuccessRate:   successRate,
 		},
+		Outbox:    outboxStats,
 		Timestamp: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
 	}
 }

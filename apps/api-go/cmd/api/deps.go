@@ -142,6 +142,9 @@ func buildPlatformDeps(cfg *config.Config, db *database.DB, appLog *slog.Logger)
 	}
 
 	queueRt := queue.NewRuntime(cfg, appLog)
+	if db != nil {
+		queueRt.AttachOutbox(queue.NewOutboxStore(db))
+	}
 	autoRepo := initRepo(db, automation.NewRepository)
 	automationSvc := automation.NewService(autoRepo, queueRt, eventsGW, &automationNotifAdapter{notifSvc: notifSvc}, appLog)
 	if db != nil {

@@ -325,11 +325,20 @@ func (s *service) SetupEmailAccount(ctx context.Context, projectID uuid.UUID, re
 func (s *service) TriggerSyncJob(ctx context.Context, projectID uuid.UUID, userID *uuid.UUID) (string, error) {
 	jobID := uuid.NewString()
 	if s.enqueuer != nil {
-		err := s.enqueuer.Enqueue(ctx, queue.QueueEmailSync, queue.TaskSyncProjectInbox, EmailSyncJobPayload{
+		jobPayload := EmailSyncJobPayload{
 			ProjectID: projectID,
 			UserID:    userID,
 			Type:      "manual",
-		})
+		}
+		var err error
+		if keyed, ok := s.enqueuer.(interface {
+			EnqueueWithKey(ctx context.Context, queueName, taskType, idempotencyKey string, payload any) error
+		}); ok {
+			dedupeKey := fmt.Sprintf("inbox-sync-%s-%d", projectID.String(), time.Now().UTC().Unix()/30)
+			err = keyed.EnqueueWithKey(ctx, queue.QueueEmailSync, queue.TaskSyncProjectInbox, dedupeKey, jobPayload)
+		} else {
+			err = s.enqueuer.Enqueue(ctx, queue.QueueEmailSync, queue.TaskSyncProjectInbox, jobPayload)
+		}
 		if err != nil {
 			return "", fmt.Errorf("enqueue inbox sync job: %w", err)
 		}

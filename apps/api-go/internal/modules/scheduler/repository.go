@@ -48,6 +48,30 @@ func NewRepository(db *database.DB) Repository {
 	}
 }
 
+func (r *pgRepository) TryRunWithLock(ctx context.Context, lockKey string, fn func(context.Context)) bool {
+	if r.db == nil || r.db.Pool() == nil {
+		fn(ctx)
+		return true
+	}
+	conn, err := r.db.Pool().Acquire(ctx)
+	if err != nil {
+		return false
+	}
+	defer conn.Release()
+
+	key := "scheduler:" + lockKey
+	var acquired bool
+	if scanErr := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock(hashtext($1))", key).Scan(&acquired); scanErr != nil || !acquired {
+		return false
+	}
+	defer func() {
+		_, _ = conn.Exec(context.Background(), "SELECT pg_advisory_unlock(hashtext($1))", key)
+	}()
+
+	fn(ctx)
+	return true
+}
+
 func (r *pgRepository) ListTasksDueWithinWindow(ctx context.Context, start, end time.Time) ([]sqlc.ListTasksDueWithinWindowForCronRow, error) {
 	return r.queries.ListTasksDueWithinWindowForCron(ctx, sqlc.ListTasksDueWithinWindowForCronParams{
 		DueDate:   pgtype.Timestamp{Time: start.UTC(), Valid: true},

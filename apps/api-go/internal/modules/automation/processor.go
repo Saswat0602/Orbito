@@ -21,7 +21,7 @@ func RegisterProcessor(rt *queue.Runtime, svc Service) {
 	rt.RegisterHandler(queue.TaskExecuteAutomationRule, func(ctx context.Context, raw []byte) error {
 		var payload ExecutionJobPayload
 		if err := json.Unmarshal(raw, &payload); err != nil {
-			return fmt.Errorf("decode automation job payload: %w", err)
+			return queue.Permanent(fmt.Errorf("decode automation job payload: %w", err))
 		}
 		return svc.ExecuteJob(ctx, payload)
 	})
@@ -50,7 +50,7 @@ func (s *service) ExecuteJob(ctx context.Context, payload ExecutionJobPayload) e
 	}
 
 	if actErr != nil {
-		_ = s.repo.CreateExecutionRecord(ctx, sqlc.CreateRuleExecutionRecordParams{
+		if err := s.repo.CreateExecutionRecord(ctx, sqlc.CreateRuleExecutionRecordParams{
 			ID:            uuid.New(),
 			Success:       false,
 			ErrorMessage:  pgtype.Text{String: actErr.Error(), Valid: true},
@@ -60,7 +60,12 @@ func (s *service) ExecuteJob(ctx context.Context, payload ExecutionJobPayload) e
 			RuleID:        rule.ID,
 			TriggeredByID: trigBy,
 			CreatedByID:   createdBy,
-		})
+		}); err != nil {
+			s.log.Warn("Failed to record failed automation execution", "error", err.Error())
+		}
+		if isPermanentAutomationFailure(actErr) {
+			return queue.Permanent(actErr)
+		}
 		return actErr
 	}
 
@@ -439,6 +444,30 @@ func parseUUIDList(items []string) []uuid.UUID {
 		}
 	}
 	return out
+}
+
+func isPermanentAutomationFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	permanentPhrases := []string{
+		"no valid tenant scope",
+		"outside",
+		"not allowed",
+		"not found",
+		"invalid",
+		"is required",
+		"unsupported automation action",
+		"lacks permission",
+		"archived",
+	}
+	for _, phrase := range permanentPhrases {
+		if strings.Contains(msg, phrase) {
+			return true
+		}
+	}
+	return false
 }
 
 func uuidsToStrings(ids []uuid.UUID) []string {
