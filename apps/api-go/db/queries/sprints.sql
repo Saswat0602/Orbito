@@ -73,7 +73,7 @@ SELECT
     o.name AS org_name, o.slug AS org_slug,
     cu.id AS created_by_user_id, cu.email AS created_by_email, cu.first_name AS created_by_first_name, cu.last_name AS created_by_last_name,
     uu.id AS updated_by_user_id, uu.email AS updated_by_email, uu.first_name AS updated_by_first_name, uu.last_name AS updated_by_last_name,
-    (SELECT COUNT(*) FROM "tasks" t WHERE t.sprint_id = s.id) AS task_count
+    (SELECT COUNT(*) FROM "tasks" t WHERE t.sprint_id = s.id AND t.project_id = s.project_id) AS task_count
 FROM "sprints" s
 JOIN "projects" p ON s.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
@@ -88,7 +88,7 @@ SELECT
     s.start_date, s.end_date, s.project_id, s.created_by_id, s.updated_by_id, s.created_at, s.updated_at,
     p.name AS project_name, p.slug AS project_slug,
     w.id AS workspace_id, w.name AS workspace_name, w.slug AS workspace_slug,
-    (SELECT COUNT(*) FROM "tasks" t WHERE t.sprint_id = s.id) AS task_count
+    (SELECT COUNT(*) FROM "tasks" t WHERE t.sprint_id = s.id AND t.project_id = s.project_id) AS task_count
 FROM "sprints" s
 JOIN "projects" p ON s.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
@@ -100,7 +100,7 @@ SELECT
     s.id, s.name, s.slug, s.goal, s.status, s.is_default, s.archive,
     s.start_date, s.end_date, s.project_id, s.created_by_id, s.updated_by_id, s.created_at, s.updated_at,
     p.name AS project_name, p.slug AS project_slug,
-    (SELECT COUNT(*) FROM "tasks" t WHERE t.sprint_id = s.id) AS task_count
+    (SELECT COUNT(*) FROM "tasks" t WHERE t.sprint_id = s.id AND t.project_id = s.project_id) AS task_count
 FROM "sprints" s
 JOIN "projects" p ON s.project_id = p.id
 WHERE s.project_id = $1 AND s.status = 'ACTIVE'
@@ -112,7 +112,7 @@ SELECT
     s.start_date, s.end_date, s.project_id, s.created_by_id, s.updated_by_id, s.created_at, s.updated_at,
     p.name AS project_name, p.slug AS project_slug,
     w.id AS workspace_id, w.name AS workspace_name, w.slug AS workspace_slug,
-    (SELECT COUNT(*) FROM "tasks" t WHERE t.sprint_id = s.id) AS task_count
+    (SELECT COUNT(*) FROM "tasks" t WHERE t.sprint_id = s.id AND t.project_id = s.project_id) AS task_count
 FROM "sprints" s
 JOIN "projects" p ON s.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
@@ -132,6 +132,7 @@ SELECT
     (SELECT COUNT(*) FROM "task_comments" tc WHERE tc.task_id = t.id) AS comment_count
 FROM "tasks" t
 JOIN "task_statuses" ts ON t.status_id = ts.id
+JOIN "sprints" s ON s.id = t.sprint_id AND s.project_id = t.project_id
 WHERE t.sprint_id = $1
 ORDER BY t.priority DESC;
 

@@ -172,12 +172,29 @@ func (r *pgRepository) GetDefaultSprintID(ctx context.Context, projectID uuid.UU
 	return pgtype.UUID{Bytes: id, Valid: true}, nil
 }
 
+func lockSprintForTaskAssignment(ctx context.Context, q *sqlc.Queries, projectID uuid.UUID, sprintID pgtype.UUID) error {
+	if !sprintID.Valid {
+		return nil
+	}
+	_, err := q.LockSprintForTaskAssignment(ctx, sqlc.LockSprintForTaskAssignmentParams{
+		SprintID:  uuid.UUID(sprintID.Bytes),
+		ProjectID: projectID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return apperror.BadRequest("Sprint must belong to the task's project")
+	}
+	return err
+}
+
 func (r *pgRepository) CreateTaskTx(ctx context.Context, in CreateTxInput) (uuid.UUID, error) {
 	var createdID uuid.UUID
 	err := r.db.WithTx(ctx, func(q *sqlc.Queries) error {
 		lockInfo, err := q.LockProjectRowForTaskNumber(ctx, in.ProjectID)
 		if err != nil {
 			return apperror.NotFound("Project not found")
+		}
+		if err := lockSprintForTaskAssignment(ctx, q, in.ProjectID, in.SprintID); err != nil {
+			return err
 		}
 		prefix := lockInfo.Slug
 		if lockInfo.TaskPrefix.Valid && lockInfo.TaskPrefix.String != "" {
@@ -280,6 +297,9 @@ func (r *pgRepository) BulkCreateTasksTx(ctx context.Context, projectID, statusI
 		lockInfo, err := q.LockProjectRowForTaskNumber(ctx, projectID)
 		if err != nil {
 			return apperror.NotFound("Project not found")
+		}
+		if err := lockSprintForTaskAssignment(ctx, q, projectID, sprintID); err != nil {
+			return err
 		}
 		prefix := lockInfo.Slug
 		if lockInfo.TaskPrefix.Valid && lockInfo.TaskPrefix.String != "" {
@@ -435,6 +455,9 @@ func (r *pgRepository) CheckUsersExist(ctx context.Context, userIDs []uuid.UUID)
 
 func (r *pgRepository) UpdateTaskTx(ctx context.Context, params sqlc.UpdateTaskCoreByIDParams, assigneeIDs, reporterIDs *[]uuid.UUID) error {
 	return r.db.WithTx(ctx, func(q *sqlc.Queries) error {
+		if err := lockSprintForTaskAssignment(ctx, q, params.ProjectID, params.SprintID); err != nil {
+			return err
+		}
 		if _, err := q.UpdateTaskCoreByID(ctx, params); err != nil {
 			return err
 		}
@@ -665,6 +688,12 @@ func buildVisibilityClause(b *argBuilder, acc AccessContext, userID uuid.UUID) s
 	return fmt.Sprintf(`(p.visibility = 'PUBLIC' OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = %s)) OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = %s) OR EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = %s AND wm.role IN ('MANAGER','OWNER')))`, uRef, uRef, uRef)
 }
 
+func sprintFilter(b *argBuilder, sprintID uuid.UUID) string {
+	return fmt.Sprintf(`t.sprint_id = %s AND EXISTS (
+		SELECT 1 FROM "sprints" s WHERE s.id = t.sprint_id AND s.project_id = t.project_id
+	)`, b.add(sprintID))
+}
+
 func buildDynamicTaskWhere(
 	b *argBuilder,
 	orgID uuid.UUID,
@@ -687,7 +716,7 @@ func buildDynamicTaskWhere(
 	}
 	if q.SprintID != "" {
 		if sid, err := uuid.Parse(q.SprintID); err == nil {
-			conds = append(conds, fmt.Sprintf("t.sprint_id = %s", b.add(sid)))
+			conds = append(conds, sprintFilter(b, sid))
 		}
 	}
 	if q.ParentTaskID != nil {
@@ -935,7 +964,7 @@ func (r *pgRepository) QueryColumnTasks(ctx context.Context, projectID, statusID
 		fmt.Sprintf("t.project_id = %s", b.add(projectID)),
 	}
 	if sprintID != nil {
-		conds = append(conds, fmt.Sprintf("t.sprint_id = %s", b.add(*sprintID)))
+		conds = append(conds, sprintFilter(b, *sprintID))
 	}
 	if !includeSubtasks {
 		conds = append(conds, "t.parent_task_id IS NULL")
@@ -1182,7 +1211,7 @@ func (r *pgRepository) ResolveBulkTaskIDs(ctx context.Context, all bool, explici
 		conds = append(conds, fmt.Sprintf("p.workspace_id = %s", b.add(*workspaceID)))
 	}
 	if sprintID != nil {
-		conds = append(conds, fmt.Sprintf("t.sprint_id = %s", b.add(*sprintID)))
+		conds = append(conds, sprintFilter(b, *sprintID))
 	}
 	if len(statuses) > 0 {
 		conds = append(conds, fmt.Sprintf("t.status_id::text = ANY(%s::text[])", b.add(statuses)))

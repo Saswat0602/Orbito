@@ -141,7 +141,10 @@ func (s *service) parseCreateInput(ctx context.Context, req CreateTaskRequest, u
 		sid := uuid.MustParse(*req.SprintID)
 		sprintID = pgtype.UUID{Bytes: sid, Valid: true}
 	} else {
-		sprintID, _ = s.repo.GetDefaultSprintID(ctx, projectID)
+		sprintID, err = s.repo.GetDefaultSprintID(ctx, projectID)
+		if err != nil {
+			return CreateTxInput{}, err
+		}
 	}
 
 	taskType := sqlc.TaskTypeTASK
@@ -503,6 +506,7 @@ func (s *service) Update(ctx context.Context, idOrSlug string, req UpdateTaskReq
 
 	params := sqlc.UpdateTaskCoreByIDParams{
 		ID:          taskRow.ID,
+		ProjectID:   taskRow.ProjectID,
 		UpdatedByID: pgtype.UUID{Bytes: userID, Valid: true},
 	}
 

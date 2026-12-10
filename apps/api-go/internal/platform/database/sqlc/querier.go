@@ -475,6 +475,7 @@ type Querier interface {
 	ListWorkspaceValidLabelIDs(ctx context.Context, arg ListWorkspaceValidLabelIDsParams) ([]uuid.UUID, error)
 	ListWorkspacesForUser(ctx context.Context, arg ListWorkspacesForUserParams) ([]ListWorkspacesForUserRow, error)
 	LockProjectRowForTaskNumber(ctx context.Context, id uuid.UUID) (LockProjectRowForTaskNumberRow, error)
+	LockSprintForTaskAssignment(ctx context.Context, arg LockSprintForTaskAssignmentParams) (uuid.UUID, error)
 	MarkAllNotificationsAsRead(ctx context.Context, arg MarkAllNotificationsAsReadParams) (int64, error)
 	MarkCommentSentAsEmail(ctx context.Context, arg MarkCommentSentAsEmailParams) error
 	MarkInboxMessageConverted(ctx context.Context, arg MarkInboxMessageConvertedParams) error

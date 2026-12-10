@@ -24,6 +24,12 @@ FROM "sprints"
 WHERE project_id = $1 AND is_default = true
 LIMIT 1;
 
+-- name: LockSprintForTaskAssignment :one
+SELECT id
+FROM "sprints"
+WHERE id = sqlc.arg(sprint_id) AND project_id = sqlc.arg(project_id)
+FOR KEY SHARE;
+
 -- name: GetFirstStatusInWorkflow :one
 SELECT id
 FROM "task_statuses"
@@ -123,7 +129,7 @@ JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 JOIN "organizations" o ON w.organization_id = o.id
 JOIN "task_statuses" ts ON t.status_id = ts.id
-LEFT JOIN "sprints" sp ON t.sprint_id = sp.id
+LEFT JOIN "sprints" sp ON t.sprint_id = sp.id AND t.project_id = sp.project_id
 LEFT JOIN "tasks" pt ON t.parent_task_id = pt.id
 LEFT JOIN "users" cu ON t.created_by_id = cu.id
 WHERE t.id = $1;
@@ -212,7 +218,7 @@ SET
     allow_email_replies = COALESCE(sqlc.narg(allow_email_replies), allow_email_replies),
     updated_by_id = sqlc.narg(updated_by_id),
     updated_at = CURRENT_TIMESTAMP
-WHERE id = sqlc.arg(id)
+WHERE id = sqlc.arg(id) AND project_id = sqlc.arg(project_id)
 RETURNING id;
 
 -- name: DeleteTaskByID :execrows

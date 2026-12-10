@@ -80,10 +80,11 @@ SELECT
 SELECT
     rt.id, rt.task_id, rt.recurrence_type, rt.interval, rt.days_of_week, rt.day_of_month, rt.month_of_year,
     rt.end_type, rt.end_date, rt.occurrence_count, rt.current_occurrence, rt.is_active, rt.next_occurrence,
-    t.title, t.description, t.type, t.priority, t.project_id, t.status_id, t.sprint_id, t.created_by_id,
+    t.title, t.description, t.type, t.priority, t.project_id, t.status_id, sp.id AS sprint_id, t.created_by_id,
     p.slug AS project_slug, p.workspace_id, w.organization_id
 FROM "recurring_tasks" rt
 JOIN "tasks" t ON rt.task_id = t.id
+LEFT JOIN "sprints" sp ON t.sprint_id = sp.id AND t.project_id = sp.project_id
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 WHERE rt.is_active = true;

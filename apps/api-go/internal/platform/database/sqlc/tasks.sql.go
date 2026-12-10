@@ -660,7 +660,7 @@ JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 JOIN "organizations" o ON w.organization_id = o.id
 JOIN "task_statuses" ts ON t.status_id = ts.id
-LEFT JOIN "sprints" sp ON t.sprint_id = sp.id
+LEFT JOIN "sprints" sp ON t.sprint_id = sp.id AND t.project_id = sp.project_id
 LEFT JOIN "tasks" pt ON t.parent_task_id = pt.id
 LEFT JOIN "users" cu ON t.created_by_id = cu.id
 WHERE t.id = $1
@@ -1476,6 +1476,25 @@ func (q *Queries) LockProjectRowForTaskNumber(ctx context.Context, id uuid.UUID)
 	return i, err
 }
 
+const lockSprintForTaskAssignment = `-- name: LockSprintForTaskAssignment :one
+SELECT id
+FROM "sprints"
+WHERE id = $1 AND project_id = $2
+FOR KEY SHARE
+`
+
+type LockSprintForTaskAssignmentParams struct {
+	SprintID  uuid.UUID `json:"sprint_id"`
+	ProjectID uuid.UUID `json:"project_id"`
+}
+
+func (q *Queries) LockSprintForTaskAssignment(ctx context.Context, arg LockSprintForTaskAssignmentParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockSprintForTaskAssignment, arg.SprintID, arg.ProjectID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const resolveTaskIDBySlug = `-- name: ResolveTaskIDBySlug :one
 SELECT id
 FROM "tasks"
@@ -1631,7 +1650,7 @@ SET
     allow_email_replies = COALESCE($18, allow_email_replies),
     updated_by_id = $19,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = $20
+WHERE id = $20 AND project_id = $21
 RETURNING id
 `
 
@@ -1656,6 +1675,7 @@ type UpdateTaskCoreByIDParams struct {
 	AllowEmailReplies pgtype.Bool      `json:"allow_email_replies"`
 	UpdatedByID       pgtype.UUID      `json:"updated_by_id"`
 	ID                uuid.UUID        `json:"id"`
+	ProjectID         uuid.UUID        `json:"project_id"`
 }
 
 func (q *Queries) UpdateTaskCoreByID(ctx context.Context, arg UpdateTaskCoreByIDParams) (uuid.UUID, error) {
@@ -1680,6 +1700,7 @@ func (q *Queries) UpdateTaskCoreByID(ctx context.Context, arg UpdateTaskCoreByID
 		arg.AllowEmailReplies,
 		arg.UpdatedByID,
 		arg.ID,
+		arg.ProjectID,
 	)
 	var id uuid.UUID
 	err := row.Scan(&id)

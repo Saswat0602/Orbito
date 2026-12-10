@@ -29,7 +29,10 @@ AND ($5::text IS NULL OR (
 AND (cardinality($6::"TaskType"[]) = 0 OR t.type = ANY($6::"TaskType"[]))
 AND (cardinality($7::"TaskPriority"[]) = 0 OR t.priority = ANY($7::"TaskPriority"[]))
 AND (cardinality($8::uuid[]) = 0 OR t.status_id = ANY($8::uuid[]))
-AND (cardinality($9::uuid[]) = 0 OR t.sprint_id = ANY($9::uuid[]))
+AND (cardinality($9::uuid[]) = 0 OR (
+    t.sprint_id = ANY($9::uuid[])
+    AND EXISTS (SELECT 1 FROM "sprints" sp WHERE sp.id = t.sprint_id AND sp.project_id = t.project_id)
+))
 AND (cardinality($10::uuid[]) = 0 OR EXISTS (
     SELECT 1 FROM "task_assignees" ta WHERE ta.task_id = t.id AND ta.user_id = ANY($10::uuid[])
 ))
@@ -613,7 +616,7 @@ FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 LEFT JOIN "task_statuses" ts ON t.status_id = ts.id
-LEFT JOIN "sprints" sp ON t.sprint_id = sp.id
+LEFT JOIN "sprints" sp ON t.sprint_id = sp.id AND t.project_id = sp.project_id
 WHERE p.id = ANY($1::uuid[])
 AND ($2::uuid IS NULL OR w.organization_id = $2::uuid)
 AND ($3::uuid IS NULL OR p.workspace_id = $3::uuid)
@@ -626,7 +629,7 @@ AND ($5::text IS NULL OR (
 AND (cardinality($6::"TaskType"[]) = 0 OR t.type = ANY($6::"TaskType"[]))
 AND (cardinality($7::"TaskPriority"[]) = 0 OR t.priority = ANY($7::"TaskPriority"[]))
 AND (cardinality($8::uuid[]) = 0 OR t.status_id = ANY($8::uuid[]))
-AND (cardinality($9::uuid[]) = 0 OR t.sprint_id = ANY($9::uuid[]))
+AND (cardinality($9::uuid[]) = 0 OR sp.id = ANY($9::uuid[]))
 AND (cardinality($10::uuid[]) = 0 OR EXISTS (
     SELECT 1 FROM "task_assignees" ta WHERE ta.task_id = t.id AND ta.user_id = ANY($10::uuid[])
 ))

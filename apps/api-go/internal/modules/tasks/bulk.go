@@ -33,7 +33,10 @@ func (s *service) BulkCreate(ctx context.Context, req BulkCreateTasksRequest, us
 		sid := uuid.MustParse(*req.SprintID)
 		sprintUUID = pgtype.UUID{Bytes: sid, Valid: true}
 	} else {
-		sprintUUID, _ = s.repo.GetDefaultSprintID(ctx, projectID)
+		sprintUUID, err = s.repo.GetDefaultSprintID(ctx, projectID)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	items := make([]CreateTxInput, 0, len(req.Tasks))
@@ -261,6 +264,7 @@ func (s *service) BulkUpdateTasksStatus(ctx context.Context, req BulkUpdateTasks
 
 		params := sqlc.UpdateTaskCoreByIDParams{
 			ID:          tid,
+			ProjectID:   taskRow.ProjectID,
 			StatusID:    pgtype.UUID{Bytes: appliedStatus.ID, Valid: true},
 			UpdatedByID: pgtype.UUID{Bytes: userID, Valid: true},
 		}

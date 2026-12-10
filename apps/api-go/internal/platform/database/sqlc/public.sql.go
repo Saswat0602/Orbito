@@ -347,7 +347,7 @@ SELECT
 FROM "sprints" sp
 JOIN "projects" p ON sp.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
-LEFT JOIN "tasks" t ON t.sprint_id = sp.id
+LEFT JOIN "tasks" t ON t.sprint_id = sp.id AND t.project_id = sp.project_id
 LEFT JOIN "task_statuses" ts ON t.status_id = ts.id
 WHERE sp.id = $1 AND w.slug = $2 AND p.slug = $3 AND p.visibility = 'PUBLIC'
 GROUP BY sp.id, sp.name, sp.goal, sp.status, sp.start_date, sp.end_date, sp.created_at
@@ -392,7 +392,7 @@ func (q *Queries) GetPublicSprintByID(ctx context.Context, arg GetPublicSprintBy
 const getPublicTaskByIDOrSlug = `-- name: GetPublicTaskByIDOrSlug :one
 SELECT
     t.id, t.title, t.description, t.type, t.priority, t.slug, t.due_date, t.created_at, t.updated_at,
-    t.project_id, t.status_id, t.sprint_id, t.parent_task_id,
+    t.project_id, t.status_id, sp.id AS sprint_id, t.parent_task_id,
     ts.id AS status_row_id, ts.name AS status_name, ts.color AS status_color, ts.category AS status_category,
     sp.id AS sprint_row_id, sp.name AS sprint_name, sp.status AS sprint_status, sp.start_date AS sprint_start_date, sp.end_date AS sprint_end_date,
     pt.title AS parent_title, pt.slug AS parent_slug, pt.type AS parent_type,
@@ -404,7 +404,7 @@ JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 JOIN "organizations" o ON w.organization_id = o.id
 LEFT JOIN "task_statuses" ts ON t.status_id = ts.id
-LEFT JOIN "sprints" sp ON t.sprint_id = sp.id
+LEFT JOIN "sprints" sp ON t.sprint_id = sp.id AND t.project_id = sp.project_id
 LEFT JOIN "tasks" pt ON t.parent_task_id = pt.id
 WHERE (($1::boolean AND t.id = $2::uuid) OR (NOT $1::boolean AND t.slug = $3::text))
   AND p.visibility = 'PUBLIC'
@@ -503,7 +503,7 @@ SELECT
     sp.id AS sprint_id, sp.name AS sprint_name, sp.start_date AS sprint_start_date, sp.end_date AS sprint_end_date
 FROM "tasks" t
 LEFT JOIN "task_statuses" ts ON t.status_id = ts.id
-LEFT JOIN "sprints" sp ON t.sprint_id = sp.id
+LEFT JOIN "sprints" sp ON t.sprint_id = sp.id AND t.project_id = sp.project_id
 WHERE t.project_id = $1::uuid
   AND (
       ($2::timestamp IS NULL AND $3::timestamp IS NULL AND (
@@ -577,7 +577,7 @@ SELECT sp.id, sp.name, sp.status, sp.start_date, sp.end_date,
     COALESCE(SUM(COALESCE(t.story_points, 0)), 0)::bigint AS total_points,
     COALESCE(SUM(CASE WHEN ts.category = 'DONE' THEN COALESCE(t.story_points, 0) ELSE 0 END), 0)::bigint AS completed_points
 FROM "sprints" sp
-LEFT JOIN "tasks" t ON t.sprint_id = sp.id
+LEFT JOIN "tasks" t ON t.sprint_id = sp.id AND t.project_id = sp.project_id
 LEFT JOIN "task_statuses" ts ON t.status_id = ts.id
 WHERE sp.project_id = $1
 GROUP BY sp.id, sp.name, sp.status, sp.start_date, sp.end_date
@@ -632,7 +632,7 @@ SELECT
     COUNT(t.id)::bigint AS total_tasks,
     COALESCE(SUM(CASE WHEN ts.category = 'DONE' THEN 1 ELSE 0 END), 0)::bigint AS completed_tasks
 FROM "sprints" sp
-LEFT JOIN "tasks" t ON t.sprint_id = sp.id
+LEFT JOIN "tasks" t ON t.sprint_id = sp.id AND t.project_id = sp.project_id
 LEFT JOIN "task_statuses" ts ON t.status_id = ts.id
 WHERE sp.project_id = $1
 GROUP BY sp.id, sp.name, sp.goal, sp.status, sp.start_date, sp.end_date, sp.created_at
@@ -948,6 +948,7 @@ SELECT
 FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "sprints" sp ON t.sprint_id = sp.id AND t.project_id = sp.project_id
 LEFT JOIN "task_statuses" ts ON t.status_id = ts.id
 WHERE t.sprint_id = $1 AND w.slug = $2 AND p.slug = $3 AND p.visibility = 'PUBLIC'
 ORDER BY t.created_at DESC

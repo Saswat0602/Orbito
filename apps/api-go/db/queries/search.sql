@@ -168,7 +168,10 @@ AND (sqlc.narg(query_text)::text IS NULL OR (
 AND (cardinality(sqlc.arg(task_types)::"TaskType"[]) = 0 OR t.type = ANY(sqlc.arg(task_types)::"TaskType"[]))
 AND (cardinality(sqlc.arg(priorities)::"TaskPriority"[]) = 0 OR t.priority = ANY(sqlc.arg(priorities)::"TaskPriority"[]))
 AND (cardinality(sqlc.arg(status_ids)::uuid[]) = 0 OR t.status_id = ANY(sqlc.arg(status_ids)::uuid[]))
-AND (cardinality(sqlc.arg(sprint_ids)::uuid[]) = 0 OR t.sprint_id = ANY(sqlc.arg(sprint_ids)::uuid[]))
+AND (cardinality(sqlc.arg(sprint_ids)::uuid[]) = 0 OR (
+    t.sprint_id = ANY(sqlc.arg(sprint_ids)::uuid[])
+    AND EXISTS (SELECT 1 FROM "sprints" sp WHERE sp.id = t.sprint_id AND sp.project_id = t.project_id)
+))
 AND (cardinality(sqlc.arg(assignee_ids)::uuid[]) = 0 OR EXISTS (
     SELECT 1 FROM "task_assignees" ta WHERE ta.task_id = t.id AND ta.user_id = ANY(sqlc.arg(assignee_ids)::uuid[])
 ))
@@ -195,7 +198,7 @@ FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 LEFT JOIN "task_statuses" ts ON t.status_id = ts.id
-LEFT JOIN "sprints" sp ON t.sprint_id = sp.id
+LEFT JOIN "sprints" sp ON t.sprint_id = sp.id AND t.project_id = sp.project_id
 WHERE p.id = ANY(sqlc.arg(proj_ids)::uuid[])
 AND (sqlc.narg(filter_org_id)::uuid IS NULL OR w.organization_id = sqlc.narg(filter_org_id)::uuid)
 AND (sqlc.narg(filter_ws_id)::uuid IS NULL OR p.workspace_id = sqlc.narg(filter_ws_id)::uuid)
@@ -208,7 +211,7 @@ AND (sqlc.narg(query_text)::text IS NULL OR (
 AND (cardinality(sqlc.arg(task_types)::"TaskType"[]) = 0 OR t.type = ANY(sqlc.arg(task_types)::"TaskType"[]))
 AND (cardinality(sqlc.arg(priorities)::"TaskPriority"[]) = 0 OR t.priority = ANY(sqlc.arg(priorities)::"TaskPriority"[]))
 AND (cardinality(sqlc.arg(status_ids)::uuid[]) = 0 OR t.status_id = ANY(sqlc.arg(status_ids)::uuid[]))
-AND (cardinality(sqlc.arg(sprint_ids)::uuid[]) = 0 OR t.sprint_id = ANY(sqlc.arg(sprint_ids)::uuid[]))
+AND (cardinality(sqlc.arg(sprint_ids)::uuid[]) = 0 OR sp.id = ANY(sqlc.arg(sprint_ids)::uuid[]))
 AND (cardinality(sqlc.arg(assignee_ids)::uuid[]) = 0 OR EXISTS (
     SELECT 1 FROM "task_assignees" ta WHERE ta.task_id = t.id AND ta.user_id = ANY(sqlc.arg(assignee_ids)::uuid[])
 ))

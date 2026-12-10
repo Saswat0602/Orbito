@@ -289,6 +289,7 @@ SELECT
     ts.name AS status_name, ts.color AS status_color
 FROM "tasks" t
 JOIN "task_statuses" ts ON t.status_id = ts.id
+JOIN "sprints" s ON s.id = t.sprint_id AND s.project_id = t.project_id
 WHERE t.sprint_id = $1
 ORDER BY t.created_at ASC
 `

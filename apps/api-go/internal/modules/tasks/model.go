@@ -99,8 +99,10 @@ func evaluateTaskAccess(row *sqlc.GetTaskAccessDetailsRow, userID uuid.UUID, isS
 
 func mapTaskRowBase(r *sqlc.GetTaskFullByIDRow) TaskResponse {
 	var sprintBrief *SprintBrief
-	if r.SprintID.Valid {
+	var sprintID *string
+	if r.SprintID.Valid && r.SprintName.Valid {
 		sid := uuid.UUID(r.SprintID.Bytes).String()
+		sprintID = &sid
 		sprintBrief = &SprintBrief{
 			ID:        sid,
 			Name:      r.SprintName.String,
@@ -149,7 +151,7 @@ func mapTaskRowBase(r *sqlc.GetTaskFullByIDRow) TaskResponse {
 		CustomFields:      decodeJSONField(r.CustomFields),
 		ProjectID:         r.ProjectID.String(),
 		StatusID:          r.StatusID.String(),
-		SprintID:          pgUUIDPtr(r.SprintID),
+		SprintID:          sprintID,
 		ParentTaskID:      pgUUIDPtr(r.ParentTaskID),
 		CreatedBy:         pgUUIDPtr(r.CreatedByID),
 		CreatedAt:         formatTS(r.CreatedAt),

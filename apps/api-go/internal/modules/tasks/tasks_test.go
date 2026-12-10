@@ -208,6 +208,21 @@ func TestRecurrenceMathAndMemberRBAC(t *testing.T) {
 	assert.Contains(t, share.ShareURL, "http://localhost:3001/public/task/")
 }
 
+func TestTaskDetailOmitsSprintOutsideProject(t *testing.T) {
+	sprintID := uuid.New()
+	row := sqlc.GetTaskFullByIDRow{SprintID: pgtype.UUID{Bytes: sprintID, Valid: true}}
+	resp := mapTaskRowBase(&row)
+	assert.Nil(t, resp.SprintID)
+	assert.Nil(t, resp.Sprint)
+
+	row.SprintName = pgtype.Text{String: "Iteration 1", Valid: true}
+	resp = mapTaskRowBase(&row)
+	require.NotNil(t, resp.SprintID)
+	assert.Equal(t, sprintID.String(), *resp.SprintID)
+	require.NotNil(t, resp.Sprint)
+	assert.Equal(t, "Iteration 1", resp.Sprint.Name)
+}
+
 func TestExplicitProjectViewerCannotWriteTaskContent(t *testing.T) {
 	user, task := uuid.New(), uuid.New()
 	row := &sqlc.GetTaskAccessDetailsRow{
