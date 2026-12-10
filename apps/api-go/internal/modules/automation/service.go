@@ -48,6 +48,9 @@ type Service interface {
 	ToggleStatus(ctx context.Context, id, callerID uuid.UUID, isSuperAdmin bool) (*RuleResponse, error)
 	Remove(ctx context.Context, id, callerID uuid.UUID, isSuperAdmin bool) error
 	GetExecutionStats(ctx context.Context, id, callerID uuid.UUID, isSuperAdmin bool) (*RuleStatsResponse, error)
+	GetControls(ctx context.Context, workspaceID uuid.UUID, callerID uuid.UUID, isSuperAdmin bool) (*AutomationControlsResponse, error)
+	UpdateControls(ctx context.Context, req UpdateControlsRequest, callerID uuid.UUID, isSuperAdmin bool) (*AutomationControlsResponse, error)
+	ListExecutions(ctx context.Context, q ExecutionHistoryQuery, callerID uuid.UUID, isSuperAdmin bool) (*PaginatedExecutionsResponse, error)
 
 	HandleTaskCreated(ctx context.Context, taskID, projectID uuid.UUID, taskData map[string]any, reporterID *uuid.UUID)
 	HandleTaskUpdated(ctx context.Context, taskID, projectID uuid.UUID, updates map[string]any, userID uuid.UUID)
@@ -192,6 +195,11 @@ func (s *service) Create(ctx context.Context, req CreateRuleRequest, callerID uu
 		return nil, apperror.BadRequest("Invalid actionConfig JSON")
 	}
 
+	maxHourly := DefaultRuleMaxRunsPerHour
+	if req.MaxRunsPerHour != nil && *req.MaxRunsPerHour > 0 {
+		maxHourly = *req.MaxRunsPerHour
+	}
+
 	id, err := s.repo.CreateRule(ctx, sqlc.CreateAutomationRuleParams{
 		ID:             uuid.New(),
 		Name:           strings.TrimSpace(req.Name),
@@ -204,6 +212,7 @@ func (s *service) Create(ctx context.Context, req CreateRuleRequest, callerID uu
 		OrganizationID: orgUUID,
 		WorkspaceID:    wsUUID,
 		ProjectID:      projUUID,
+		MaxRunsPerHour: maxHourly,
 		CreatedByID:    pgtype.UUID{Bytes: callerID, Valid: callerID != uuid.Nil},
 	})
 	if err != nil {
@@ -337,6 +346,9 @@ func (s *service) Update(ctx context.Context, id uuid.UUID, req UpdateRuleReques
 		}
 		params.ActionConfig = b
 	}
+	if req.MaxRunsPerHour != nil && *req.MaxRunsPerHour > 0 {
+		params.MaxRunsPerHour = pgtype.Int4{Int32: *req.MaxRunsPerHour, Valid: true}
+	}
 
 	affected, err := s.repo.UpdateRule(ctx, params)
 	if err != nil {
@@ -464,11 +476,22 @@ func (s *service) HandleCommentAdded(ctx context.Context, taskID, projectID uuid
 }
 
 func (s *service) dispatchTrigger(ctx context.Context, trig sqlc.TriggerType, projectID *uuid.UUID, triggerData map[string]any, actorID *uuid.UUID) {
+	depth := TriggerDepth(ctx)
+	if depth >= MaxTriggerDepth {
+		s.log.Warn("Skipping automation trigger because recursion depth reached max", slog.String("trigger", string(trig)), slog.Int("depth", depth))
+		return
+	}
 	if s.enqueuer == nil || projectID == nil || *projectID == uuid.Nil {
 		return
 	}
 	hier, err := s.repo.GetProjectHierarchy(ctx, *projectID)
 	if err != nil || hier == nil {
+		return
+	}
+	paused, pErr := s.repo.IsWorkspacePaused(ctx, hier.WorkspaceID)
+	if pErr != nil {
+		s.log.Warn("Failed checking workspace automation pause state", slog.String("workspaceId", hier.WorkspaceID.String()), slog.String("error", pErr.Error()))
+	} else if paused {
 		return
 	}
 	projFilter := pgtype.UUID{Bytes: hier.ID, Valid: true}
@@ -491,6 +514,7 @@ func (s *service) dispatchTrigger(ctx context.Context, trig sqlc.TriggerType, pr
 			TriggerType:   string(trig),
 			TriggerData:   triggerData,
 			TriggeredByID: actorID,
+			Depth:         depth,
 		}
 		var enqErr error
 		if keyed, ok := s.enqueuer.(KeyedQueueEnqueuer); ok {
@@ -505,7 +529,18 @@ func (s *service) dispatchTrigger(ctx context.Context, trig sqlc.TriggerType, pr
 }
 
 func parseTriggerType(raw string) (sqlc.TriggerType, bool) {
-	val := sqlc.TriggerType(strings.TrimSpace(raw))
+	normalized := strings.ToUpper(strings.TrimSpace(raw))
+	switch normalized {
+	case "STATUS_CHANGED":
+		return sqlc.TriggerTypeTASKSTATUSCHANGED, true
+	case "ASSIGNEE_CHANGED":
+		return sqlc.TriggerTypeTASKASSIGNED, true
+	case "DUE_DATE_APPROACHING":
+		return sqlc.TriggerTypeTASKDUEDATEAPPROACHING, true
+	case "PRIORITY_CHANGED":
+		return sqlc.TriggerTypeTASKUPDATED, true
+	}
+	val := sqlc.TriggerType(normalized)
 	switch val {
 	case sqlc.TriggerTypeTASKCREATED,
 		sqlc.TriggerTypeTASKUPDATED,
@@ -524,7 +559,14 @@ func parseTriggerType(raw string) (sqlc.TriggerType, bool) {
 }
 
 func parseActionType(raw string) (sqlc.ActionType, bool) {
-	val := sqlc.ActionType(strings.TrimSpace(raw))
+	normalized := strings.ToUpper(strings.TrimSpace(raw))
+	switch normalized {
+	case "UPDATE_STATUS":
+		return sqlc.ActionTypeCHANGESTATUS, true
+	case "ASSIGN_USER":
+		return sqlc.ActionTypeASSIGNTASK, true
+	}
+	val := sqlc.ActionType(normalized)
 	switch val {
 	case sqlc.ActionTypeASSIGNTASK,
 		sqlc.ActionTypeCHANGESTATUS,
@@ -543,7 +585,11 @@ func parseActionType(raw string) (sqlc.ActionType, bool) {
 }
 
 func parseRuleStatus(raw string) (sqlc.RuleStatus, bool) {
-	val := sqlc.RuleStatus(strings.TrimSpace(raw))
+	normalized := strings.ToUpper(strings.TrimSpace(raw))
+	if normalized == "PAUSED" {
+		return sqlc.RuleStatusINACTIVE, true
+	}
+	val := sqlc.RuleStatus(normalized)
 	switch val {
 	case sqlc.RuleStatusACTIVE, sqlc.RuleStatusINACTIVE, sqlc.RuleStatusDRAFT:
 		return val, true

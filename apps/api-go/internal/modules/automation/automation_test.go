@@ -31,8 +31,12 @@ type stubRepo struct {
 	tasks           map[uuid.UUID]sqlc.GetTaskForAutomationActionRow
 	validStatuses   map[uuid.UUID]sqlc.ValidateTaskStatusForAutomationRow
 	validLabels     map[uuid.UUID]bool
-	validSprints    map[uuid.UUID]bool
-	ineligibleUsers map[uuid.UUID]bool
+	validSprints      map[uuid.UUID]bool
+	ineligibleUsers   map[uuid.UUID]bool
+	wsPaused          map[uuid.UUID]bool
+	wsExecCount       map[uuid.UUID]int64
+	ruleExecCount     map[uuid.UUID]int64
+	filteredExecRows  []sqlc.ListRuleExecutionsFilteredRow
 }
 
 func (s *stubRepo) CreateRule(_ context.Context, params sqlc.CreateAutomationRuleParams) (uuid.UUID, error) {
@@ -49,6 +53,7 @@ func (s *stubRepo) CreateRule(_ context.Context, params sqlc.CreateAutomationRul
 		OrganizationID: params.OrganizationID,
 		WorkspaceID:    params.WorkspaceID,
 		ProjectID:      params.ProjectID,
+		MaxRunsPerHour: params.MaxRunsPerHour,
 		CreatedByID:    params.CreatedByID,
 		CreatedAt:      now,
 		UpdatedAt:      now,
@@ -210,6 +215,80 @@ func (s *stubRepo) UpdateTaskPriority(_ context.Context, _ uuid.UUID, _ sqlc.Tas
 	return nil
 }
 func (s *stubRepo) UpdateTaskDueDate(_ context.Context, _ uuid.UUID, _ time.Time) error { return nil }
+
+func (s *stubRepo) GetWorkspaceControls(_ context.Context, wsID uuid.UUID) (*sqlc.GetWorkspaceAutomationPauseStateRow, error) {
+	paused := s.wsPaused != nil && s.wsPaused[wsID]
+	return &sqlc.GetWorkspaceAutomationPauseStateRow{ID: wsID, AutomationsPaused: paused}, nil
+}
+
+func (s *stubRepo) IsWorkspacePaused(_ context.Context, wsID uuid.UUID) (bool, error) {
+	return s.wsPaused != nil && s.wsPaused[wsID], nil
+}
+
+func (s *stubRepo) SetWorkspacePaused(_ context.Context, wsID uuid.UUID, paused bool) (bool, error) {
+	if s.wsPaused == nil {
+		s.wsPaused = make(map[uuid.UUID]bool)
+	}
+	s.wsPaused[wsID] = paused
+	return paused, nil
+}
+
+func (s *stubRepo) CountWorkspaceExecutionsSince(_ context.Context, wsID uuid.UUID, _ time.Time) (int64, error) {
+	if s.wsExecCount == nil {
+		return 0, nil
+	}
+	return s.wsExecCount[wsID], nil
+}
+
+func (s *stubRepo) CountRuleExecutionsSince(_ context.Context, ruleID uuid.UUID, _ time.Time) (int64, error) {
+	if s.ruleExecCount == nil {
+		return 0, nil
+	}
+	return s.ruleExecCount[ruleID], nil
+}
+
+func (s *stubRepo) RecordRuleFailureAndMaybePause(_ context.Context, ruleID uuid.UUID, threshold int32, reason string) (*sqlc.RecordRuleFailureAndMaybePauseRow, error) {
+	r, ok := s.rules[ruleID]
+	if !ok {
+		return nil, nil
+	}
+	r.ConsecutiveFailures++
+	if r.ConsecutiveFailures >= threshold {
+		r.Status = sqlc.RuleStatusINACTIVE
+		r.PausedReason = pgtype.Text{String: reason, Valid: reason != ""}
+		r.PausedAt = pgtype.Timestamp{Time: time.Now().UTC(), Valid: true}
+	}
+	s.rules[ruleID] = r
+	return &sqlc.RecordRuleFailureAndMaybePauseRow{
+		Status:              r.Status,
+		ConsecutiveFailures: r.ConsecutiveFailures,
+		PausedReason:        r.PausedReason,
+		PausedAt:            r.PausedAt,
+	}, nil
+}
+
+func (s *stubRepo) ListExecutionsFiltered(_ context.Context, params sqlc.ListRuleExecutionsFilteredParams) ([]sqlc.ListRuleExecutionsFilteredRow, int64, error) {
+	out := make([]sqlc.ListRuleExecutionsFilteredRow, 0)
+	for _, row := range s.filteredExecRows {
+		if params.RuleID.Valid && uuid.UUID(params.RuleID.Bytes) != row.RuleID {
+			continue
+		}
+		if params.Success.Valid && params.Success.Bool != row.Success {
+			continue
+		}
+		out = append(out, row)
+	}
+	total := int64(len(out))
+	start := int(params.Offs)
+	if start >= len(out) {
+		return nil, total, nil
+	}
+	end := start + int(params.Lim)
+	if end > len(out) {
+		end = len(out)
+	}
+	return out[start:end], total, nil
+}
 
 type stubEnqueuer struct {
 	payloads []ExecutionJobPayload

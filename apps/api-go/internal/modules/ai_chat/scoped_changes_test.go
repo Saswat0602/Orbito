@@ -215,3 +215,4 @@ func TestApplyChangesEnforcesCallerRBAC(t *testing.T) {
 	assert.True(t, strings.Contains(mgrRec.Body.String(), `"success":true`))
 	assert.Contains(t, mgrRec.Body.String(), `/acme/core/tasks/core-1`)
 }
+

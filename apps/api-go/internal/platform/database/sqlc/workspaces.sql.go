@@ -123,7 +123,7 @@ INSERT INTO "workspaces" (
     id, name, slug, description, avatar, color, settings, organization_id, parent_workspace_id, path, created_by_id, updated_by_id, created_at, updated_at, archive
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, false
-) RETURNING id, name, slug, description, avatar, color, settings, organization_id, parent_workspace_id, path, created_by_id, updated_by_id, created_at, updated_at, archive
+) RETURNING id, name, slug, description, avatar, color, settings, organization_id, parent_workspace_id, path, created_by_id, updated_by_id, created_at, updated_at, archive, automations_paused
 `
 
 type CreateWorkspaceParams struct {
@@ -173,6 +173,7 @@ func (q *Queries) CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Archive,
+		&i.AutomationsPaused,
 	)
 	return i, err
 }
@@ -229,7 +230,7 @@ func (q *Queries) DeleteWorkspace(ctx context.Context, id uuid.UUID) error {
 }
 
 const getWorkspaceByID = `-- name: GetWorkspaceByID :one
-SELECT w.id, w.name, w.slug, w.description, w.avatar, w.color, w.settings, w.organization_id, w.parent_workspace_id, w.path, w.created_by_id, w.updated_by_id, w.created_at, w.updated_at, w.archive,
+SELECT w.id, w.name, w.slug, w.description, w.avatar, w.color, w.settings, w.organization_id, w.parent_workspace_id, w.path, w.created_by_id, w.updated_by_id, w.created_at, w.updated_at, w.archive, w.automations_paused,
        o.name AS organization_name, o.slug AS organization_slug, o.owner_id AS organization_owner_id
 FROM "workspaces" w
 JOIN "organizations" o ON w.organization_id = o.id
@@ -252,6 +253,7 @@ type GetWorkspaceByIDRow struct {
 	CreatedAt           pgtype.Timestamp `json:"created_at"`
 	UpdatedAt           pgtype.Timestamp `json:"updated_at"`
 	Archive             bool             `json:"archive"`
+	AutomationsPaused   bool             `json:"automations_paused"`
 	OrganizationName    string           `json:"organization_name"`
 	OrganizationSlug    string           `json:"organization_slug"`
 	OrganizationOwnerID uuid.UUID        `json:"organization_owner_id"`
@@ -276,6 +278,7 @@ func (q *Queries) GetWorkspaceByID(ctx context.Context, id uuid.UUID) (GetWorksp
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Archive,
+		&i.AutomationsPaused,
 		&i.OrganizationName,
 		&i.OrganizationSlug,
 		&i.OrganizationOwnerID,
@@ -284,7 +287,7 @@ func (q *Queries) GetWorkspaceByID(ctx context.Context, id uuid.UUID) (GetWorksp
 }
 
 const getWorkspaceByOrgAndSlug = `-- name: GetWorkspaceByOrgAndSlug :one
-SELECT w.id, w.name, w.slug, w.description, w.avatar, w.color, w.settings, w.organization_id, w.parent_workspace_id, w.path, w.created_by_id, w.updated_by_id, w.created_at, w.updated_at, w.archive,
+SELECT w.id, w.name, w.slug, w.description, w.avatar, w.color, w.settings, w.organization_id, w.parent_workspace_id, w.path, w.created_by_id, w.updated_by_id, w.created_at, w.updated_at, w.archive, w.automations_paused,
        o.name AS organization_name, o.slug AS organization_slug, o.owner_id AS organization_owner_id
 FROM "workspaces" w
 JOIN "organizations" o ON w.organization_id = o.id
@@ -312,6 +315,7 @@ type GetWorkspaceByOrgAndSlugRow struct {
 	CreatedAt           pgtype.Timestamp `json:"created_at"`
 	UpdatedAt           pgtype.Timestamp `json:"updated_at"`
 	Archive             bool             `json:"archive"`
+	AutomationsPaused   bool             `json:"automations_paused"`
 	OrganizationName    string           `json:"organization_name"`
 	OrganizationSlug    string           `json:"organization_slug"`
 	OrganizationOwnerID uuid.UUID        `json:"organization_owner_id"`
@@ -336,6 +340,7 @@ func (q *Queries) GetWorkspaceByOrgAndSlug(ctx context.Context, arg GetWorkspace
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Archive,
+		&i.AutomationsPaused,
 		&i.OrganizationName,
 		&i.OrganizationSlug,
 		&i.OrganizationOwnerID,
@@ -344,7 +349,7 @@ func (q *Queries) GetWorkspaceByOrgAndSlug(ctx context.Context, arg GetWorkspace
 }
 
 const getWorkspaceBySlugOnly = `-- name: GetWorkspaceBySlugOnly :one
-SELECT w.id, w.name, w.slug, w.description, w.avatar, w.color, w.settings, w.organization_id, w.parent_workspace_id, w.path, w.created_by_id, w.updated_by_id, w.created_at, w.updated_at, w.archive,
+SELECT w.id, w.name, w.slug, w.description, w.avatar, w.color, w.settings, w.organization_id, w.parent_workspace_id, w.path, w.created_by_id, w.updated_by_id, w.created_at, w.updated_at, w.archive, w.automations_paused,
        o.name AS organization_name, o.slug AS organization_slug, o.owner_id AS organization_owner_id
 FROM "workspaces" w
 JOIN "organizations" o ON w.organization_id = o.id
@@ -367,6 +372,7 @@ type GetWorkspaceBySlugOnlyRow struct {
 	CreatedAt           pgtype.Timestamp `json:"created_at"`
 	UpdatedAt           pgtype.Timestamp `json:"updated_at"`
 	Archive             bool             `json:"archive"`
+	AutomationsPaused   bool             `json:"automations_paused"`
 	OrganizationName    string           `json:"organization_name"`
 	OrganizationSlug    string           `json:"organization_slug"`
 	OrganizationOwnerID uuid.UUID        `json:"organization_owner_id"`
@@ -391,6 +397,7 @@ func (q *Queries) GetWorkspaceBySlugOnly(ctx context.Context, slug string) (GetW
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Archive,
+		&i.AutomationsPaused,
 		&i.OrganizationName,
 		&i.OrganizationSlug,
 		&i.OrganizationOwnerID,
@@ -399,7 +406,7 @@ func (q *Queries) GetWorkspaceBySlugOnly(ctx context.Context, slug string) (GetW
 }
 
 const listArchivedWorkspaces = `-- name: ListArchivedWorkspaces :many
-SELECT w.id, w.name, w.slug, w.description, w.avatar, w.color, w.settings, w.organization_id, w.parent_workspace_id, w.path, w.created_by_id, w.updated_by_id, w.created_at, w.updated_at, w.archive
+SELECT w.id, w.name, w.slug, w.description, w.avatar, w.color, w.settings, w.organization_id, w.parent_workspace_id, w.path, w.created_by_id, w.updated_by_id, w.created_at, w.updated_at, w.archive, w.automations_paused
 FROM "workspaces" w
 WHERE w.organization_id = $1 AND w.archive = true
 ORDER BY w.updated_at DESC
@@ -430,6 +437,7 @@ func (q *Queries) ListArchivedWorkspaces(ctx context.Context, organizationID uui
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Archive,
+			&i.AutomationsPaused,
 		); err != nil {
 			return nil, err
 		}
@@ -544,7 +552,7 @@ func (q *Queries) ListWorkspaceTree(ctx context.Context, organizationID uuid.UUI
 }
 
 const listWorkspacesForUser = `-- name: ListWorkspacesForUser :many
-SELECT DISTINCT w.id, w.name, w.slug, w.description, w.avatar, w.color, w.settings, w.organization_id, w.parent_workspace_id, w.path, w.created_by_id, w.updated_by_id, w.created_at, w.updated_at, w.archive, wm.role AS user_role
+SELECT DISTINCT w.id, w.name, w.slug, w.description, w.avatar, w.color, w.settings, w.organization_id, w.parent_workspace_id, w.path, w.created_by_id, w.updated_by_id, w.created_at, w.updated_at, w.archive, w.automations_paused, wm.role AS user_role
 FROM "workspaces" w
 JOIN "workspace_members" wm ON w.id = wm.workspace_id
 WHERE wm.user_id = $1
@@ -576,6 +584,7 @@ type ListWorkspacesForUserRow struct {
 	CreatedAt         pgtype.Timestamp `json:"created_at"`
 	UpdatedAt         pgtype.Timestamp `json:"updated_at"`
 	Archive           bool             `json:"archive"`
+	AutomationsPaused bool             `json:"automations_paused"`
 	UserRole          Role             `json:"user_role"`
 }
 
@@ -604,6 +613,7 @@ func (q *Queries) ListWorkspacesForUser(ctx context.Context, arg ListWorkspacesF
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Archive,
+			&i.AutomationsPaused,
 			&i.UserRole,
 		); err != nil {
 			return nil, err
@@ -645,7 +655,7 @@ SET name = COALESCE(NULLIF($2, ''), name),
     updated_by_id = $8,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $1
-RETURNING id, name, slug, description, avatar, color, settings, organization_id, parent_workspace_id, path, created_by_id, updated_by_id, created_at, updated_at, archive
+RETURNING id, name, slug, description, avatar, color, settings, organization_id, parent_workspace_id, path, created_by_id, updated_by_id, created_at, updated_at, archive, automations_paused
 `
 
 type UpdateWorkspaceParams struct {
@@ -687,6 +697,7 @@ func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Archive,
+		&i.AutomationsPaused,
 	)
 	return i, err
 }

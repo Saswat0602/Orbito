@@ -48,6 +48,14 @@ type Repository interface {
 	AddTaskComment(ctx context.Context, taskID, authorID uuid.UUID, content string) (*sqlc.InsertTaskCommentForAutomationRow, error)
 	UpdateTaskPriority(ctx context.Context, taskID uuid.UUID, priority sqlc.TaskPriority) error
 	UpdateTaskDueDate(ctx context.Context, taskID uuid.UUID, dueDate time.Time) error
+
+	GetWorkspaceControls(ctx context.Context, wsID uuid.UUID) (*sqlc.GetWorkspaceAutomationPauseStateRow, error)
+	IsWorkspacePaused(ctx context.Context, wsID uuid.UUID) (bool, error)
+	SetWorkspacePaused(ctx context.Context, wsID uuid.UUID, paused bool) (bool, error)
+	CountWorkspaceExecutionsSince(ctx context.Context, wsID uuid.UUID, since time.Time) (int64, error)
+	CountRuleExecutionsSince(ctx context.Context, ruleID uuid.UUID, since time.Time) (int64, error)
+	RecordRuleFailureAndMaybePause(ctx context.Context, ruleID uuid.UUID, threshold int32, reason string) (*sqlc.RecordRuleFailureAndMaybePauseRow, error)
+	ListExecutionsFiltered(ctx context.Context, params sqlc.ListRuleExecutionsFilteredParams) ([]sqlc.ListRuleExecutionsFilteredRow, int64, error)
 }
 
 type pgRepository struct {

@@ -2,18 +2,19 @@
 INSERT INTO "automation_rules" (
     id, name, description, status, trigger_type, trigger_config,
     action_type, action_config, organization_id, workspace_id, project_id,
-    created_by_id, updated_by_id, created_at, updated_at
+    max_runs_per_hour, created_by_id, updated_by_id, created_at, updated_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10, $11,
-    $12, $12, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    $12, $13, $13, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 ) RETURNING id;
 
 -- name: GetAutomationRuleDetailByID :one
 SELECT
     ar.id, ar.name, ar.description, ar.status, ar.trigger_type, ar.trigger_config,
     ar.action_type, ar.action_config, ar.organization_id, ar.workspace_id, ar.project_id,
-    ar.execution_count, ar.last_executed, ar.created_by_id, ar.updated_by_id, ar.created_at, ar.updated_at,
+    ar.execution_count, ar.last_executed, ar.max_runs_per_hour, ar.consecutive_failures,
+    ar.paused_reason, ar.paused_at, ar.created_by_id, ar.updated_by_id, ar.created_at, ar.updated_at,
     u.id AS creator_id, u.first_name AS creator_first_name, u.last_name AS creator_last_name, u.email AS creator_email,
     o.name AS org_name,
     w.name AS workspace_name,
@@ -30,7 +31,8 @@ LIMIT 1;
 SELECT
     ar.id, ar.name, ar.description, ar.status, ar.trigger_type, ar.trigger_config,
     ar.action_type, ar.action_config, ar.organization_id, ar.workspace_id, ar.project_id,
-    ar.execution_count, ar.last_executed, ar.created_by_id, ar.updated_by_id, ar.created_at, ar.updated_at,
+    ar.execution_count, ar.last_executed, ar.max_runs_per_hour, ar.consecutive_failures,
+    ar.paused_reason, ar.paused_at, ar.created_by_id, ar.updated_by_id, ar.created_at, ar.updated_at,
     u.id AS creator_id, u.first_name AS creator_first_name, u.last_name AS creator_last_name, u.email AS creator_email,
     o.name AS org_name,
     w.name AS workspace_name,
@@ -67,12 +69,19 @@ SET
     trigger_config = COALESCE(sqlc.narg(trigger_config)::jsonb, trigger_config),
     action_type = COALESCE(sqlc.narg(action_type)::"ActionType", action_type),
     action_config = COALESCE(sqlc.narg(action_config)::jsonb, action_config),
+    max_runs_per_hour = COALESCE(sqlc.narg(max_runs_per_hour)::int, max_runs_per_hour),
+    consecutive_failures = CASE WHEN sqlc.narg(status)::"RuleStatus" = 'ACTIVE'::"RuleStatus" THEN 0 ELSE consecutive_failures END,
+    paused_reason = CASE WHEN sqlc.narg(status)::"RuleStatus" = 'ACTIVE'::"RuleStatus" THEN NULL ELSE paused_reason END,
+    paused_at = CASE WHEN sqlc.narg(status)::"RuleStatus" = 'ACTIVE'::"RuleStatus" THEN NULL ELSE paused_at END,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = sqlc.arg(id)::uuid;
 
 -- name: ToggleAutomationRuleStatus :one
 UPDATE "automation_rules"
 SET status = CASE WHEN status = 'ACTIVE' THEN 'INACTIVE'::"RuleStatus" ELSE 'ACTIVE'::"RuleStatus" END,
+    consecutive_failures = CASE WHEN status != 'ACTIVE' THEN 0 ELSE consecutive_failures END,
+    paused_reason = CASE WHEN status != 'ACTIVE' THEN NULL ELSE paused_reason END,
+    paused_at = CASE WHEN status != 'ACTIVE' THEN NULL ELSE paused_at END,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $1
 RETURNING *;
@@ -84,6 +93,9 @@ DELETE FROM "automation_rules" WHERE id = $1;
 UPDATE "automation_rules"
 SET execution_count = execution_count + 1,
     last_executed = CURRENT_TIMESTAMP,
+    consecutive_failures = 0,
+    paused_reason = NULL,
+    paused_at = NULL,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $1;
 
@@ -251,7 +263,8 @@ LIMIT 1;
 SELECT
     ar.id, ar.name, ar.description, ar.status, ar.trigger_type, ar.trigger_config,
     ar.action_type, ar.action_config, ar.organization_id, ar.workspace_id, ar.project_id,
-    ar.execution_count, ar.last_executed, ar.created_by_id, ar.updated_by_id, ar.created_at, ar.updated_at,
+    ar.execution_count, ar.last_executed, ar.max_runs_per_hour, ar.consecutive_failures,
+    ar.paused_reason, ar.paused_at, ar.created_by_id, ar.updated_by_id, ar.created_at, ar.updated_at,
     u.id AS creator_id, u.first_name AS creator_first_name, u.last_name AS creator_last_name, u.email AS creator_email,
     o.name AS org_name,
     w.name AS workspace_name,
@@ -344,3 +357,64 @@ ON CONFLICT DO NOTHING;
 INSERT INTO "task_comments" (id, task_id, author_id, content, created_at, updated_at)
 VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 RETURNING id, task_id, author_id, content, created_at, updated_at;
+
+-- name: GetWorkspaceAutomationPauseState :one
+SELECT w.id, w.automations_paused, w.organization_id
+FROM "workspaces" w
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE w.id = $1 AND NOT w.archive AND NOT o.archive
+LIMIT 1;
+
+-- name: SetWorkspaceAutomationPaused :one
+UPDATE "workspaces"
+SET automations_paused = $2,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = $1 AND NOT archive
+RETURNING id, automations_paused;
+
+-- name: CountWorkspaceExecutionsSince :one
+SELECT COUNT(*)::bigint AS count
+FROM "rule_executions" re
+JOIN "automation_rules" ar ON re.rule_id = ar.id
+WHERE ar.workspace_id = $1 AND re.created_at >= $2;
+
+-- name: CountRuleExecutionsSince :one
+SELECT COUNT(*)::bigint AS count
+FROM "rule_executions" re
+WHERE re.rule_id = $1 AND re.created_at >= $2;
+
+-- name: RecordRuleFailureAndMaybePause :one
+UPDATE "automation_rules"
+SET consecutive_failures = consecutive_failures + 1,
+    status = CASE WHEN consecutive_failures + 1 >= $2 THEN 'INACTIVE'::"RuleStatus" ELSE status END,
+    paused_reason = CASE WHEN consecutive_failures + 1 >= $2 THEN $3 ELSE paused_reason END,
+    paused_at = CASE WHEN consecutive_failures + 1 >= $2 THEN CURRENT_TIMESTAMP ELSE paused_at END,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = $1
+RETURNING status, consecutive_failures, paused_reason, paused_at;
+
+-- name: ListRuleExecutionsFiltered :many
+SELECT
+    re.id, re.success, re.error_message, re.execution_time,
+    re.trigger_data, re.action_result, re.rule_id, re.triggered_by_id,
+    re.created_at, re.updated_at,
+    ar.name AS rule_name, ar.trigger_type::text AS trigger_type, ar.action_type::text AS action_type,
+    u.id AS trig_user_id, u.first_name AS trig_first_name, u.last_name AS trig_last_name, u.email AS trig_email
+FROM "rule_executions" re
+JOIN "automation_rules" ar ON re.rule_id = ar.id
+LEFT JOIN "users" u ON re.triggered_by_id = u.id
+WHERE (sqlc.narg(rule_id)::uuid IS NULL OR re.rule_id = sqlc.narg(rule_id)::uuid)
+  AND (sqlc.narg(workspace_id)::uuid IS NULL OR ar.workspace_id = sqlc.narg(workspace_id)::uuid)
+  AND (sqlc.narg(project_id)::uuid IS NULL OR ar.project_id = sqlc.narg(project_id)::uuid)
+  AND (sqlc.narg(success)::boolean IS NULL OR re.success = sqlc.narg(success)::boolean)
+ORDER BY re.created_at DESC
+LIMIT sqlc.arg(lim)::int OFFSET sqlc.arg(offs)::int;
+
+-- name: CountRuleExecutionsFiltered :one
+SELECT COUNT(*)::bigint AS total
+FROM "rule_executions" re
+JOIN "automation_rules" ar ON re.rule_id = ar.id
+WHERE (sqlc.narg(rule_id)::uuid IS NULL OR re.rule_id = sqlc.narg(rule_id)::uuid)
+  AND (sqlc.narg(workspace_id)::uuid IS NULL OR ar.workspace_id = sqlc.narg(workspace_id)::uuid)
+  AND (sqlc.narg(project_id)::uuid IS NULL OR ar.project_id = sqlc.narg(project_id)::uuid)
+  AND (sqlc.narg(success)::boolean IS NULL OR re.success = sqlc.narg(success)::boolean);

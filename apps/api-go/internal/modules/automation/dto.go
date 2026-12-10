@@ -21,17 +21,19 @@ type CreateRuleRequest struct {
 	ProjectID      *string        `json:"projectId"`
 	CreatedBy      *string        `json:"createdBy"`
 	Status         *string        `json:"status"`
+	MaxRunsPerHour *int32         `json:"maxRunsPerHour" validate:"omitempty,min=1,max=1000"`
 }
 
 // UpdateRuleRequest supports partial updates to an automation rule.
 type UpdateRuleRequest struct {
-	Name          *string        `json:"name"`
-	Description   *string        `json:"description"`
-	Status        *string        `json:"status"`
-	TriggerType   *string        `json:"triggerType"`
-	TriggerConfig map[string]any `json:"triggerConfig"`
-	ActionType    *string        `json:"actionType"`
-	ActionConfig  map[string]any `json:"actionConfig"`
+	Name           *string        `json:"name"`
+	Description    *string        `json:"description"`
+	Status         *string        `json:"status"`
+	TriggerType    *string        `json:"triggerType"`
+	TriggerConfig  map[string]any `json:"triggerConfig"`
+	ActionType     *string        `json:"actionType"`
+	ActionConfig   map[string]any `json:"actionConfig"`
+	MaxRunsPerHour *int32         `json:"maxRunsPerHour" validate:"omitempty,min=1,max=1000"`
 }
 
 // UserBrief represents creator or trigger user summary inside automation payloads.
@@ -83,9 +85,13 @@ type RuleResponse struct {
 	OrganizationID *uuid.UUID          `json:"organizationId"`
 	WorkspaceID    *uuid.UUID          `json:"workspaceId"`
 	ProjectID      *uuid.UUID          `json:"projectId"`
-	ExecutionCount int32               `json:"executionCount"`
-	LastExecuted   *string             `json:"lastExecuted"`
-	CreatedBy      *uuid.UUID          `json:"createdBy"`
+	ExecutionCount      int32               `json:"executionCount"`
+	LastExecuted        *string             `json:"lastExecuted"`
+	MaxRunsPerHour      int32               `json:"maxRunsPerHour"`
+	ConsecutiveFailures int32               `json:"consecutiveFailures"`
+	PausedReason        *string             `json:"pausedReason,omitempty"`
+	PausedAt            *string             `json:"pausedAt,omitempty"`
+	CreatedBy           *uuid.UUID          `json:"createdBy"`
 	CreatedByUser  *UserBrief          `json:"createdByUser,omitempty"`
 	Organization   *NamedEntityBrief   `json:"organization,omitempty"`
 	Workspace      *NamedEntityBrief   `json:"workspace,omitempty"`
@@ -114,6 +120,58 @@ type ExecutionJobPayload struct {
 	TriggerType   string         `json:"triggerType"`
 	TriggerData   map[string]any `json:"triggerData"`
 	TriggeredByID *uuid.UUID     `json:"triggeredById,omitempty"`
+	Depth         int            `json:"depth,omitempty"`
+}
+
+// AutomationControlsResponse exposes workspace pause state and safety limits.
+type AutomationControlsResponse struct {
+	WorkspaceID             uuid.UUID `json:"workspaceId"`
+	AutomationsPaused       bool      `json:"automationsPaused"`
+	WorkspaceRateLimitPerMn int32     `json:"workspaceRateLimitPerMin"`
+	DefaultMaxRunsPerHour   int32     `json:"defaultMaxRunsPerHour"`
+	MaxTriggerDepth         int       `json:"maxTriggerDepth"`
+	CircuitBreakerFailures  int32     `json:"circuitBreakerThreshold"`
+}
+
+// UpdateControlsRequest toggles workspace-wide automation execution.
+type UpdateControlsRequest struct {
+	WorkspaceID       string `json:"workspaceId" validate:"required,uuid"`
+	AutomationsPaused bool   `json:"automationsPaused"`
+}
+
+// ExecutionHistoryQuery filters paginated automation execution logs.
+type ExecutionHistoryQuery struct {
+	RuleID      string
+	WorkspaceID string
+	ProjectID   string
+	Success     *bool
+	Page        int
+	Limit       int
+}
+
+// ExecutionHistoryItem represents one rule execution entry with rule metadata.
+type ExecutionHistoryItem struct {
+	ID            uuid.UUID      `json:"id"`
+	RuleID        uuid.UUID      `json:"ruleId"`
+	RuleName      string         `json:"ruleName"`
+	TriggerType   string         `json:"triggerType"`
+	ActionType    string         `json:"actionType"`
+	Success       bool           `json:"success"`
+	ErrorMessage  *string        `json:"errorMessage,omitempty"`
+	ExecutionTime int32          `json:"executionTime"`
+	TriggerData   map[string]any `json:"triggerData,omitempty"`
+	ActionResult  map[string]any `json:"actionResult,omitempty"`
+	TriggeredByID *uuid.UUID     `json:"triggeredById,omitempty"`
+	TriggeredBy   *UserBrief     `json:"triggeredBy,omitempty"`
+	CreatedAt     string         `json:"createdAt"`
+}
+
+// PaginatedExecutionsResponse wraps paginated automation execution history.
+type PaginatedExecutionsResponse struct {
+	Items []ExecutionHistoryItem `json:"items"`
+	Total int64                  `json:"total"`
+	Page  int                    `json:"page"`
+	Limit int                    `json:"limit"`
 }
 
 func formatTime(t time.Time) string {

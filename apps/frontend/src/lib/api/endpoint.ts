@@ -255,6 +255,9 @@ export const ENDPOINTS = {
     ruleById: (id: string) => `/automation/rules/${id}`,
     toggleRule: (id: string) => `/automation/rules/${id}/toggle`,
     ruleStats: (id: string) => `/automation/rules/${id}/stats`,
+    ruleExecutions: (id: string) => `/automation/rules/${id}/executions`,
+    executions: '/automation/executions',
+    controls: '/automation/controls',
   },
 
   // Enterprise Integrations

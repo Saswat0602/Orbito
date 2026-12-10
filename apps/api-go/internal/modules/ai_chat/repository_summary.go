@@ -219,3 +219,4 @@ func mapScopedSprints(rows []sqlc.ListScopedSprintsForSummaryRow) []ScopedSprint
 	}
 	return sprints
 }
+

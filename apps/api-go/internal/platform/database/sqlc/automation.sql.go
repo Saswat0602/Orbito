@@ -12,15 +12,81 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countRuleExecutionsFiltered = `-- name: CountRuleExecutionsFiltered :one
+SELECT COUNT(*)::bigint AS total
+FROM "rule_executions" re
+JOIN "automation_rules" ar ON re.rule_id = ar.id
+WHERE ($1::uuid IS NULL OR re.rule_id = $1::uuid)
+  AND ($2::uuid IS NULL OR ar.workspace_id = $2::uuid)
+  AND ($3::uuid IS NULL OR ar.project_id = $3::uuid)
+  AND ($4::boolean IS NULL OR re.success = $4::boolean)
+`
+
+type CountRuleExecutionsFilteredParams struct {
+	RuleID      pgtype.UUID `json:"rule_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+	Success     pgtype.Bool `json:"success"`
+}
+
+func (q *Queries) CountRuleExecutionsFiltered(ctx context.Context, arg CountRuleExecutionsFilteredParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countRuleExecutionsFiltered,
+		arg.RuleID,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.Success,
+	)
+	var total int64
+	err := row.Scan(&total)
+	return total, err
+}
+
+const countRuleExecutionsSince = `-- name: CountRuleExecutionsSince :one
+SELECT COUNT(*)::bigint AS count
+FROM "rule_executions" re
+WHERE re.rule_id = $1 AND re.created_at >= $2
+`
+
+type CountRuleExecutionsSinceParams struct {
+	RuleID    uuid.UUID        `json:"rule_id"`
+	CreatedAt pgtype.Timestamp `json:"created_at"`
+}
+
+func (q *Queries) CountRuleExecutionsSince(ctx context.Context, arg CountRuleExecutionsSinceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countRuleExecutionsSince, arg.RuleID, arg.CreatedAt)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countWorkspaceExecutionsSince = `-- name: CountWorkspaceExecutionsSince :one
+SELECT COUNT(*)::bigint AS count
+FROM "rule_executions" re
+JOIN "automation_rules" ar ON re.rule_id = ar.id
+WHERE ar.workspace_id = $1 AND re.created_at >= $2
+`
+
+type CountWorkspaceExecutionsSinceParams struct {
+	WorkspaceID pgtype.UUID      `json:"workspace_id"`
+	CreatedAt   pgtype.Timestamp `json:"created_at"`
+}
+
+func (q *Queries) CountWorkspaceExecutionsSince(ctx context.Context, arg CountWorkspaceExecutionsSinceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countWorkspaceExecutionsSince, arg.WorkspaceID, arg.CreatedAt)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createAutomationRule = `-- name: CreateAutomationRule :one
 INSERT INTO "automation_rules" (
     id, name, description, status, trigger_type, trigger_config,
     action_type, action_config, organization_id, workspace_id, project_id,
-    created_by_id, updated_by_id, created_at, updated_at
+    max_runs_per_hour, created_by_id, updated_by_id, created_at, updated_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10, $11,
-    $12, $12, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    $12, $13, $13, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 ) RETURNING id
 `
 
@@ -36,6 +102,7 @@ type CreateAutomationRuleParams struct {
 	OrganizationID pgtype.UUID `json:"organization_id"`
 	WorkspaceID    pgtype.UUID `json:"workspace_id"`
 	ProjectID      pgtype.UUID `json:"project_id"`
+	MaxRunsPerHour int32       `json:"max_runs_per_hour"`
 	CreatedByID    pgtype.UUID `json:"created_by_id"`
 }
 
@@ -52,6 +119,7 @@ func (q *Queries) CreateAutomationRule(ctx context.Context, arg CreateAutomation
 		arg.OrganizationID,
 		arg.WorkspaceID,
 		arg.ProjectID,
+		arg.MaxRunsPerHour,
 		arg.CreatedByID,
 	)
 	var id uuid.UUID
@@ -194,7 +262,8 @@ const getAutomationRuleDetailByID = `-- name: GetAutomationRuleDetailByID :one
 SELECT
     ar.id, ar.name, ar.description, ar.status, ar.trigger_type, ar.trigger_config,
     ar.action_type, ar.action_config, ar.organization_id, ar.workspace_id, ar.project_id,
-    ar.execution_count, ar.last_executed, ar.created_by_id, ar.updated_by_id, ar.created_at, ar.updated_at,
+    ar.execution_count, ar.last_executed, ar.max_runs_per_hour, ar.consecutive_failures,
+    ar.paused_reason, ar.paused_at, ar.created_by_id, ar.updated_by_id, ar.created_at, ar.updated_at,
     u.id AS creator_id, u.first_name AS creator_first_name, u.last_name AS creator_last_name, u.email AS creator_email,
     o.name AS org_name,
     w.name AS workspace_name,
@@ -209,31 +278,35 @@ LIMIT 1
 `
 
 type GetAutomationRuleDetailByIDRow struct {
-	ID               uuid.UUID        `json:"id"`
-	Name             string           `json:"name"`
-	Description      pgtype.Text      `json:"description"`
-	Status           RuleStatus       `json:"status"`
-	TriggerType      TriggerType      `json:"trigger_type"`
-	TriggerConfig    []byte           `json:"trigger_config"`
-	ActionType       ActionType       `json:"action_type"`
-	ActionConfig     []byte           `json:"action_config"`
-	OrganizationID   pgtype.UUID      `json:"organization_id"`
-	WorkspaceID      pgtype.UUID      `json:"workspace_id"`
-	ProjectID        pgtype.UUID      `json:"project_id"`
-	ExecutionCount   int32            `json:"execution_count"`
-	LastExecuted     pgtype.Timestamp `json:"last_executed"`
-	CreatedByID      pgtype.UUID      `json:"created_by_id"`
-	UpdatedByID      pgtype.UUID      `json:"updated_by_id"`
-	CreatedAt        pgtype.Timestamp `json:"created_at"`
-	UpdatedAt        pgtype.Timestamp `json:"updated_at"`
-	CreatorID        pgtype.UUID      `json:"creator_id"`
-	CreatorFirstName pgtype.Text      `json:"creator_first_name"`
-	CreatorLastName  pgtype.Text      `json:"creator_last_name"`
-	CreatorEmail     pgtype.Text      `json:"creator_email"`
-	OrgName          pgtype.Text      `json:"org_name"`
-	WorkspaceName    pgtype.Text      `json:"workspace_name"`
-	ProjectName      pgtype.Text      `json:"project_name"`
-	ProjectSlug      pgtype.Text      `json:"project_slug"`
+	ID                  uuid.UUID        `json:"id"`
+	Name                string           `json:"name"`
+	Description         pgtype.Text      `json:"description"`
+	Status              RuleStatus       `json:"status"`
+	TriggerType         TriggerType      `json:"trigger_type"`
+	TriggerConfig       []byte           `json:"trigger_config"`
+	ActionType          ActionType       `json:"action_type"`
+	ActionConfig        []byte           `json:"action_config"`
+	OrganizationID      pgtype.UUID      `json:"organization_id"`
+	WorkspaceID         pgtype.UUID      `json:"workspace_id"`
+	ProjectID           pgtype.UUID      `json:"project_id"`
+	ExecutionCount      int32            `json:"execution_count"`
+	LastExecuted        pgtype.Timestamp `json:"last_executed"`
+	MaxRunsPerHour      int32            `json:"max_runs_per_hour"`
+	ConsecutiveFailures int32            `json:"consecutive_failures"`
+	PausedReason        pgtype.Text      `json:"paused_reason"`
+	PausedAt            pgtype.Timestamp `json:"paused_at"`
+	CreatedByID         pgtype.UUID      `json:"created_by_id"`
+	UpdatedByID         pgtype.UUID      `json:"updated_by_id"`
+	CreatedAt           pgtype.Timestamp `json:"created_at"`
+	UpdatedAt           pgtype.Timestamp `json:"updated_at"`
+	CreatorID           pgtype.UUID      `json:"creator_id"`
+	CreatorFirstName    pgtype.Text      `json:"creator_first_name"`
+	CreatorLastName     pgtype.Text      `json:"creator_last_name"`
+	CreatorEmail        pgtype.Text      `json:"creator_email"`
+	OrgName             pgtype.Text      `json:"org_name"`
+	WorkspaceName       pgtype.Text      `json:"workspace_name"`
+	ProjectName         pgtype.Text      `json:"project_name"`
+	ProjectSlug         pgtype.Text      `json:"project_slug"`
 }
 
 func (q *Queries) GetAutomationRuleDetailByID(ctx context.Context, id uuid.UUID) (GetAutomationRuleDetailByIDRow, error) {
@@ -253,6 +326,10 @@ func (q *Queries) GetAutomationRuleDetailByID(ctx context.Context, id uuid.UUID)
 		&i.ProjectID,
 		&i.ExecutionCount,
 		&i.LastExecuted,
+		&i.MaxRunsPerHour,
+		&i.ConsecutiveFailures,
+		&i.PausedReason,
+		&i.PausedAt,
 		&i.CreatedByID,
 		&i.UpdatedByID,
 		&i.CreatedAt,
@@ -406,6 +483,27 @@ func (q *Queries) GetTaskStatusSummaryForAutomation(ctx context.Context, id uuid
 	return i, err
 }
 
+const getWorkspaceAutomationPauseState = `-- name: GetWorkspaceAutomationPauseState :one
+SELECT w.id, w.automations_paused, w.organization_id
+FROM "workspaces" w
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE w.id = $1 AND NOT w.archive AND NOT o.archive
+LIMIT 1
+`
+
+type GetWorkspaceAutomationPauseStateRow struct {
+	ID                uuid.UUID `json:"id"`
+	AutomationsPaused bool      `json:"automations_paused"`
+	OrganizationID    uuid.UUID `json:"organization_id"`
+}
+
+func (q *Queries) GetWorkspaceAutomationPauseState(ctx context.Context, id uuid.UUID) (GetWorkspaceAutomationPauseStateRow, error) {
+	row := q.db.QueryRow(ctx, getWorkspaceAutomationPauseState, id)
+	var i GetWorkspaceAutomationPauseStateRow
+	err := row.Scan(&i.ID, &i.AutomationsPaused, &i.OrganizationID)
+	return i, err
+}
+
 const getWorkspaceHierarchyForAutomation = `-- name: GetWorkspaceHierarchyForAutomation :one
 SELECT w.id, w.organization_id
 FROM "workspaces" w
@@ -430,6 +528,9 @@ const incrementAutomationRuleExecution = `-- name: IncrementAutomationRuleExecut
 UPDATE "automation_rules"
 SET execution_count = execution_count + 1,
     last_executed = CURRENT_TIMESTAMP,
+    consecutive_failures = 0,
+    paused_reason = NULL,
+    paused_at = NULL,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $1
 `
@@ -548,7 +649,8 @@ const listAccessibleAutomationRulesForUser = `-- name: ListAccessibleAutomationR
 SELECT
     ar.id, ar.name, ar.description, ar.status, ar.trigger_type, ar.trigger_config,
     ar.action_type, ar.action_config, ar.organization_id, ar.workspace_id, ar.project_id,
-    ar.execution_count, ar.last_executed, ar.created_by_id, ar.updated_by_id, ar.created_at, ar.updated_at,
+    ar.execution_count, ar.last_executed, ar.max_runs_per_hour, ar.consecutive_failures,
+    ar.paused_reason, ar.paused_at, ar.created_by_id, ar.updated_by_id, ar.created_at, ar.updated_at,
     u.id AS creator_id, u.first_name AS creator_first_name, u.last_name AS creator_last_name, u.email AS creator_email,
     o.name AS org_name,
     w.name AS workspace_name,
@@ -597,31 +699,35 @@ ORDER BY ar.created_at DESC
 `
 
 type ListAccessibleAutomationRulesForUserRow struct {
-	ID               uuid.UUID        `json:"id"`
-	Name             string           `json:"name"`
-	Description      pgtype.Text      `json:"description"`
-	Status           RuleStatus       `json:"status"`
-	TriggerType      TriggerType      `json:"trigger_type"`
-	TriggerConfig    []byte           `json:"trigger_config"`
-	ActionType       ActionType       `json:"action_type"`
-	ActionConfig     []byte           `json:"action_config"`
-	OrganizationID   pgtype.UUID      `json:"organization_id"`
-	WorkspaceID      pgtype.UUID      `json:"workspace_id"`
-	ProjectID        pgtype.UUID      `json:"project_id"`
-	ExecutionCount   int32            `json:"execution_count"`
-	LastExecuted     pgtype.Timestamp `json:"last_executed"`
-	CreatedByID      pgtype.UUID      `json:"created_by_id"`
-	UpdatedByID      pgtype.UUID      `json:"updated_by_id"`
-	CreatedAt        pgtype.Timestamp `json:"created_at"`
-	UpdatedAt        pgtype.Timestamp `json:"updated_at"`
-	CreatorID        pgtype.UUID      `json:"creator_id"`
-	CreatorFirstName pgtype.Text      `json:"creator_first_name"`
-	CreatorLastName  pgtype.Text      `json:"creator_last_name"`
-	CreatorEmail     pgtype.Text      `json:"creator_email"`
-	OrgName          pgtype.Text      `json:"org_name"`
-	WorkspaceName    pgtype.Text      `json:"workspace_name"`
-	ProjectName      pgtype.Text      `json:"project_name"`
-	ProjectSlug      pgtype.Text      `json:"project_slug"`
+	ID                  uuid.UUID        `json:"id"`
+	Name                string           `json:"name"`
+	Description         pgtype.Text      `json:"description"`
+	Status              RuleStatus       `json:"status"`
+	TriggerType         TriggerType      `json:"trigger_type"`
+	TriggerConfig       []byte           `json:"trigger_config"`
+	ActionType          ActionType       `json:"action_type"`
+	ActionConfig        []byte           `json:"action_config"`
+	OrganizationID      pgtype.UUID      `json:"organization_id"`
+	WorkspaceID         pgtype.UUID      `json:"workspace_id"`
+	ProjectID           pgtype.UUID      `json:"project_id"`
+	ExecutionCount      int32            `json:"execution_count"`
+	LastExecuted        pgtype.Timestamp `json:"last_executed"`
+	MaxRunsPerHour      int32            `json:"max_runs_per_hour"`
+	ConsecutiveFailures int32            `json:"consecutive_failures"`
+	PausedReason        pgtype.Text      `json:"paused_reason"`
+	PausedAt            pgtype.Timestamp `json:"paused_at"`
+	CreatedByID         pgtype.UUID      `json:"created_by_id"`
+	UpdatedByID         pgtype.UUID      `json:"updated_by_id"`
+	CreatedAt           pgtype.Timestamp `json:"created_at"`
+	UpdatedAt           pgtype.Timestamp `json:"updated_at"`
+	CreatorID           pgtype.UUID      `json:"creator_id"`
+	CreatorFirstName    pgtype.Text      `json:"creator_first_name"`
+	CreatorLastName     pgtype.Text      `json:"creator_last_name"`
+	CreatorEmail        pgtype.Text      `json:"creator_email"`
+	OrgName             pgtype.Text      `json:"org_name"`
+	WorkspaceName       pgtype.Text      `json:"workspace_name"`
+	ProjectName         pgtype.Text      `json:"project_name"`
+	ProjectSlug         pgtype.Text      `json:"project_slug"`
 }
 
 func (q *Queries) ListAccessibleAutomationRulesForUser(ctx context.Context, id uuid.UUID) ([]ListAccessibleAutomationRulesForUserRow, error) {
@@ -647,6 +753,10 @@ func (q *Queries) ListAccessibleAutomationRulesForUser(ctx context.Context, id u
 			&i.ProjectID,
 			&i.ExecutionCount,
 			&i.LastExecuted,
+			&i.MaxRunsPerHour,
+			&i.ConsecutiveFailures,
+			&i.PausedReason,
+			&i.PausedAt,
 			&i.CreatedByID,
 			&i.UpdatedByID,
 			&i.CreatedAt,
@@ -671,7 +781,7 @@ func (q *Queries) ListAccessibleAutomationRulesForUser(ctx context.Context, id u
 }
 
 const listActiveAutomationRulesByTrigger = `-- name: ListActiveAutomationRulesByTrigger :many
-SELECT id, name, description, status, trigger_type, trigger_config, action_type, action_config, organization_id, workspace_id, project_id, execution_count, last_executed, created_by_id, updated_by_id, created_at, updated_at
+SELECT id, name, description, status, trigger_type, trigger_config, action_type, action_config, organization_id, workspace_id, project_id, execution_count, last_executed, created_by_id, updated_by_id, created_at, updated_at, max_runs_per_hour, consecutive_failures, paused_reason, paused_at
 FROM "automation_rules"
 WHERE status = 'ACTIVE'
   AND trigger_type = $1::"TriggerType"
@@ -721,6 +831,10 @@ func (q *Queries) ListActiveAutomationRulesByTrigger(ctx context.Context, arg Li
 			&i.UpdatedByID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.MaxRunsPerHour,
+			&i.ConsecutiveFailures,
+			&i.PausedReason,
+			&i.PausedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -736,7 +850,8 @@ const listAutomationRulesFiltered = `-- name: ListAutomationRulesFiltered :many
 SELECT
     ar.id, ar.name, ar.description, ar.status, ar.trigger_type, ar.trigger_config,
     ar.action_type, ar.action_config, ar.organization_id, ar.workspace_id, ar.project_id,
-    ar.execution_count, ar.last_executed, ar.created_by_id, ar.updated_by_id, ar.created_at, ar.updated_at,
+    ar.execution_count, ar.last_executed, ar.max_runs_per_hour, ar.consecutive_failures,
+    ar.paused_reason, ar.paused_at, ar.created_by_id, ar.updated_by_id, ar.created_at, ar.updated_at,
     u.id AS creator_id, u.first_name AS creator_first_name, u.last_name AS creator_last_name, u.email AS creator_email,
     o.name AS org_name,
     w.name AS workspace_name,
@@ -759,31 +874,35 @@ type ListAutomationRulesFilteredParams struct {
 }
 
 type ListAutomationRulesFilteredRow struct {
-	ID               uuid.UUID        `json:"id"`
-	Name             string           `json:"name"`
-	Description      pgtype.Text      `json:"description"`
-	Status           RuleStatus       `json:"status"`
-	TriggerType      TriggerType      `json:"trigger_type"`
-	TriggerConfig    []byte           `json:"trigger_config"`
-	ActionType       ActionType       `json:"action_type"`
-	ActionConfig     []byte           `json:"action_config"`
-	OrganizationID   pgtype.UUID      `json:"organization_id"`
-	WorkspaceID      pgtype.UUID      `json:"workspace_id"`
-	ProjectID        pgtype.UUID      `json:"project_id"`
-	ExecutionCount   int32            `json:"execution_count"`
-	LastExecuted     pgtype.Timestamp `json:"last_executed"`
-	CreatedByID      pgtype.UUID      `json:"created_by_id"`
-	UpdatedByID      pgtype.UUID      `json:"updated_by_id"`
-	CreatedAt        pgtype.Timestamp `json:"created_at"`
-	UpdatedAt        pgtype.Timestamp `json:"updated_at"`
-	CreatorID        pgtype.UUID      `json:"creator_id"`
-	CreatorFirstName pgtype.Text      `json:"creator_first_name"`
-	CreatorLastName  pgtype.Text      `json:"creator_last_name"`
-	CreatorEmail     pgtype.Text      `json:"creator_email"`
-	OrgName          pgtype.Text      `json:"org_name"`
-	WorkspaceName    pgtype.Text      `json:"workspace_name"`
-	ProjectName      pgtype.Text      `json:"project_name"`
-	ProjectSlug      pgtype.Text      `json:"project_slug"`
+	ID                  uuid.UUID        `json:"id"`
+	Name                string           `json:"name"`
+	Description         pgtype.Text      `json:"description"`
+	Status              RuleStatus       `json:"status"`
+	TriggerType         TriggerType      `json:"trigger_type"`
+	TriggerConfig       []byte           `json:"trigger_config"`
+	ActionType          ActionType       `json:"action_type"`
+	ActionConfig        []byte           `json:"action_config"`
+	OrganizationID      pgtype.UUID      `json:"organization_id"`
+	WorkspaceID         pgtype.UUID      `json:"workspace_id"`
+	ProjectID           pgtype.UUID      `json:"project_id"`
+	ExecutionCount      int32            `json:"execution_count"`
+	LastExecuted        pgtype.Timestamp `json:"last_executed"`
+	MaxRunsPerHour      int32            `json:"max_runs_per_hour"`
+	ConsecutiveFailures int32            `json:"consecutive_failures"`
+	PausedReason        pgtype.Text      `json:"paused_reason"`
+	PausedAt            pgtype.Timestamp `json:"paused_at"`
+	CreatedByID         pgtype.UUID      `json:"created_by_id"`
+	UpdatedByID         pgtype.UUID      `json:"updated_by_id"`
+	CreatedAt           pgtype.Timestamp `json:"created_at"`
+	UpdatedAt           pgtype.Timestamp `json:"updated_at"`
+	CreatorID           pgtype.UUID      `json:"creator_id"`
+	CreatorFirstName    pgtype.Text      `json:"creator_first_name"`
+	CreatorLastName     pgtype.Text      `json:"creator_last_name"`
+	CreatorEmail        pgtype.Text      `json:"creator_email"`
+	OrgName             pgtype.Text      `json:"org_name"`
+	WorkspaceName       pgtype.Text      `json:"workspace_name"`
+	ProjectName         pgtype.Text      `json:"project_name"`
+	ProjectSlug         pgtype.Text      `json:"project_slug"`
 }
 
 func (q *Queries) ListAutomationRulesFiltered(ctx context.Context, arg ListAutomationRulesFilteredParams) ([]ListAutomationRulesFilteredRow, error) {
@@ -809,6 +928,10 @@ func (q *Queries) ListAutomationRulesFiltered(ctx context.Context, arg ListAutom
 			&i.ProjectID,
 			&i.ExecutionCount,
 			&i.LastExecuted,
+			&i.MaxRunsPerHour,
+			&i.ConsecutiveFailures,
+			&i.PausedReason,
+			&i.PausedAt,
 			&i.CreatedByID,
 			&i.UpdatedByID,
 			&i.CreatedAt,
@@ -906,6 +1029,98 @@ func (q *Queries) ListRuleExecutionsByRuleID(ctx context.Context, arg ListRuleEx
 	return items, nil
 }
 
+const listRuleExecutionsFiltered = `-- name: ListRuleExecutionsFiltered :many
+SELECT
+    re.id, re.success, re.error_message, re.execution_time,
+    re.trigger_data, re.action_result, re.rule_id, re.triggered_by_id,
+    re.created_at, re.updated_at,
+    ar.name AS rule_name, ar.trigger_type::text AS trigger_type, ar.action_type::text AS action_type,
+    u.id AS trig_user_id, u.first_name AS trig_first_name, u.last_name AS trig_last_name, u.email AS trig_email
+FROM "rule_executions" re
+JOIN "automation_rules" ar ON re.rule_id = ar.id
+LEFT JOIN "users" u ON re.triggered_by_id = u.id
+WHERE ($1::uuid IS NULL OR re.rule_id = $1::uuid)
+  AND ($2::uuid IS NULL OR ar.workspace_id = $2::uuid)
+  AND ($3::uuid IS NULL OR ar.project_id = $3::uuid)
+  AND ($4::boolean IS NULL OR re.success = $4::boolean)
+ORDER BY re.created_at DESC
+LIMIT $6::int OFFSET $5::int
+`
+
+type ListRuleExecutionsFilteredParams struct {
+	RuleID      pgtype.UUID `json:"rule_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+	Success     pgtype.Bool `json:"success"`
+	Offs        int32       `json:"offs"`
+	Lim         int32       `json:"lim"`
+}
+
+type ListRuleExecutionsFilteredRow struct {
+	ID            uuid.UUID        `json:"id"`
+	Success       bool             `json:"success"`
+	ErrorMessage  pgtype.Text      `json:"error_message"`
+	ExecutionTime int32            `json:"execution_time"`
+	TriggerData   []byte           `json:"trigger_data"`
+	ActionResult  []byte           `json:"action_result"`
+	RuleID        uuid.UUID        `json:"rule_id"`
+	TriggeredByID pgtype.UUID      `json:"triggered_by_id"`
+	CreatedAt     pgtype.Timestamp `json:"created_at"`
+	UpdatedAt     pgtype.Timestamp `json:"updated_at"`
+	RuleName      string           `json:"rule_name"`
+	TriggerType   string           `json:"trigger_type"`
+	ActionType    string           `json:"action_type"`
+	TrigUserID    pgtype.UUID      `json:"trig_user_id"`
+	TrigFirstName pgtype.Text      `json:"trig_first_name"`
+	TrigLastName  pgtype.Text      `json:"trig_last_name"`
+	TrigEmail     pgtype.Text      `json:"trig_email"`
+}
+
+func (q *Queries) ListRuleExecutionsFiltered(ctx context.Context, arg ListRuleExecutionsFilteredParams) ([]ListRuleExecutionsFilteredRow, error) {
+	rows, err := q.db.Query(ctx, listRuleExecutionsFiltered,
+		arg.RuleID,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.Success,
+		arg.Offs,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRuleExecutionsFilteredRow{}
+	for rows.Next() {
+		var i ListRuleExecutionsFilteredRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Success,
+			&i.ErrorMessage,
+			&i.ExecutionTime,
+			&i.TriggerData,
+			&i.ActionResult,
+			&i.RuleID,
+			&i.TriggeredByID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.RuleName,
+			&i.TriggerType,
+			&i.ActionType,
+			&i.TrigUserID,
+			&i.TrigFirstName,
+			&i.TrigLastName,
+			&i.TrigEmail,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const moveTaskToSprintForAutomation = `-- name: MoveTaskToSprintForAutomation :execrows
 UPDATE "tasks"
 SET sprint_id = $2, updated_at = CURRENT_TIMESTAMP
@@ -923,6 +1138,42 @@ func (q *Queries) MoveTaskToSprintForAutomation(ctx context.Context, arg MoveTas
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const recordRuleFailureAndMaybePause = `-- name: RecordRuleFailureAndMaybePause :one
+UPDATE "automation_rules"
+SET consecutive_failures = consecutive_failures + 1,
+    status = CASE WHEN consecutive_failures + 1 >= $2 THEN 'INACTIVE'::"RuleStatus" ELSE status END,
+    paused_reason = CASE WHEN consecutive_failures + 1 >= $2 THEN $3 ELSE paused_reason END,
+    paused_at = CASE WHEN consecutive_failures + 1 >= $2 THEN CURRENT_TIMESTAMP ELSE paused_at END,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = $1
+RETURNING status, consecutive_failures, paused_reason, paused_at
+`
+
+type RecordRuleFailureAndMaybePauseParams struct {
+	ID                  uuid.UUID   `json:"id"`
+	ConsecutiveFailures int32       `json:"consecutive_failures"`
+	PausedReason        pgtype.Text `json:"paused_reason"`
+}
+
+type RecordRuleFailureAndMaybePauseRow struct {
+	Status              RuleStatus       `json:"status"`
+	ConsecutiveFailures int32            `json:"consecutive_failures"`
+	PausedReason        pgtype.Text      `json:"paused_reason"`
+	PausedAt            pgtype.Timestamp `json:"paused_at"`
+}
+
+func (q *Queries) RecordRuleFailureAndMaybePause(ctx context.Context, arg RecordRuleFailureAndMaybePauseParams) (RecordRuleFailureAndMaybePauseRow, error) {
+	row := q.db.QueryRow(ctx, recordRuleFailureAndMaybePause, arg.ID, arg.ConsecutiveFailures, arg.PausedReason)
+	var i RecordRuleFailureAndMaybePauseRow
+	err := row.Scan(
+		&i.Status,
+		&i.ConsecutiveFailures,
+		&i.PausedReason,
+		&i.PausedAt,
+	)
+	return i, err
 }
 
 const removeTaskLabelForAutomation = `-- name: RemoveTaskLabelForAutomation :execrows
@@ -943,12 +1194,40 @@ func (q *Queries) RemoveTaskLabelForAutomation(ctx context.Context, arg RemoveTa
 	return result.RowsAffected(), nil
 }
 
+const setWorkspaceAutomationPaused = `-- name: SetWorkspaceAutomationPaused :one
+UPDATE "workspaces"
+SET automations_paused = $2,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = $1 AND NOT archive
+RETURNING id, automations_paused
+`
+
+type SetWorkspaceAutomationPausedParams struct {
+	ID                uuid.UUID `json:"id"`
+	AutomationsPaused bool      `json:"automations_paused"`
+}
+
+type SetWorkspaceAutomationPausedRow struct {
+	ID                uuid.UUID `json:"id"`
+	AutomationsPaused bool      `json:"automations_paused"`
+}
+
+func (q *Queries) SetWorkspaceAutomationPaused(ctx context.Context, arg SetWorkspaceAutomationPausedParams) (SetWorkspaceAutomationPausedRow, error) {
+	row := q.db.QueryRow(ctx, setWorkspaceAutomationPaused, arg.ID, arg.AutomationsPaused)
+	var i SetWorkspaceAutomationPausedRow
+	err := row.Scan(&i.ID, &i.AutomationsPaused)
+	return i, err
+}
+
 const toggleAutomationRuleStatus = `-- name: ToggleAutomationRuleStatus :one
 UPDATE "automation_rules"
 SET status = CASE WHEN status = 'ACTIVE' THEN 'INACTIVE'::"RuleStatus" ELSE 'ACTIVE'::"RuleStatus" END,
+    consecutive_failures = CASE WHEN status != 'ACTIVE' THEN 0 ELSE consecutive_failures END,
+    paused_reason = CASE WHEN status != 'ACTIVE' THEN NULL ELSE paused_reason END,
+    paused_at = CASE WHEN status != 'ACTIVE' THEN NULL ELSE paused_at END,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $1
-RETURNING id, name, description, status, trigger_type, trigger_config, action_type, action_config, organization_id, workspace_id, project_id, execution_count, last_executed, created_by_id, updated_by_id, created_at, updated_at
+RETURNING id, name, description, status, trigger_type, trigger_config, action_type, action_config, organization_id, workspace_id, project_id, execution_count, last_executed, created_by_id, updated_by_id, created_at, updated_at, max_runs_per_hour, consecutive_failures, paused_reason, paused_at
 `
 
 func (q *Queries) ToggleAutomationRuleStatus(ctx context.Context, id uuid.UUID) (AutomationRule, error) {
@@ -972,6 +1251,10 @@ func (q *Queries) ToggleAutomationRuleStatus(ctx context.Context, id uuid.UUID) 
 		&i.UpdatedByID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MaxRunsPerHour,
+		&i.ConsecutiveFailures,
+		&i.PausedReason,
+		&i.PausedAt,
 	)
 	return i, err
 }
@@ -986,19 +1269,24 @@ SET
     trigger_config = COALESCE($5::jsonb, trigger_config),
     action_type = COALESCE($6::"ActionType", action_type),
     action_config = COALESCE($7::jsonb, action_config),
+    max_runs_per_hour = COALESCE($8::int, max_runs_per_hour),
+    consecutive_failures = CASE WHEN $3::"RuleStatus" = 'ACTIVE'::"RuleStatus" THEN 0 ELSE consecutive_failures END,
+    paused_reason = CASE WHEN $3::"RuleStatus" = 'ACTIVE'::"RuleStatus" THEN NULL ELSE paused_reason END,
+    paused_at = CASE WHEN $3::"RuleStatus" = 'ACTIVE'::"RuleStatus" THEN NULL ELSE paused_at END,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = $8::uuid
+WHERE id = $9::uuid
 `
 
 type UpdateAutomationRuleByIDParams struct {
-	Name          pgtype.Text     `json:"name"`
-	Description   pgtype.Text     `json:"description"`
-	Status        NullRuleStatus  `json:"status"`
-	TriggerType   NullTriggerType `json:"trigger_type"`
-	TriggerConfig []byte          `json:"trigger_config"`
-	ActionType    NullActionType  `json:"action_type"`
-	ActionConfig  []byte          `json:"action_config"`
-	ID            uuid.UUID       `json:"id"`
+	Name           pgtype.Text     `json:"name"`
+	Description    pgtype.Text     `json:"description"`
+	Status         NullRuleStatus  `json:"status"`
+	TriggerType    NullTriggerType `json:"trigger_type"`
+	TriggerConfig  []byte          `json:"trigger_config"`
+	ActionType     NullActionType  `json:"action_type"`
+	ActionConfig   []byte          `json:"action_config"`
+	MaxRunsPerHour pgtype.Int4     `json:"max_runs_per_hour"`
+	ID             uuid.UUID       `json:"id"`
 }
 
 func (q *Queries) UpdateAutomationRuleByID(ctx context.Context, arg UpdateAutomationRuleByIDParams) (int64, error) {
@@ -1010,6 +1298,7 @@ func (q *Queries) UpdateAutomationRuleByID(ctx context.Context, arg UpdateAutoma
 		arg.TriggerConfig,
 		arg.ActionType,
 		arg.ActionConfig,
+		arg.MaxRunsPerHour,
 		arg.ID,
 	)
 	if err != nil {

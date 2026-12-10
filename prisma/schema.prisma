@@ -206,6 +206,7 @@ model Workspace {
   createdAt         DateTime          @default(now()) @map("created_at")
   updatedAt         DateTime          @updatedAt @map("updated_at")
   archive           Boolean           @default(false)
+  automationsPaused Boolean           @default(false) @map("automations_paused")
   automationRules   AutomationRule[]
   projects          Project[]
   members           WorkspaceMember[]
@@ -824,9 +825,13 @@ model AutomationRule {
   organizationId String?         @map("organization_id") @db.Uuid
   workspaceId    String?         @map("workspace_id") @db.Uuid
   projectId      String?         @map("project_id") @db.Uuid
-  executionCount Int             @default(0) @map("execution_count")
-  lastExecuted   DateTime?       @map("last_executed")
-  createdBy      String?         @map("created_by_id") @db.Uuid
+  executionCount      Int             @default(0) @map("execution_count")
+  lastExecuted        DateTime?       @map("last_executed")
+  maxRunsPerHour      Int             @default(60) @map("max_runs_per_hour")
+  consecutiveFailures Int             @default(0) @map("consecutive_failures")
+  pausedReason        String?         @map("paused_reason")
+  pausedAt            DateTime?       @map("paused_at")
+  createdBy           String?         @map("created_by_id") @db.Uuid
   updatedBy      String?         @map("updated_by_id") @db.Uuid
   createdAt      DateTime        @default(now()) @map("created_at")
   updatedAt      DateTime        @updatedAt @map("updated_at")

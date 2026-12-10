@@ -37,11 +37,13 @@ func (s *service) ExecuteJob(ctx context.Context, payload ExecutionJobPayload) e
 	if rule == nil || rule.Status != sqlc.RuleStatusACTIVE {
 		return nil
 	}
+	if wsID := s.resolveWorkspaceIDForRule(ctx, rule); wsID != nil {
+		if paused, pErr := s.repo.IsWorkspacePaused(ctx, *wsID); pErr == nil && paused {
+			return nil
+		}
+	}
 
 	triggerJSON, _ := json.Marshal(payload.TriggerData)
-	actionResult, actErr := s.performAction(ctx, rule, payload.TriggerData)
-	elapsed := safeInt32Duration(time.Since(start).Milliseconds())
-
 	trigBy := pgtype.UUID{}
 	createdBy := rule.CreatedByID
 	if payload.TriggeredByID != nil && *payload.TriggeredByID != uuid.Nil {
@@ -49,20 +51,18 @@ func (s *service) ExecuteJob(ctx context.Context, payload ExecutionJobPayload) e
 		createdBy = trigBy
 	}
 
+	if safetyErr := s.enforceExecutionSafety(ctx, rule, payload); safetyErr != nil {
+		elapsed := safeInt32Duration(time.Since(start).Milliseconds())
+		s.recordFailedExecution(ctx, rule, elapsed, triggerJSON, trigBy, createdBy, safetyErr.Error(), false)
+		return safetyErr
+	}
+
+	execCtx := WithTriggerDepth(ctx, payload.Depth+1)
+	actionResult, actErr := s.performAction(execCtx, rule, payload.TriggerData)
+	elapsed := safeInt32Duration(time.Since(start).Milliseconds())
+
 	if actErr != nil {
-		if err := s.repo.CreateExecutionRecord(ctx, sqlc.CreateRuleExecutionRecordParams{
-			ID:            uuid.New(),
-			Success:       false,
-			ErrorMessage:  pgtype.Text{String: actErr.Error(), Valid: true},
-			ExecutionTime: elapsed,
-			TriggerData:   triggerJSON,
-			ActionResult:  nil,
-			RuleID:        rule.ID,
-			TriggeredByID: trigBy,
-			CreatedByID:   createdBy,
-		}); err != nil {
-			s.log.Warn("Failed to record failed automation execution", "error", err.Error())
-		}
+		s.recordFailedExecution(ctx, rule, elapsed, triggerJSON, trigBy, createdBy, actErr.Error(), true)
 		if isPermanentAutomationFailure(actErr) {
 			return queue.Permanent(actErr)
 		}

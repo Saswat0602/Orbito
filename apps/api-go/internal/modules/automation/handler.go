@@ -184,6 +184,10 @@ func Routes(h *Handler, authMw func(http.Handler) http.Handler) chi.Router {
 	ar.Patch("/rules/{id}/toggle", h.ToggleStatus)
 	ar.Delete("/rules/{id}", h.Remove)
 	ar.Get("/rules/{id}/stats", h.GetStats)
+	ar.Get("/rules/{id}/executions", h.ListRuleExecutions)
+	ar.Get("/executions", h.ListExecutions)
+	ar.Get("/controls", h.GetControls)
+	ar.Patch("/controls", h.UpdateControls)
 	return ar
 }
 

@@ -1,6 +1,11 @@
 import { apiSlice } from './apiSlice';
 import { ENDPOINTS } from '../../api/endpoint';
-import type { AutomationRule, CreateAutomationRuleRequest } from '@/types';
+import type {
+  AutomationControls,
+  AutomationRule,
+  CreateAutomationRuleRequest,
+  PaginatedAutomationExecutions,
+} from '@/types';
 
 export type { AutomationRule, CreateAutomationRuleRequest };
 
@@ -50,6 +55,44 @@ export const automationApi = apiSlice.injectEndpoints({
       }),
       invalidatesTags: ['Automation'],
     }),
+
+    getAutomationControls: builder.query<AutomationControls, string>({
+      query: (workspaceId) => ({
+        url: ENDPOINTS.automation.controls,
+        params: { workspaceId },
+      }),
+      providesTags: ['Automation'],
+    }),
+
+    updateAutomationControls: builder.mutation<
+      AutomationControls,
+      { workspaceId: string; automationsPaused: boolean }
+    >({
+      query: (body) => ({
+        url: ENDPOINTS.automation.controls,
+        method: 'PATCH',
+        body,
+      }),
+      invalidatesTags: ['Automation'],
+    }),
+
+    getAutomationExecutions: builder.query<
+      PaginatedAutomationExecutions,
+      {
+        workspaceId?: string;
+        projectId?: string;
+        ruleId?: string;
+        success?: 'true' | 'false';
+        page?: number;
+        limit?: number;
+      }
+    >({
+      query: (params) => ({
+        url: ENDPOINTS.automation.executions,
+        params,
+      }),
+      providesTags: ['Automation'],
+    }),
   }),
 });
 
@@ -59,4 +102,7 @@ export const {
   useCreateAutomationRuleMutation,
   useToggleAutomationRuleMutation,
   useDeleteAutomationRuleMutation,
+  useGetAutomationControlsQuery,
+  useUpdateAutomationControlsMutation,
+  useGetAutomationExecutionsQuery,
 } = automationApi;

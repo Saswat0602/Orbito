@@ -15,6 +15,10 @@ export interface AutomationRule {
   actionConfig?: Record<string, unknown> | null;
   status: RuleStatus;
   executionCount?: number;
+  maxRunsPerHour?: number;
+  consecutiveFailures?: number;
+  pausedReason?: string | null;
+  pausedAt?: string | null;
   lastRunAt?: string | null;
   lastExecuted?: string | null;
   createdAt: string;
@@ -33,6 +37,7 @@ export interface CreateAutomationRuleDto {
   action?: ActionType;
   actionType?: ActionType;
   actionConfig?: Record<string, unknown>;
+  maxRunsPerHour?: number;
 }
 
 export interface UpdateAutomationRuleDto extends Partial<CreateAutomationRuleDto> {

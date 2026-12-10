@@ -6,6 +6,7 @@ sql:
       - "../../../prisma/migrations/20261210120000_user_sessions/migration.sql"
       - "../../../prisma/migrations/20261210130000_task_optimistic_version/migration.sql"
       - "../../../prisma/migrations/20261210140000_background_job_outbox/migration.sql"
+      - "../../../prisma/migrations/20261210150000_automation_controls/migration.sql"
     queries: "queries"
     gen:
       go:

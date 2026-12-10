@@ -104,3 +104,4 @@ func TestBulkUpdateFields_PartialFailureAndSuccess(t *testing.T) {
 }
 
 func strPtr(v string) *string { return &v }
+

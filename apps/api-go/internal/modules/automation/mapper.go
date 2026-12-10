@@ -6,17 +6,31 @@ import (
 )
 
 func mapListRow(row *sqlc.ListAutomationRulesFilteredRow) RuleResponse {
+	maxHourly := row.MaxRunsPerHour
+	if maxHourly <= 0 {
+		maxHourly = DefaultRuleMaxRunsPerHour
+	}
 	resp := RuleResponse{
-		ID:             row.ID,
-		Name:           row.Name,
-		Status:         string(row.Status),
-		TriggerType:    string(row.TriggerType),
-		TriggerConfig:  decodeJSONMap(row.TriggerConfig),
-		ActionType:     string(row.ActionType),
-		ActionConfig:   decodeJSONMap(row.ActionConfig),
-		ExecutionCount: row.ExecutionCount,
-		CreatedAt:      formatTime(row.CreatedAt.Time),
-		UpdatedAt:      formatTime(row.UpdatedAt.Time),
+		ID:                  row.ID,
+		Name:                row.Name,
+		Status:              string(row.Status),
+		TriggerType:         string(row.TriggerType),
+		TriggerConfig:       decodeJSONMap(row.TriggerConfig),
+		ActionType:          string(row.ActionType),
+		ActionConfig:        decodeJSONMap(row.ActionConfig),
+		ExecutionCount:      row.ExecutionCount,
+		MaxRunsPerHour:      maxHourly,
+		ConsecutiveFailures: row.ConsecutiveFailures,
+		CreatedAt:           formatTime(row.CreatedAt.Time),
+		UpdatedAt:           formatTime(row.UpdatedAt.Time),
+	}
+	if row.PausedReason.Valid {
+		v := row.PausedReason.String
+		resp.PausedReason = &v
+	}
+	if row.PausedAt.Valid {
+		s := formatTime(row.PausedAt.Time)
+		resp.PausedAt = &s
 	}
 	if row.Description.Valid {
 		v := row.Description.String
@@ -63,18 +77,32 @@ func mapListRow(row *sqlc.ListAutomationRulesFilteredRow) RuleResponse {
 }
 
 func mapDetailRow(row *sqlc.GetAutomationRuleDetailByIDRow, execRows []sqlc.ListRuleExecutionsByRuleIDRow) RuleResponse {
+	maxHourly := row.MaxRunsPerHour
+	if maxHourly <= 0 {
+		maxHourly = DefaultRuleMaxRunsPerHour
+	}
 	resp := RuleResponse{
-		ID:             row.ID,
-		Name:           row.Name,
-		Status:         string(row.Status),
-		TriggerType:    string(row.TriggerType),
-		TriggerConfig:  decodeJSONMap(row.TriggerConfig),
-		ActionType:     string(row.ActionType),
-		ActionConfig:   decodeJSONMap(row.ActionConfig),
-		ExecutionCount: row.ExecutionCount,
-		CreatedAt:      formatTime(row.CreatedAt.Time),
-		UpdatedAt:      formatTime(row.UpdatedAt.Time),
-		Executions:     make([]ExecutionResponse, 0, len(execRows)),
+		ID:                  row.ID,
+		Name:                row.Name,
+		Status:              string(row.Status),
+		TriggerType:         string(row.TriggerType),
+		TriggerConfig:       decodeJSONMap(row.TriggerConfig),
+		ActionType:          string(row.ActionType),
+		ActionConfig:        decodeJSONMap(row.ActionConfig),
+		ExecutionCount:      row.ExecutionCount,
+		MaxRunsPerHour:      maxHourly,
+		ConsecutiveFailures: row.ConsecutiveFailures,
+		CreatedAt:           formatTime(row.CreatedAt.Time),
+		UpdatedAt:           formatTime(row.UpdatedAt.Time),
+		Executions:          make([]ExecutionResponse, 0, len(execRows)),
+	}
+	if row.PausedReason.Valid {
+		v := row.PausedReason.String
+		resp.PausedReason = &v
+	}
+	if row.PausedAt.Valid {
+		s := formatTime(row.PausedAt.Time)
+		resp.PausedAt = &s
 	}
 	if row.Description.Valid {
 		v := row.Description.String
@@ -151,4 +179,36 @@ func mapExecutionRow(row *sqlc.ListRuleExecutionsByRuleIDRow) ExecutionResponse 
 		}
 	}
 	return exec
+}
+
+func mapFilteredExecutionRow(row *sqlc.ListRuleExecutionsFilteredRow) ExecutionHistoryItem {
+	item := ExecutionHistoryItem{
+		ID:            row.ID,
+		RuleID:        row.RuleID,
+		RuleName:      row.RuleName,
+		TriggerType:   row.TriggerType,
+		ActionType:    row.ActionType,
+		Success:       row.Success,
+		ExecutionTime: row.ExecutionTime,
+		TriggerData:   decodeJSONMap(row.TriggerData),
+		ActionResult:  decodeJSONMap(row.ActionResult),
+		CreatedAt:     formatTime(row.CreatedAt.Time),
+	}
+	if row.ErrorMessage.Valid {
+		v := row.ErrorMessage.String
+		item.ErrorMessage = &v
+	}
+	if row.TriggeredByID.Valid {
+		id := uuid.UUID(row.TriggeredByID.Bytes)
+		item.TriggeredByID = &id
+	}
+	if row.TrigUserID.Valid {
+		item.TriggeredBy = &UserBrief{
+			ID:        uuid.UUID(row.TrigUserID.Bytes),
+			FirstName: row.TrigFirstName.String,
+			LastName:  row.TrigLastName.String,
+			Email:     row.TrigEmail.String,
+		}
+	}
+	return item
 }

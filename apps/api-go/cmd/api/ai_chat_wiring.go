@@ -74,3 +74,4 @@ func mapTaskMutationResult(res *tasks.TaskResponse) *ai_chat.TaskMutationResult 
 		TaskURL: taskURL,
 	}
 }
+

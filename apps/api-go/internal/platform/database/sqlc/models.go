@@ -1268,23 +1268,27 @@ type ActivityLog struct {
 }
 
 type AutomationRule struct {
-	ID             uuid.UUID        `json:"id"`
-	Name           string           `json:"name"`
-	Description    pgtype.Text      `json:"description"`
-	Status         RuleStatus       `json:"status"`
-	TriggerType    TriggerType      `json:"trigger_type"`
-	TriggerConfig  []byte           `json:"trigger_config"`
-	ActionType     ActionType       `json:"action_type"`
-	ActionConfig   []byte           `json:"action_config"`
-	OrganizationID pgtype.UUID      `json:"organization_id"`
-	WorkspaceID    pgtype.UUID      `json:"workspace_id"`
-	ProjectID      pgtype.UUID      `json:"project_id"`
-	ExecutionCount int32            `json:"execution_count"`
-	LastExecuted   pgtype.Timestamp `json:"last_executed"`
-	CreatedByID    pgtype.UUID      `json:"created_by_id"`
-	UpdatedByID    pgtype.UUID      `json:"updated_by_id"`
-	CreatedAt      pgtype.Timestamp `json:"created_at"`
-	UpdatedAt      pgtype.Timestamp `json:"updated_at"`
+	ID                  uuid.UUID        `json:"id"`
+	Name                string           `json:"name"`
+	Description         pgtype.Text      `json:"description"`
+	Status              RuleStatus       `json:"status"`
+	TriggerType         TriggerType      `json:"trigger_type"`
+	TriggerConfig       []byte           `json:"trigger_config"`
+	ActionType          ActionType       `json:"action_type"`
+	ActionConfig        []byte           `json:"action_config"`
+	OrganizationID      pgtype.UUID      `json:"organization_id"`
+	WorkspaceID         pgtype.UUID      `json:"workspace_id"`
+	ProjectID           pgtype.UUID      `json:"project_id"`
+	ExecutionCount      int32            `json:"execution_count"`
+	LastExecuted        pgtype.Timestamp `json:"last_executed"`
+	CreatedByID         pgtype.UUID      `json:"created_by_id"`
+	UpdatedByID         pgtype.UUID      `json:"updated_by_id"`
+	CreatedAt           pgtype.Timestamp `json:"created_at"`
+	UpdatedAt           pgtype.Timestamp `json:"updated_at"`
+	MaxRunsPerHour      int32            `json:"max_runs_per_hour"`
+	ConsecutiveFailures int32            `json:"consecutive_failures"`
+	PausedReason        pgtype.Text      `json:"paused_reason"`
+	PausedAt            pgtype.Timestamp `json:"paused_at"`
 }
 
 type BackgroundJobOutbox struct {
@@ -1947,6 +1951,7 @@ type Workspace struct {
 	CreatedAt         pgtype.Timestamp `json:"created_at"`
 	UpdatedAt         pgtype.Timestamp `json:"updated_at"`
 	Archive           bool             `json:"archive"`
+	AutomationsPaused bool             `json:"automations_paused"`
 }
 
 type WorkspaceLabel struct {

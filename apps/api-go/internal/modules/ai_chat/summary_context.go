@@ -224,3 +224,4 @@ func selectResponseReferences(userPrompt, reply string, data *ScopedSummaryData)
 
 	return refs
 }
+

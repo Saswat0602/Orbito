@@ -281,3 +281,4 @@ export function AiProposedChangesCard({ proposals, onNavigate }: AiProposedChang
     </div>
   );
 }
+

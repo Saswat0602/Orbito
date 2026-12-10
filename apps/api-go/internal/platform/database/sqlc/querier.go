@@ -98,6 +98,8 @@ type Querier interface {
 	CountPublicProjectTasks(ctx context.Context, arg CountPublicProjectTasksParams) (int64, error)
 	CountPublicTaskActivities(ctx context.Context, id uuid.UUID) (int64, error)
 	CountRecentTaskAttachments(ctx context.Context, arg CountRecentTaskAttachmentsParams) (int64, error)
+	CountRuleExecutionsFiltered(ctx context.Context, arg CountRuleExecutionsFilteredParams) (int64, error)
+	CountRuleExecutionsSince(ctx context.Context, arg CountRuleExecutionsSinceParams) (int64, error)
 	CountSuperAdmins(ctx context.Context) (int64, error)
 	CountTaskActivities(ctx context.Context, entityID uuid.UUID) (int64, error)
 	CountTaskWatchersTotalAndRecent(ctx context.Context, arg CountTaskWatchersTotalAndRecentParams) (CountTaskWatchersTotalAndRecentRow, error)
@@ -114,6 +116,7 @@ type Querier interface {
 	CountWorkflowTransitions(ctx context.Context, workflowID uuid.UUID) (int64, error)
 	CountWorkspaceActivityOptimized(ctx context.Context, workspaceID uuid.UUID) (int64, error)
 	CountWorkspaceCompletedTasks(ctx context.Context, workspaceID uuid.UUID) (int64, error)
+	CountWorkspaceExecutionsSince(ctx context.Context, arg CountWorkspaceExecutionsSinceParams) (int64, error)
 	CountWorkspaceMembersFiltered(ctx context.Context, arg CountWorkspaceMembersFilteredParams) (int64, error)
 	CountWorkspaceOverdueTasks(ctx context.Context, workspaceID uuid.UUID) (int64, error)
 	CountWorkspaceOwners(ctx context.Context, workspaceID uuid.UUID) (int64, error)
@@ -350,6 +353,7 @@ type Querier interface {
 	GetWorkflowOrgOwnerAndUserRole(ctx context.Context, arg GetWorkflowOrgOwnerAndUserRoleParams) (GetWorkflowOrgOwnerAndUserRoleRow, error)
 	GetWorkflowStatusesByWorkflowID(ctx context.Context, workflowID uuid.UUID) ([]TaskStatus, error)
 	GetWorkflowTransitionsByWorkflowID(ctx context.Context, workflowID uuid.UUID) ([]GetWorkflowTransitionsByWorkflowIDRow, error)
+	GetWorkspaceAutomationPauseState(ctx context.Context, id uuid.UUID) (GetWorkspaceAutomationPauseStateRow, error)
 	GetWorkspaceByID(ctx context.Context, id uuid.UUID) (GetWorkspaceByIDRow, error)
 	GetWorkspaceByOrgAndSlug(ctx context.Context, arg GetWorkspaceByOrgAndSlugParams) (GetWorkspaceByOrgAndSlugRow, error)
 	GetWorkspaceBySlugOnly(ctx context.Context, slug string) (GetWorkspaceBySlugOnlyRow, error)
@@ -450,6 +454,7 @@ type Querier interface {
 	ListRepliesByParentIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]ListRepliesByParentIDsRow, error)
 	ListResourceTasksForProjectGantt(ctx context.Context, projectID uuid.UUID) ([]ListResourceTasksForProjectGanttRow, error)
 	ListRuleExecutionsByRuleID(ctx context.Context, arg ListRuleExecutionsByRuleIDParams) ([]ListRuleExecutionsByRuleIDRow, error)
+	ListRuleExecutionsFiltered(ctx context.Context, arg ListRuleExecutionsFilteredParams) ([]ListRuleExecutionsFilteredRow, error)
 	ListScopedProjectsForSummary(ctx context.Context, arg ListScopedProjectsForSummaryParams) ([]ListScopedProjectsForSummaryRow, error)
 	ListScopedSprintsForSummary(ctx context.Context, projectIds []uuid.UUID) ([]ListScopedSprintsForSummaryRow, error)
 	ListScopedTasksForSummary(ctx context.Context, projectIds []uuid.UUID) ([]ListScopedTasksForSummaryRow, error)
@@ -522,6 +527,7 @@ type Querier interface {
 	ProjectMembersRoleStats(ctx context.Context, projectID uuid.UUID) ([]ProjectMembersRoleStatsRow, error)
 	ProjectTaskPriorityStats(ctx context.Context, projectID uuid.UUID) ([]ProjectTaskPriorityStatsRow, error)
 	ProjectTaskStatusStats(ctx context.Context, projectID uuid.UUID) ([]ProjectTaskStatusStatsRow, error)
+	RecordRuleFailureAndMaybePause(ctx context.Context, arg RecordRuleFailureAndMaybePauseParams) (RecordRuleFailureAndMaybePauseRow, error)
 	RemoveTaskLabel(ctx context.Context, arg RemoveTaskLabelParams) (int64, error)
 	RemoveTaskLabelForAutomation(ctx context.Context, arg RemoveTaskLabelForAutomationParams) (int64, error)
 	RenameConversationByIDAndUser(ctx context.Context, arg RenameConversationByIDAndUserParams) (Conversation, error)
@@ -551,6 +557,7 @@ type Querier interface {
 	SetUserDefaultOrganization(ctx context.Context, arg SetUserDefaultOrganizationParams) error
 	SetUserResetToken(ctx context.Context, arg SetUserResetTokenParams) error
 	SetWorkflowDefault(ctx context.Context, arg SetWorkflowDefaultParams) (Workflow, error)
+	SetWorkspaceAutomationPaused(ctx context.Context, arg SetWorkspaceAutomationPausedParams) (SetWorkspaceAutomationPausedRow, error)
 	SoftDeleteTaskStatusByID(ctx context.Context, arg SoftDeleteTaskStatusByIDParams) error
 	StopActiveTimerByID(ctx context.Context, arg StopActiveTimerByIDParams) (uuid.UUID, error)
 	ToggleAutomationRuleStatus(ctx context.Context, id uuid.UUID) (AutomationRule, error)
