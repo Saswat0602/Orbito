@@ -50,6 +50,14 @@
     "docker:logs": "docker compose -f docker-compose.prod.yml logs -f",
     "docker:ps": "docker compose -f docker-compose.prod.yml ps"
   },
+  "dependencies": {
+    "engine.io-client": "6.6.8"
+  },
+  "overrides": {
+    "engine.io-client": {
+      "ws": "8.23.2"
+    }
+  },
   "devDependencies": {
     "concurrently": "^9.1.2",
     "dotenv-cli": "^7.4.4",
