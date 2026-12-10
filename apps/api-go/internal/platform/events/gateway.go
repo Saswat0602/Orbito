@@ -102,6 +102,7 @@ func (g *Gateway) Close() {
 	for _, s := range active {
 		s.close()
 	}
+	g.releaseSessionControl()
 }
 
 func (g *Gateway) storeSession(sess *eioSession) {
@@ -118,6 +119,8 @@ func (g *Gateway) getSession(sid string) *eioSession {
 
 func (g *Gateway) removeSession(sid string) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
+	sess := g.sessions[sid]
 	delete(g.sessions, sid)
+	g.mu.Unlock()
+	g.cleanupSessionControl(sess)
 }

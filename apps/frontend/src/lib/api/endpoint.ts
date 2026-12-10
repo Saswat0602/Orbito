@@ -26,6 +26,9 @@ export const ENDPOINTS = {
     setupAdmin: '/auth/setup-admin',
     setupRequired: '/auth/setup/required',
     setup: '/auth/setup',
+    sessions: '/auth/sessions',
+    sessionById: (id: string) => `/auth/sessions/${id}`,
+    revokeOtherSessions: '/auth/sessions/revoke-others',
   },
 
   // Users & Profiles

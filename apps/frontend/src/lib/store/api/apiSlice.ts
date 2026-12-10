@@ -71,9 +71,14 @@ export const baseQueryWithReauth: BaseQueryFn<
             // Retry the original query now that cookies are refreshed
             result = await baseQuery(args, api, extraOptions);
           } else {
-            // Refresh cookie expired or invalid: redirect to login with error parameter to clear cookies
-            if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
-              window.location.href = '/login?error=session_expired';
+            // Refresh cookie expired or invalid: clear stale client state and redirect to login
+            if (typeof window !== 'undefined') {
+              localStorage.removeItem('access_token');
+              localStorage.removeItem('refresh_token');
+              document.cookie = 'access_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;';
+              if (!window.location.pathname.startsWith('/login')) {
+                window.location.href = '/login?error=session_expired';
+              }
             }
           }
         } finally {
@@ -94,6 +99,7 @@ export const apiSlice = createApi({
   baseQuery: baseQueryWithReauth,
   tagTypes: [
     'Auth',
+    'Session',
     'User',
     'Organization',
     'Workspace',

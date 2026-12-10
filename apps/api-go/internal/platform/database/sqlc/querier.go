@@ -150,6 +150,7 @@ type Querier interface {
 	CreateTaskWatcherRecord(ctx context.Context, arg CreateTaskWatcherRecordParams) (uuid.UUID, error)
 	CreateTimeEntryRecord(ctx context.Context, arg CreateTimeEntryRecordParams) (uuid.UUID, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (CreateUserRow, error)
+	CreateUserSession(ctx context.Context, arg CreateUserSessionParams) (UserSession, error)
 	CreateUserWithProfile(ctx context.Context, arg CreateUserWithProfileParams) (CreateUserWithProfileRow, error)
 	CreateWorkflow(ctx context.Context, arg CreateWorkflowParams) (Workflow, error)
 	CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams) (Workspace, error)
@@ -337,6 +338,7 @@ type Querier interface {
 	GetUserByResetToken(ctx context.Context, resetToken pgtype.Text) (GetUserByResetTokenRow, error)
 	GetUserByUsername(ctx context.Context, lower string) (GetUserByUsernameRow, error)
 	GetUserInvitations(ctx context.Context, inviteeEmail string) ([]GetUserInvitationsRow, error)
+	GetUserSessionByID(ctx context.Context, id uuid.UUID) (UserSession, error)
 	GetWeeklyAnalyticsForOrgCron(ctx context.Context, arg GetWeeklyAnalyticsForOrgCronParams) (GetWeeklyAnalyticsForOrgCronRow, error)
 	GetWorkflowByID(ctx context.Context, id uuid.UUID) (Workflow, error)
 	GetWorkflowDetailsByID(ctx context.Context, id uuid.UUID) (GetWorkflowDetailsByIDRow, error)
@@ -375,12 +377,14 @@ type Querier interface {
 	InsertTaskRankSkipConflict(ctx context.Context, arg InsertTaskRankSkipConflictParams) error
 	InsertTaskReporter(ctx context.Context, arg InsertTaskReporterParams) error
 	IsUserActiveMemberInProjectScope(ctx context.Context, arg IsUserActiveMemberInProjectScopeParams) (bool, error)
+	IsUserSessionActive(ctx context.Context, arg IsUserSessionActiveParams) (bool, error)
 	ListAccessibleAutomationRulesForUser(ctx context.Context, id uuid.UUID) ([]ListAccessibleAutomationRulesForUserRow, error)
 	ListAccessibleLabelsForUser(ctx context.Context, id uuid.UUID) ([]ListAccessibleLabelsForUserRow, error)
 	ListAccessibleProjectIDsForTaskLabels(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error)
 	ListActiveAutomationRulesByTrigger(ctx context.Context, arg ListActiveAutomationRulesByTriggerParams) ([]AutomationRule, error)
 	ListActiveRecurringTasksForCron(ctx context.Context) ([]ListActiveRecurringTasksForCronRow, error)
 	ListActiveSharesForTask(ctx context.Context, taskID uuid.UUID) ([]PublicTaskShare, error)
+	ListActiveUserSessionsByUserID(ctx context.Context, userID uuid.UUID) ([]ListActiveUserSessionsByUserIDRow, error)
 	ListActiveUsersForWeeklySummaryForCron(ctx context.Context, createdAt pgtype.Timestamp) ([]ListActiveUsersForWeeklySummaryForCronRow, error)
 	ListAllOrganizationIDsForCron(ctx context.Context) ([]uuid.UUID, error)
 	ListAllWorkflows(ctx context.Context) ([]ListAllWorkflowsRow, error)
@@ -514,7 +518,11 @@ type Querier interface {
 	ResolveTaskIDBySlug(ctx context.Context, slug string) (uuid.UUID, error)
 	RestoreDeletedTaskStatusByID(ctx context.Context, arg RestoreDeletedTaskStatusByIDParams) (uuid.UUID, error)
 	RestoreSoftDeletedTaskStatusOnCreate(ctx context.Context, arg RestoreSoftDeletedTaskStatusOnCreateParams) (TaskStatus, error)
+	RevokeAllUserSessionsByUserID(ctx context.Context, userID uuid.UUID) error
+	RevokeOtherUserSessionsByUserID(ctx context.Context, arg RevokeOtherUserSessionsByUserIDParams) (int64, error)
 	RevokePublicTaskShare(ctx context.Context, id uuid.UUID) error
+	RevokeUserSessionByID(ctx context.Context, arg RevokeUserSessionByIDParams) (uuid.UUID, error)
+	RotateUserSessionToken(ctx context.Context, arg RotateUserSessionTokenParams) (UserSession, error)
 	SearchAttachmentsGlobalQuery(ctx context.Context, arg SearchAttachmentsGlobalQueryParams) ([]SearchAttachmentsGlobalQueryRow, error)
 	SearchCommentsGlobalQuery(ctx context.Context, arg SearchCommentsGlobalQueryParams) ([]SearchCommentsGlobalQueryRow, error)
 	SearchProjectNameSuggestions(ctx context.Context, arg SearchProjectNameSuggestionsParams) ([]string, error)
@@ -533,6 +541,7 @@ type Querier interface {
 	StopActiveTimerByID(ctx context.Context, arg StopActiveTimerByIDParams) (uuid.UUID, error)
 	ToggleAutomationRuleStatus(ctx context.Context, id uuid.UUID) (AutomationRule, error)
 	TouchConversationUpdatedAt(ctx context.Context, id uuid.UUID) error
+	TouchUserSessionActivity(ctx context.Context, arg TouchUserSessionActivityParams) error
 	TransferOrganizationOwner(ctx context.Context, arg TransferOrganizationOwnerParams) error
 	UnarchiveProject(ctx context.Context, arg UnarchiveProjectParams) error
 	UnarchiveWorkspace(ctx context.Context, arg UnarchiveWorkspaceParams) error

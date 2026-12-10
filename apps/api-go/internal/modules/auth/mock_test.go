@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -10,10 +11,12 @@ import (
 )
 
 type memoryAuthRepo struct {
+	mu            sync.RWMutex
 	users         map[uuid.UUID]*sqlc.User
 	invitations   map[string]*sqlc.FindInvitationByTokenRow
 	organizations map[uuid.UUID]*sqlc.Organization
 	orgMembers    map[string]bool
+	sessions      map[uuid.UUID]*sqlc.UserSession
 }
 
 func newMemoryAuthRepo() *memoryAuthRepo {
@@ -22,6 +25,7 @@ func newMemoryAuthRepo() *memoryAuthRepo {
 		invitations:   make(map[string]*sqlc.FindInvitationByTokenRow),
 		organizations: make(map[uuid.UUID]*sqlc.Organization),
 		orgMembers:    make(map[string]bool),
+		sessions:      make(map[uuid.UUID]*sqlc.UserSession),
 	}
 }
 

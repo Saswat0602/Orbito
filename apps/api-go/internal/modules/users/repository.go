@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/orbito/api-go/internal/platform/database"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
+	"github.com/orbito/api-go/internal/shared/ctxhelper"
 )
 
 // Repository defines data access methods for users module.
@@ -230,19 +231,41 @@ func (r *pgRepository) UpdateUserStatus(ctx context.Context, id uuid.UUID, statu
 	if err != nil {
 		return nil, err
 	}
+	if status != sqlc.UserStatusACTIVE {
+		_ = r.queries.RevokeAllUserSessionsByUserID(ctx, id)
+	}
 	return &row, nil
 }
 
 func (r *pgRepository) UpdatePassword(ctx context.Context, id uuid.UUID, hash pgtype.Text) error {
-	return r.queries.UpdateUserPassword(ctx, sqlc.UpdateUserPasswordParams{
+	if err := r.queries.UpdateUserPassword(ctx, sqlc.UpdateUserPasswordParams{
 		ID:       id,
 		Password: hash,
+	}); err != nil {
+		return err
+	}
+	_ = r.queries.UpdateUserRefreshToken(ctx, sqlc.UpdateUserRefreshTokenParams{
+		ID:           id,
+		RefreshToken: pgtype.Text{Valid: false},
 	})
+	if sid, err := uuid.Parse(ctxhelper.GetSessionID(ctx)); err == nil && sid != uuid.Nil {
+		_, _ = r.queries.RevokeOtherUserSessionsByUserID(ctx, sqlc.RevokeOtherUserSessionsByUserIDParams{
+			UserID: id,
+			ID:     sid,
+		})
+	} else {
+		_ = r.queries.RevokeAllUserSessionsByUserID(ctx, id)
+	}
+	return nil
 }
 
 func (r *pgRepository) DeleteUser(ctx context.Context, id, deletedBy uuid.UUID) error {
-	return r.queries.DeleteUserSoft(ctx, sqlc.DeleteUserSoftParams{
+	if err := r.queries.DeleteUserSoft(ctx, sqlc.DeleteUserSoftParams{
 		ID:        id,
 		DeletedBy: pgtype.UUID{Bytes: deletedBy, Valid: true},
-	})
+	}); err != nil {
+		return err
+	}
+	_ = r.queries.RevokeAllUserSessionsByUserID(ctx, id)
+	return nil
 }

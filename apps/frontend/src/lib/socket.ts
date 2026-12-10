@@ -22,7 +22,14 @@ export const getSocket = (): Socket => {
       console.log('Orbito Socket disconnected:', reason);
     });
 
-    socket.on('error', (err) => {
+    socket.on('error', (err: unknown) => {
+      const msg =
+        typeof err === 'object' && err !== null && 'message' in err
+          ? String((err as { message?: unknown }).message)
+          : String(err);
+      if (msg.toLowerCase().includes('revoked') || msg.toLowerCase().includes('session expired')) {
+        socket?.disconnect();
+      }
       console.error('Orbito Socket error:', err);
     });
   }

@@ -185,16 +185,29 @@ func (s *Service) RefreshToken(ctx context.Context, refreshTokenStr string) (*Re
 		return nil, err
 	}
 
+	if claims.Sid != "" {
+		sid, sidErr := uuid.Parse(claims.Sid)
+		if sidErr != nil {
+			return nil, apperror.Unauthorized("Invalid refresh token")
+		}
+		accessToken, newRefreshToken, refErr := s.refreshSessionToken(ctx, user, sid, refreshTokenStr)
+		if refErr != nil {
+			return nil, refErr
+		}
+		return s.buildAuthResponse(user, accessToken, newRefreshToken), nil
+	}
+
 	if !user.RefreshToken.Valid || user.RefreshToken.String != refreshTokenStr {
 		return nil, apperror.Unauthorized("Invalid refresh token")
 	}
 
-	return s.generateAuthResponse(ctx, user)
+	return s.generateLegacyAuthResponse(ctx, user)
 }
 
-// Logout invalidates the active refresh token.
+// Logout invalidates the current device session or legacy active refresh token.
 func (s *Service) Logout(ctx context.Context, userID uuid.UUID) error {
-	return s.repo.UpdateRefreshToken(ctx, userID, pgtype.Text{Valid: false})
+	s.revokeCurrentSessionOnLogout(ctx, userID)
+	return nil
 }
 
 // ForgotPassword creates a reset token and queues a recovery email.
@@ -260,6 +273,7 @@ func (s *Service) ResetPassword(ctx context.Context, dto ResetPasswordDTO) error
 	if err := s.repo.UpdatePassword(ctx, user.ID, pgtype.Text{String: pwdHash, Valid: true}); err != nil {
 		return fmt.Errorf("failed to update password: %w", err)
 	}
+	s.revokeAllSessionsForUser(ctx, user.ID)
 
 	if s.emailSvc != nil {
 		_ = s.emailSvc.SendEmail(ctx, email.SendEmailDTO{
@@ -341,6 +355,14 @@ func (s *Service) GetUserByID(ctx context.Context, id uuid.UUID) (*sqlc.User, er
 }
 
 func (s *Service) generateAuthResponse(ctx context.Context, user *sqlc.User) (*ResponseDTO, error) {
+	accessToken, refreshToken, err := s.issueSessionTokens(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	return s.buildAuthResponse(user, accessToken, refreshToken), nil
+}
+
+func (s *Service) generateLegacyAuthResponse(ctx context.Context, user *sqlc.User) (*ResponseDTO, error) {
 	accessToken, err := s.tokenSvc.MintAccessToken(user.ID, user.Email, string(user.Role))
 	if err != nil {
 		return nil, fmt.Errorf("failed to mint access token: %w", err)
@@ -352,6 +374,10 @@ func (s *Service) generateAuthResponse(ctx context.Context, user *sqlc.User) (*R
 	}
 
 	_ = s.repo.UpdateRefreshToken(ctx, user.ID, pgtype.Text{String: refreshToken, Valid: true})
+	return s.buildAuthResponse(user, accessToken, refreshToken), nil
+}
+
+func (s *Service) buildAuthResponse(user *sqlc.User, accessToken, refreshToken string) *ResponseDTO {
 
 	var uname, avatar, bio, mobile, lang, tz *string
 	if user.Username.Valid {
@@ -389,7 +415,7 @@ func (s *Service) generateAuthResponse(ctx context.Context, user *sqlc.User) (*R
 			Language:     lang,
 			Timezone:     tz,
 		},
-	}, nil
+	}
 }
 
 func (s *Service) autoJoinDefaultOrg(ctx context.Context, userID uuid.UUID) {

@@ -1,8 +1,8 @@
 # Go binaries
 bin/
 tmp/
-api
-api-go
+/api
+/api-go
 
 # Coverage
 coverage/

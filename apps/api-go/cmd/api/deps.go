@@ -116,12 +116,18 @@ func buildPlatformDeps(cfg *config.Config, db *database.DB, appLog *slog.Logger)
 	tokenSvc := auth.NewTokenService(cfg.JWTSecret, cfg.JWTRefreshSecret, cfg.JWTExpiresIn, cfg.JWTRefreshExpiresIn)
 	authRepo := initRepo(db, auth.NewRepository)
 	var userChecker middleware.UserChecker
+	var sessionChecker middleware.SessionChecker
 	if authRepo != nil {
 		userChecker = authRepo.GetUserByID
+		if sr, ok := authRepo.(auth.SessionRepository); ok {
+			sessionChecker = auth.NewSessionChecker(sr)
+		}
 	}
 
 	rbacResolver := middleware.NewDBResolver(db)
-	eventsGW := events.NewGateway(tokenSvc, userChecker, events.NewRoomAuthorizer(db), cfg.CORSOrigins, appLog)
+	eventsTokenVal := buildEventTokenValidator(tokenSvc, sessionChecker)
+	eventsGW := events.NewGateway(eventsTokenVal, userChecker, events.NewRoomAuthorizer(db), cfg.CORSOrigins, appLog)
+	eventsGW.SetSessionTokenValidator(tokenSvc)
 	activitySvc := activity_log.NewService(initRepo(db, activity_log.NewRepository), rbacResolver)
 	notifRepo := initRepo(db, notifications.NewRepository)
 	notifSvc := notifications.NewService(notifRepo, eventsGW)
@@ -170,8 +176,12 @@ func buildPlatformDeps(cfg *config.Config, db *database.DB, appLog *slog.Logger)
 	return &platformDeps{
 		cfg: cfg, db: db, appLog: appLog, frontendURL: frontendURL,
 		settingsSvc: settingsSvc, emailSvc: emailSvc,
-		authSvc:          auth.NewService(authRepo, tokenSvc, emailSvc, settingsSvc, frontendURL),
-		authMw:           middleware.RequireAuth(tokenSvc, userChecker),
+		authSvc: func() *auth.Service {
+			svc := auth.NewService(authRepo, tokenSvc, emailSvc, settingsSvc, frontendURL)
+			svc.SetSessionDisconnectHook(eventsGW)
+			return svc
+		}(),
+		authMw: middleware.RequireAuthWithSessions(tokenSvc, userChecker, sessionChecker),
 		rbacResolver:     rbacResolver,
 		eventsGW:         eventsGW,
 		activitySvc:      activitySvc,

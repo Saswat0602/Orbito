@@ -11,8 +11,15 @@ import (
 	"github.com/orbito/api-go/internal/platform/crypto"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/shared/apperror"
+	"github.com/orbito/api-go/internal/shared/ctxhelper"
 	"github.com/orbito/api-go/internal/shared/httpx"
 )
+
+// SessionDisconnector closes active WebSocket sessions when accounts are suspended, deleted, or passwords rotate.
+type SessionDisconnector interface {
+	DisconnectUserSessions(userID string)
+	DisconnectOtherUserSessions(userID, keepSessionID string)
+}
 
 // PresenceChecker reports live WebSocket online state and last-seen timestamps.
 type PresenceChecker interface {
@@ -251,6 +258,11 @@ func (s *Service) UpdateStatus(ctx context.Context, id uuid.UUID, status sqlc.Us
 	if err != nil {
 		return nil, fmt.Errorf("failed to update user status: %w", err)
 	}
+	if status != sqlc.UserStatusACTIVE {
+		if sd, ok := s.presence.(SessionDisconnector); ok {
+			sd.DisconnectUserSessions(id.String())
+		}
+	}
 
 	res := mapStatusRowToResponse(*row)
 	return &res, nil
@@ -280,7 +292,17 @@ func (s *Service) ChangePassword(ctx context.Context, id uuid.UUID, dto ChangePa
 		return fmt.Errorf("failed to hash new password: %w", err)
 	}
 
-	return s.repo.UpdatePassword(ctx, id, pgtype.Text{String: pwdHash, Valid: true})
+	if err := s.repo.UpdatePassword(ctx, id, pgtype.Text{String: pwdHash, Valid: true}); err != nil {
+		return err
+	}
+	if sd, ok := s.presence.(SessionDisconnector); ok {
+		if currentSID := ctxhelper.GetSessionID(ctx); currentSID != "" {
+			sd.DisconnectOtherUserSessions(id.String(), currentSID)
+		} else {
+			sd.DisconnectUserSessions(id.String())
+		}
+	}
+	return nil
 }
 
 // Remove soft-deletes a user account.
@@ -289,7 +311,13 @@ func (s *Service) Remove(ctx context.Context, id, deletedBy uuid.UUID, requester
 		return apperror.Forbidden("Only administrators can delete user accounts")
 	}
 
-	return s.repo.DeleteUser(ctx, id, deletedBy)
+	if err := s.repo.DeleteUser(ctx, id, deletedBy); err != nil {
+		return err
+	}
+	if sd, ok := s.presence.(SessionDisconnector); ok {
+		sd.DisconnectUserSessions(id.String())
+	}
+	return nil
 }
 
 // GetOnlineStatus returns online state for user.

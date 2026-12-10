@@ -1886,6 +1886,21 @@ type User struct {
 	ExternalProvider      pgtype.Text      `json:"external_provider"`
 }
 
+type UserSession struct {
+	ID                uuid.UUID        `json:"id"`
+	UserID            uuid.UUID        `json:"user_id"`
+	RefreshTokenHash  string           `json:"refresh_token_hash"`
+	PreviousTokenHash pgtype.Text      `json:"previous_token_hash"`
+	UserAgent         pgtype.Text      `json:"user_agent"`
+	DeviceName        pgtype.Text      `json:"device_name"`
+	IpAddress         pgtype.Text      `json:"ip_address"`
+	LastActiveAt      pgtype.Timestamp `json:"last_active_at"`
+	ExpiresAt         pgtype.Timestamp `json:"expires_at"`
+	RevokedAt         pgtype.Timestamp `json:"revoked_at"`
+	CreatedAt         pgtype.Timestamp `json:"created_at"`
+	UpdatedAt         pgtype.Timestamp `json:"updated_at"`
+}
+
 type Workflow struct {
 	ID             uuid.UUID        `json:"id"`
 	Name           string           `json:"name"`

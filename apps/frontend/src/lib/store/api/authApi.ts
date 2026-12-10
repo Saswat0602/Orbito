@@ -112,8 +112,47 @@ export const authApi = apiSlice.injectEndpoints({
       }),
       invalidatesTags: ['Auth', 'User'],
     }),
+    getSessions: builder.query<UserSessionListResponse, void>({
+      query: () => ENDPOINTS.auth.sessions,
+      providesTags: ['Session'],
+    }),
+    revokeSession: builder.mutation<{ message: string }, string>({
+      query: (sessionId) => ({
+        url: ENDPOINTS.auth.sessionById(sessionId),
+        method: 'DELETE',
+      }),
+      invalidatesTags: ['Session'],
+    }),
+    revokeOtherSessions: builder.mutation<RevokeOtherSessionsResponse, void>({
+      query: () => ({
+        url: ENDPOINTS.auth.revokeOtherSessions,
+        method: 'POST',
+        body: {},
+      }),
+      invalidatesTags: ['Session'],
+    }),
   }),
 });
+
+export interface UserSessionItem {
+  id: string;
+  deviceName: string;
+  userAgent?: string;
+  ipAddress?: string;
+  lastActiveAt: string;
+  expiresAt: string;
+  createdAt: string;
+  isCurrent: boolean;
+}
+
+export interface UserSessionListResponse {
+  sessions: UserSessionItem[];
+}
+
+export interface RevokeOtherSessionsResponse {
+  revokedCount: number;
+  message: string;
+}
 
 export const {
   useLoginMutation,
@@ -129,4 +168,7 @@ export const {
   useExchangeSsoMutation,
   useGetSetupRequiredQuery,
   useSetupSuperAdminMutation,
+  useGetSessionsQuery,
+  useRevokeSessionMutation,
+  useRevokeOtherSessionsMutation,
 } = authApi;

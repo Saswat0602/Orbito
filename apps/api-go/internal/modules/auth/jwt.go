@@ -17,6 +17,7 @@ type Claims struct {
 	Sub   string `json:"sub"`
 	Email string `json:"email"`
 	Role  string `json:"role"`
+	Sid   string `json:"sid,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -44,13 +45,19 @@ func NewTokenService(accessSecret, refreshSecret string, accessTTL, refreshTTL t
 	}
 }
 
-// MintAccessToken creates a signed HS256 access token.
+// MintAccessToken creates a signed HS256 access token without a session binding.
 func (s *TokenService) MintAccessToken(userID uuid.UUID, email, role string) (string, error) {
+	return s.MintAccessTokenWithSession(userID, email, role, "")
+}
+
+// MintAccessTokenWithSession creates a signed HS256 access token bound to sessionID.
+func (s *TokenService) MintAccessTokenWithSession(userID uuid.UUID, email, role, sessionID string) (string, error) {
 	now := time.Now()
 	claims := Claims{
 		Sub:   userID.String(),
 		Email: email,
 		Role:  role,
+		Sid:   sessionID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        uuid.NewString(),
 			IssuedAt:  jwt.NewNumericDate(now),
@@ -62,13 +69,19 @@ func (s *TokenService) MintAccessToken(userID uuid.UUID, email, role string) (st
 	return token.SignedString(s.accessSecret)
 }
 
-// MintRefreshToken creates a signed HS256 refresh token.
+// MintRefreshToken creates a signed HS256 refresh token without a session binding.
 func (s *TokenService) MintRefreshToken(userID uuid.UUID, email, role string) (string, error) {
+	return s.MintRefreshTokenWithSession(userID, email, role, "")
+}
+
+// MintRefreshTokenWithSession creates a signed HS256 refresh token bound to sessionID.
+func (s *TokenService) MintRefreshTokenWithSession(userID uuid.UUID, email, role, sessionID string) (string, error) {
 	now := time.Now()
 	claims := Claims{
 		Sub:   userID.String(),
 		Email: email,
 		Role:  role,
+		Sid:   sessionID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        uuid.NewString(),
 			IssuedAt:  jwt.NewNumericDate(now),
@@ -78,6 +91,14 @@ func (s *TokenService) MintRefreshToken(userID uuid.UUID, email, role string) (s
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString(s.refreshSecret)
+}
+
+// RefreshTTL returns the configured refresh token / session duration.
+func (s *TokenService) RefreshTTL() time.Duration {
+	if s.refreshTTL <= 0 {
+		return 7 * 24 * time.Hour
+	}
+	return s.refreshTTL
 }
 
 // ValidateAccessToken parses and validates an access token.
@@ -92,6 +113,15 @@ func (s *TokenService) ValidateToken(tokenStr string) (string, string, string, e
 		return "", "", "", err
 	}
 	return claims.Sub, claims.Email, claims.Role, nil
+}
+
+// ValidateAccessTokenWithSession satisfies middleware.SessionTokenValidator for access tokens.
+func (s *TokenService) ValidateAccessTokenWithSession(tokenStr string) (string, string, string, string, error) {
+	claims, err := s.ValidateAccessToken(tokenStr)
+	if err != nil {
+		return "", "", "", "", err
+	}
+	return claims.Sub, claims.Email, claims.Role, claims.Sid, nil
 }
 
 // ValidateRefreshToken parses and validates a refresh token.

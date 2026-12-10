@@ -9,6 +9,7 @@ import (
 // Routes sets up Chi routing for all auth module endpoints.
 func Routes(h *Handler, authMiddleware func(http.Handler) http.Handler) chi.Router {
 	r := chi.NewRouter()
+	r.Use(h.sessionContextMiddleware)
 
 	// Public routes
 	r.Post("/login", h.Login)
@@ -35,6 +36,9 @@ func Routes(h *Handler, authMiddleware func(http.Handler) http.Handler) chi.Rout
 		sub.Post("/logout", h.Logout)
 		sub.Get("/me", h.GetMe)
 		sub.Get("/profile", h.GetMe)
+		sub.Get("/sessions", h.ListSessions)
+		sub.Post("/sessions/revoke-others", h.RevokeOtherSessions)
+		sub.Delete("/sessions/{id}", h.RevokeSession)
 	})
 
 	return r

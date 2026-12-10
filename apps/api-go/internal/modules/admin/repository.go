@@ -114,14 +114,21 @@ func (r *pgRepository) UpdateUserStatus(ctx context.Context, id uuid.UUID, statu
 	if err != nil {
 		return nil, err
 	}
+	if status != sqlc.UserStatusACTIVE {
+		_ = r.queries.RevokeAllUserSessionsByUserID(ctx, id)
+	}
 	return &row, nil
 }
 
 func (r *pgRepository) SoftDeleteUser(ctx context.Context, id, deletedBy uuid.UUID) error {
-	return r.queries.AdminSoftDeleteUser(ctx, sqlc.AdminSoftDeleteUserParams{
+	if err := r.queries.AdminSoftDeleteUser(ctx, sqlc.AdminSoftDeleteUserParams{
 		ID:        id,
 		DeletedBy: pgtype.UUID{Bytes: deletedBy, Valid: true},
-	})
+	}); err != nil {
+		return err
+	}
+	_ = r.queries.RevokeAllUserSessionsByUserID(ctx, id)
+	return nil
 }
 
 func (r *pgRepository) RemoveUserMemberships(ctx context.Context, userID uuid.UUID) error {

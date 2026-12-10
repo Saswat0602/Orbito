@@ -25,6 +25,7 @@ import Link from 'next/link';
 import { useAuthRbac } from '@/lib/hooks/useAuthRbac';
 import { useAppSelector } from '@/lib/store/hooks';
 import { useUpdateProfileMutation, useChangePasswordMutation } from '@/lib/store/api/usersApi';
+import { ActiveSessionsCard } from '@/components/auth/ActiveSessionsCard';
 import {
   Card,
   CardHeader,
@@ -390,7 +391,8 @@ export default function SettingsPage() {
         </TabsContent>
 
         {/* Security & Password Tab */}
-        <TabsContent value="security">
+        <TabsContent value="security" className="space-y-6">
+          <ActiveSessionsCard />
           <Card className="border-zinc-800 bg-zinc-900/80 max-w-2xl">
             <CardHeader>
               <CardTitle className="text-base text-zinc-100">Change Password</CardTitle>

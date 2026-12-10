@@ -10,6 +10,7 @@ const (
 	userIDKey        contextKey = "user_id"
 	userEmailKey     contextKey = "user_email"
 	userRoleKey      contextKey = "user_role"
+	sessionIDKey     contextKey = "session_id"
 	correlationIDKey contextKey = "correlation_id"
 	requestIDKey     contextKey = "request_id"
 )
@@ -104,6 +105,25 @@ func GetRequestID(ctx context.Context) string {
 		return ""
 	}
 	if val, ok := ctx.Value(requestIDKey).(string); ok {
+		return val
+	}
+	return ""
+}
+
+// WithSessionID attaches the authenticated device session ID to the context.
+func WithSessionID(ctx context.Context, sessionID string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, sessionIDKey, sessionID)
+}
+
+// GetSessionID extracts the authenticated device session ID from context.
+func GetSessionID(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	if val, ok := ctx.Value(sessionIDKey).(string); ok {
 		return val
 	}
 	return ""

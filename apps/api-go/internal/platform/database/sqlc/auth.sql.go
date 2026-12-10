@@ -192,6 +192,53 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (CreateU
 	return i, err
 }
 
+const createUserSession = `-- name: CreateUserSession :one
+INSERT INTO user_sessions (
+    id, user_id, refresh_token_hash, user_agent, device_name, ip_address, last_active_at, expires_at, created_at, updated_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, NOW(), $7, NOW(), NOW()
+)
+RETURNING id, user_id, refresh_token_hash, previous_token_hash, user_agent, device_name, ip_address, last_active_at, expires_at, revoked_at, created_at, updated_at
+`
+
+type CreateUserSessionParams struct {
+	ID               uuid.UUID        `json:"id"`
+	UserID           uuid.UUID        `json:"user_id"`
+	RefreshTokenHash string           `json:"refresh_token_hash"`
+	UserAgent        pgtype.Text      `json:"user_agent"`
+	DeviceName       pgtype.Text      `json:"device_name"`
+	IpAddress        pgtype.Text      `json:"ip_address"`
+	ExpiresAt        pgtype.Timestamp `json:"expires_at"`
+}
+
+func (q *Queries) CreateUserSession(ctx context.Context, arg CreateUserSessionParams) (UserSession, error) {
+	row := q.db.QueryRow(ctx, createUserSession,
+		arg.ID,
+		arg.UserID,
+		arg.RefreshTokenHash,
+		arg.UserAgent,
+		arg.DeviceName,
+		arg.IpAddress,
+		arg.ExpiresAt,
+	)
+	var i UserSession
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.RefreshTokenHash,
+		&i.PreviousTokenHash,
+		&i.UserAgent,
+		&i.DeviceName,
+		&i.IpAddress,
+		&i.LastActiveAt,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const createUserWithProfile = `-- name: CreateUserWithProfile :one
 INSERT INTO users (
     id, email, username, first_name, last_name, password, role, status,
@@ -703,6 +750,104 @@ func (q *Queries) GetUserByUsername(ctx context.Context, lower string) (GetUserB
 	return i, err
 }
 
+const getUserSessionByID = `-- name: GetUserSessionByID :one
+SELECT id, user_id, refresh_token_hash, previous_token_hash, user_agent, device_name, ip_address, last_active_at, expires_at, revoked_at, created_at, updated_at
+FROM user_sessions
+WHERE id = $1
+`
+
+func (q *Queries) GetUserSessionByID(ctx context.Context, id uuid.UUID) (UserSession, error) {
+	row := q.db.QueryRow(ctx, getUserSessionByID, id)
+	var i UserSession
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.RefreshTokenHash,
+		&i.PreviousTokenHash,
+		&i.UserAgent,
+		&i.DeviceName,
+		&i.IpAddress,
+		&i.LastActiveAt,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const isUserSessionActive = `-- name: IsUserSessionActive :one
+SELECT EXISTS (
+    SELECT 1
+    FROM user_sessions
+    WHERE id = $1
+      AND user_id = $2
+      AND revoked_at IS NULL
+      AND expires_at > NOW()
+) AS active
+`
+
+type IsUserSessionActiveParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) IsUserSessionActive(ctx context.Context, arg IsUserSessionActiveParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isUserSessionActive, arg.ID, arg.UserID)
+	var active bool
+	err := row.Scan(&active)
+	return active, err
+}
+
+const listActiveUserSessionsByUserID = `-- name: ListActiveUserSessionsByUserID :many
+SELECT id, user_id, user_agent, device_name, ip_address, last_active_at, expires_at, created_at
+FROM user_sessions
+WHERE user_id = $1
+  AND revoked_at IS NULL
+  AND expires_at > NOW()
+ORDER BY last_active_at DESC, created_at DESC
+`
+
+type ListActiveUserSessionsByUserIDRow struct {
+	ID           uuid.UUID        `json:"id"`
+	UserID       uuid.UUID        `json:"user_id"`
+	UserAgent    pgtype.Text      `json:"user_agent"`
+	DeviceName   pgtype.Text      `json:"device_name"`
+	IpAddress    pgtype.Text      `json:"ip_address"`
+	LastActiveAt pgtype.Timestamp `json:"last_active_at"`
+	ExpiresAt    pgtype.Timestamp `json:"expires_at"`
+	CreatedAt    pgtype.Timestamp `json:"created_at"`
+}
+
+func (q *Queries) ListActiveUserSessionsByUserID(ctx context.Context, userID uuid.UUID) ([]ListActiveUserSessionsByUserIDRow, error) {
+	rows, err := q.db.Query(ctx, listActiveUserSessionsByUserID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListActiveUserSessionsByUserIDRow{}
+	for rows.Next() {
+		var i ListActiveUserSessionsByUserIDRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.UserAgent,
+			&i.DeviceName,
+			&i.IpAddress,
+			&i.LastActiveAt,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUsers = `-- name: ListUsers :many
 SELECT id, email, username, first_name, last_name, avatar, bio, timezone, language, mobile_number, role, status,
        last_login_at, created_at, updated_at, deleted_at
@@ -773,6 +918,121 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]ListUse
 	return items, nil
 }
 
+const revokeAllUserSessionsByUserID = `-- name: RevokeAllUserSessionsByUserID :exec
+UPDATE user_sessions
+SET revoked_at = NOW(),
+    updated_at = NOW()
+WHERE user_id = $1
+  AND revoked_at IS NULL
+`
+
+func (q *Queries) RevokeAllUserSessionsByUserID(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, revokeAllUserSessionsByUserID, userID)
+	return err
+}
+
+const revokeOtherUserSessionsByUserID = `-- name: RevokeOtherUserSessionsByUserID :execrows
+UPDATE user_sessions
+SET revoked_at = NOW(),
+    updated_at = NOW()
+WHERE user_id = $1
+  AND id <> $2
+  AND revoked_at IS NULL
+`
+
+type RevokeOtherUserSessionsByUserIDParams struct {
+	UserID uuid.UUID `json:"user_id"`
+	ID     uuid.UUID `json:"id"`
+}
+
+func (q *Queries) RevokeOtherUserSessionsByUserID(ctx context.Context, arg RevokeOtherUserSessionsByUserIDParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeOtherUserSessionsByUserID, arg.UserID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const revokeUserSessionByID = `-- name: RevokeUserSessionByID :one
+UPDATE user_sessions
+SET revoked_at = NOW(),
+    updated_at = NOW()
+WHERE id = $1
+  AND user_id = $2
+  AND revoked_at IS NULL
+RETURNING id
+`
+
+type RevokeUserSessionByIDParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) RevokeUserSessionByID(ctx context.Context, arg RevokeUserSessionByIDParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, revokeUserSessionByID, arg.ID, arg.UserID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const rotateUserSessionToken = `-- name: RotateUserSessionToken :one
+UPDATE user_sessions
+SET previous_token_hash = refresh_token_hash,
+    refresh_token_hash = $1,
+    user_agent = COALESCE(NULLIF($2::text, ''), user_agent),
+    device_name = COALESCE(NULLIF($3::text, ''), device_name),
+    ip_address = COALESCE(NULLIF($4::text, ''), ip_address),
+    last_active_at = NOW(),
+    expires_at = $5,
+    updated_at = NOW()
+WHERE id = $6
+  AND user_id = $7
+  AND refresh_token_hash = $8
+  AND revoked_at IS NULL
+  AND expires_at > NOW()
+RETURNING id, user_id, refresh_token_hash, previous_token_hash, user_agent, device_name, ip_address, last_active_at, expires_at, revoked_at, created_at, updated_at
+`
+
+type RotateUserSessionTokenParams struct {
+	NewRefreshTokenHash      string           `json:"new_refresh_token_hash"`
+	UserAgent                string           `json:"user_agent"`
+	DeviceName               string           `json:"device_name"`
+	IpAddress                string           `json:"ip_address"`
+	ExpiresAt                pgtype.Timestamp `json:"expires_at"`
+	ID                       uuid.UUID        `json:"id"`
+	UserID                   uuid.UUID        `json:"user_id"`
+	ExpectedRefreshTokenHash string           `json:"expected_refresh_token_hash"`
+}
+
+func (q *Queries) RotateUserSessionToken(ctx context.Context, arg RotateUserSessionTokenParams) (UserSession, error) {
+	row := q.db.QueryRow(ctx, rotateUserSessionToken,
+		arg.NewRefreshTokenHash,
+		arg.UserAgent,
+		arg.DeviceName,
+		arg.IpAddress,
+		arg.ExpiresAt,
+		arg.ID,
+		arg.UserID,
+		arg.ExpectedRefreshTokenHash,
+	)
+	var i UserSession
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.RefreshTokenHash,
+		&i.PreviousTokenHash,
+		&i.UserAgent,
+		&i.DeviceName,
+		&i.IpAddress,
+		&i.LastActiveAt,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const setUserResetToken = `-- name: SetUserResetToken :exec
 UPDATE users
 SET reset_token = $2,
@@ -789,6 +1049,29 @@ type SetUserResetTokenParams struct {
 
 func (q *Queries) SetUserResetToken(ctx context.Context, arg SetUserResetTokenParams) error {
 	_, err := q.db.Exec(ctx, setUserResetToken, arg.ID, arg.ResetToken, arg.ResetTokenExpiry)
+	return err
+}
+
+const touchUserSessionActivity = `-- name: TouchUserSessionActivity :exec
+UPDATE user_sessions
+SET last_active_at = NOW(),
+    ip_address = COALESCE(NULLIF($1::text, ''), ip_address),
+    updated_at = NOW()
+WHERE id = $2
+  AND user_id = $3
+  AND revoked_at IS NULL
+  AND expires_at > NOW()
+  AND last_active_at < NOW() - INTERVAL '1 minute'
+`
+
+type TouchUserSessionActivityParams struct {
+	IpAddress string    `json:"ip_address"`
+	ID        uuid.UUID `json:"id"`
+	UserID    uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) TouchUserSessionActivity(ctx context.Context, arg TouchUserSessionActivityParams) error {
+	_, err := q.db.Exec(ctx, touchUserSessionActivity, arg.IpAddress, arg.ID, arg.UserID)
 	return err
 }
 

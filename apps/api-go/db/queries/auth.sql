@@ -164,3 +164,86 @@ INSERT INTO users (
 RETURNING id, email, username, first_name, last_name, avatar, bio, timezone, language, mobile_number, role, status,
           password, refresh_token, reset_token, reset_token_expiry, default_organization_id,
           last_login_at, created_at, updated_at, deleted_at, source, external_id, external_provider;
+
+-- name: CreateUserSession :one
+INSERT INTO user_sessions (
+    id, user_id, refresh_token_hash, user_agent, device_name, ip_address, last_active_at, expires_at, created_at, updated_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, NOW(), $7, NOW(), NOW()
+)
+RETURNING id, user_id, refresh_token_hash, previous_token_hash, user_agent, device_name, ip_address, last_active_at, expires_at, revoked_at, created_at, updated_at;
+
+-- name: GetUserSessionByID :one
+SELECT id, user_id, refresh_token_hash, previous_token_hash, user_agent, device_name, ip_address, last_active_at, expires_at, revoked_at, created_at, updated_at
+FROM user_sessions
+WHERE id = $1;
+
+-- name: IsUserSessionActive :one
+SELECT EXISTS (
+    SELECT 1
+    FROM user_sessions
+    WHERE id = $1
+      AND user_id = $2
+      AND revoked_at IS NULL
+      AND expires_at > NOW()
+) AS active;
+
+-- name: TouchUserSessionActivity :exec
+UPDATE user_sessions
+SET last_active_at = NOW(),
+    ip_address = COALESCE(NULLIF(@ip_address::text, ''), ip_address),
+    updated_at = NOW()
+WHERE id = @id
+  AND user_id = @user_id
+  AND revoked_at IS NULL
+  AND expires_at > NOW()
+  AND last_active_at < NOW() - INTERVAL '1 minute';
+
+-- name: ListActiveUserSessionsByUserID :many
+SELECT id, user_id, user_agent, device_name, ip_address, last_active_at, expires_at, created_at
+FROM user_sessions
+WHERE user_id = $1
+  AND revoked_at IS NULL
+  AND expires_at > NOW()
+ORDER BY last_active_at DESC, created_at DESC;
+
+-- name: RotateUserSessionToken :one
+UPDATE user_sessions
+SET previous_token_hash = refresh_token_hash,
+    refresh_token_hash = @new_refresh_token_hash,
+    user_agent = COALESCE(NULLIF(@user_agent::text, ''), user_agent),
+    device_name = COALESCE(NULLIF(@device_name::text, ''), device_name),
+    ip_address = COALESCE(NULLIF(@ip_address::text, ''), ip_address),
+    last_active_at = NOW(),
+    expires_at = @expires_at,
+    updated_at = NOW()
+WHERE id = @id
+  AND user_id = @user_id
+  AND refresh_token_hash = @expected_refresh_token_hash
+  AND revoked_at IS NULL
+  AND expires_at > NOW()
+RETURNING id, user_id, refresh_token_hash, previous_token_hash, user_agent, device_name, ip_address, last_active_at, expires_at, revoked_at, created_at, updated_at;
+
+-- name: RevokeUserSessionByID :one
+UPDATE user_sessions
+SET revoked_at = NOW(),
+    updated_at = NOW()
+WHERE id = $1
+  AND user_id = $2
+  AND revoked_at IS NULL
+RETURNING id;
+
+-- name: RevokeOtherUserSessionsByUserID :execrows
+UPDATE user_sessions
+SET revoked_at = NOW(),
+    updated_at = NOW()
+WHERE user_id = $1
+  AND id <> $2
+  AND revoked_at IS NULL;
+
+-- name: RevokeAllUserSessionsByUserID :exec
+UPDATE user_sessions
+SET revoked_at = NOW(),
+    updated_at = NOW()
+WHERE user_id = $1
+  AND revoked_at IS NULL;

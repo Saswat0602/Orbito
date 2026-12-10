@@ -123,6 +123,7 @@ func (g *Gateway) handlePollingGet(w http.ResponseWriter, r *http.Request, sid s
 		meta := extractHandshakeMeta(r)
 		sess := newEIOSession(g, meta)
 		g.storeSession(sess)
+		g.recordSessionRequestAuth(sess, r)
 
 		hsBytes, err := json.Marshal(eioHandshake{
 			SID:          sess.sid,
@@ -221,6 +222,7 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request, sid st
 	} else {
 		sess = newEIOSession(g, extractHandshakeMeta(r))
 		g.storeSession(sess)
+		g.recordSessionRequestAuth(sess, r)
 	}
 
 	sess.wsMu.Lock()
