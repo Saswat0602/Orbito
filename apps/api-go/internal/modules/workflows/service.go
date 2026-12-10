@@ -91,7 +91,7 @@ func (s *service) Create(ctx context.Context, req CreateWorkflowRequest, current
 		return nil, apperror.BadRequest("Invalid organization ID format")
 	}
 
-	if err := s.assertOrgMember(ctx, orgID, currentUserID, isSuperAdmin, ""); err != nil {
+	if err := s.assertOrgMember(ctx, orgID, currentUserID, isSuperAdmin, middleware.RoleManager); err != nil {
 		return nil, err
 	}
 
@@ -310,7 +310,7 @@ func (s *service) FindOne(ctx context.Context, id uuid.UUID, currentUserID uuid.
 }
 
 func (s *service) GetDefaultWorkflow(ctx context.Context, orgID uuid.UUID, currentUserID uuid.UUID, isSuperAdmin bool) (*WorkflowResponse, error) {
-	if err := s.assertOrgMember(ctx, orgID, currentUserID, isSuperAdmin, ""); err != nil {
+	if err := s.assertOrgMember(ctx, orgID, currentUserID, isSuperAdmin, middleware.RoleViewer); err != nil {
 		return nil, err
 	}
 

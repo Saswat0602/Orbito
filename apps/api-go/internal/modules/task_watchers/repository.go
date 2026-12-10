@@ -19,7 +19,7 @@ var ErrUniqueViolation = errors.New("task watcher already exists")
 // Repository defines persistence operations for task watchers.
 type Repository interface {
 	GetTaskScope(ctx context.Context, identifier string) (*sqlc.GetTaskProjectScopeForWatcherRow, error)
-	CheckCallerMembership(ctx context.Context, projectID, workspaceID, userID uuid.UUID) (sqlc.CheckCallerTaskMembershipRow, error)
+	CheckCallerMembership(ctx context.Context, projectID, workspaceID, orgID, userID uuid.UUID) (sqlc.CheckCallerTaskMembershipRow, error)
 	CheckTargetUserAccess(ctx context.Context, projectID, workspaceID, orgID, userID uuid.UUID) (*sqlc.CheckTargetUserTenantAccessRow, error)
 	CheckUserExists(ctx context.Context, userID uuid.UUID) (bool, error)
 	CreateWatcher(ctx context.Context, id, taskID, userID uuid.UUID) (uuid.UUID, error)
@@ -62,11 +62,12 @@ func (r *pgRepository) GetTaskScope(ctx context.Context, identifier string) (*sq
 	return &row, nil
 }
 
-func (r *pgRepository) CheckCallerMembership(ctx context.Context, projectID, workspaceID, userID uuid.UUID) (sqlc.CheckCallerTaskMembershipRow, error) {
+func (r *pgRepository) CheckCallerMembership(ctx context.Context, projectID, workspaceID, orgID, userID uuid.UUID) (sqlc.CheckCallerTaskMembershipRow, error) {
 	return r.queries.CheckCallerTaskMembership(ctx, sqlc.CheckCallerTaskMembershipParams{
-		ProjectID:   projectID,
-		WorkspaceID: workspaceID,
-		UserID:      userID,
+		ProjectID:      projectID,
+		WorkspaceID:    workspaceID,
+		OrganizationID: orgID,
+		UserID:         userID,
 	})
 }
 

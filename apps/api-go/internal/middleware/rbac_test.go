@@ -203,6 +203,7 @@ func TestRequireScopeRole_ProjectPublicAndInternal(t *testing.T) {
 	userUUID := uuid.New()
 	projUUID := uuid.New()
 	wsUUID := uuid.New()
+	orgUUID := uuid.New()
 
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
@@ -220,12 +221,16 @@ func TestRequireScopeRole_ProjectPublicAndInternal(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 	})
 
-	t.Run("Public project permits GET to viewer", func(t *testing.T) {
+	t.Run("Public project permits GET to same-organization user", func(t *testing.T) {
 		mockRes.On("GetProjectScopeInfo", mock.Anything, projUUID).Return(&middleware.ProjectScopeInfo{
-			ID:          projUUID,
-			Visibility:  "PUBLIC",
-			WorkspaceID: wsUUID,
+			ID:             projUUID,
+			Visibility:     "PUBLIC",
+			WorkspaceID:    wsUUID,
+			OrganizationID: orgUUID,
 		}, nil).Once()
+		mockRes.On("GetProjectMemberRole", mock.Anything, userUUID, projUUID).Return(middleware.Role(""), apperror.NotFound("not found")).Once()
+		mockRes.On("GetWorkspaceMemberRole", mock.Anything, userUUID, wsUUID).Return(middleware.Role(""), apperror.NotFound("not found")).Once()
+		mockRes.On("GetOrgMemberRole", mock.Anything, userUUID, orgUUID).Return(middleware.RoleMember, nil).Once()
 
 		req := httptest.NewRequest(http.MethodGet, "/projects/"+projUUID.String(), nil)
 		rec := httptest.NewRecorder()
@@ -234,11 +239,30 @@ func TestRequireScopeRole_ProjectPublicAndInternal(t *testing.T) {
 		assert.Equal(t, http.StatusOK, rec.Code)
 	})
 
+	t.Run("Public project denies GET to cross-tenant outsider", func(t *testing.T) {
+		mockRes.On("GetProjectScopeInfo", mock.Anything, projUUID).Return(&middleware.ProjectScopeInfo{
+			ID:             projUUID,
+			Visibility:     "PUBLIC",
+			WorkspaceID:    wsUUID,
+			OrganizationID: orgUUID,
+		}, nil).Once()
+		mockRes.On("GetProjectMemberRole", mock.Anything, userUUID, projUUID).Return(middleware.Role(""), apperror.NotFound("not found")).Once()
+		mockRes.On("GetWorkspaceMemberRole", mock.Anything, userUUID, wsUUID).Return(middleware.Role(""), apperror.NotFound("not found")).Once()
+		mockRes.On("GetOrgMemberRole", mock.Anything, userUUID, orgUUID).Return(middleware.Role(""), apperror.NotFound("not found")).Once()
+
+		req := httptest.NewRequest(http.MethodGet, "/projects/"+projUUID.String(), nil)
+		rec := httptest.NewRecorder()
+
+		r.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusForbidden, rec.Code)
+	})
+
 	t.Run("Public project denies POST without membership", func(t *testing.T) {
 		mockRes.On("GetProjectScopeInfo", mock.Anything, projUUID).Return(&middleware.ProjectScopeInfo{
-			ID:          projUUID,
-			Visibility:  "PUBLIC",
-			WorkspaceID: wsUUID,
+			ID:             projUUID,
+			Visibility:     "PUBLIC",
+			WorkspaceID:    wsUUID,
+			OrganizationID: orgUUID,
 		}, nil).Once()
 		mockRes.On("GetProjectMemberRole", mock.Anything, userUUID, projUUID).Return(middleware.Role(""), apperror.NotFound("not found")).Once()
 
@@ -251,9 +275,10 @@ func TestRequireScopeRole_ProjectPublicAndInternal(t *testing.T) {
 
 	t.Run("Internal project inherits role from workspace", func(t *testing.T) {
 		mockRes.On("GetProjectScopeInfo", mock.Anything, projUUID).Return(&middleware.ProjectScopeInfo{
-			ID:          projUUID,
-			Visibility:  "INTERNAL",
-			WorkspaceID: wsUUID,
+			ID:             projUUID,
+			Visibility:     "INTERNAL",
+			WorkspaceID:    wsUUID,
+			OrganizationID: orgUUID,
 		}, nil).Once()
 		mockRes.On("GetProjectMemberRole", mock.Anything, userUUID, projUUID).Return(middleware.Role(""), apperror.NotFound("not found")).Once()
 		mockRes.On("GetWorkspaceMemberRole", mock.Anything, userUUID, wsUUID).Return(middleware.RoleMember, nil).Once()

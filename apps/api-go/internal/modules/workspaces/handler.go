@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/shared/apperror"
 	"github.com/orbito/api-go/internal/shared/ctxhelper"
 	"github.com/orbito/api-go/internal/shared/httpx"
@@ -327,6 +328,30 @@ func (h *Handler) GetCharts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	res, err := h.service.GetCharts(r.Context(), id, currentUserID)
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
+
+	httpx.RespondJSON(w, http.StatusOK, res)
+}
+
+// GetCapabilities handles GET /api/workspaces/{id}/capabilities.
+func (h *Handler) GetCapabilities(w http.ResponseWriter, r *http.Request) {
+	currentUserID, err := uuid.Parse(ctxhelper.GetUserID(r.Context()))
+	if err != nil {
+		httpx.RespondError(w, r, apperror.Unauthorized("Unauthenticated"))
+		return
+	}
+
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.RespondError(w, r, apperror.BadRequest("Invalid workspace ID"))
+		return
+	}
+
+	isSuperAdmin := ctxhelper.GetUserRole(r.Context()) == string(middleware.RoleSuperAdmin)
+	res, err := h.service.GetCapabilities(r.Context(), id, currentUserID, isSuperAdmin)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return

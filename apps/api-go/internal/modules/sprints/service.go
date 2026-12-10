@@ -65,7 +65,10 @@ func evaluateProjectAccess(
 	if isSuperAdmin {
 		return projectAccess{projectID: projectID, isElevated: true}, nil
 	}
-	if orgOwnerID == userID && !orgArchived {
+	if orgArchived {
+		return projectAccess{}, apperror.Forbidden("Organization is archived")
+	}
+	if orgOwnerID == userID {
 		return projectAccess{projectID: projectID, isElevated: true}, nil
 	}
 	if orgRole.Valid && (orgRole.Role == sqlc.RoleMANAGER || orgRole.Role == sqlc.RoleOWNER) {
@@ -74,25 +77,9 @@ func evaluateProjectAccess(
 	if wsRole.Valid && (wsRole.Role == sqlc.RoleMANAGER || wsRole.Role == sqlc.RoleOWNER) {
 		return projectAccess{projectID: projectID, isElevated: true}, nil
 	}
-	if projectRole.Valid {
-		elevated := projectRole.Role == sqlc.RoleMANAGER || projectRole.Role == sqlc.RoleOWNER
-		return projectAccess{projectID: projectID, isElevated: elevated}, nil
-	}
-	if visibility == sqlc.ProjectVisibilityINTERNAL && wsRole.Valid {
-		return projectAccess{projectID: projectID, isElevated: false}, nil
-	}
-	if visibility == sqlc.ProjectVisibilityPUBLIC {
-		return projectAccess{projectID: projectID, isElevated: false}, nil
-	}
-	if !wsRole.Valid && !orgRole.Valid {
+	effective := middleware.ProjectContentRole(visibility, projectRole, wsRole, orgRole, false)
+	if effective == "" {
 		return projectAccess{}, apperror.Forbidden("Not a member of this project")
-	}
-
-	effective := middleware.RoleViewer
-	if wsRole.Valid {
-		effective = middleware.Role(wsRole.Role)
-	} else if orgRole.Valid {
-		effective = middleware.Role(orgRole.Role)
 	}
 	elevated := effective == middleware.RoleManager || effective == middleware.RoleOwner
 	return projectAccess{projectID: projectID, isElevated: elevated}, nil

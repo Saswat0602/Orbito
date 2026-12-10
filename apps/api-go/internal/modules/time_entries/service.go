@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/shared/apperror"
 )
@@ -93,7 +94,7 @@ func safeMinutes(minutes float64) int32 {
 	return clampPositiveInt32(int(math.Round(minutes)))
 }
 
-func (s *service) checkTaskAccess(ctx context.Context, taskID uuid.UUID, caller CallerContext) (bool, *sqlc.CheckTimeEntryTaskProjectAccessRow, error) {
+func (s *service) checkTaskAccess(ctx context.Context, taskID uuid.UUID, caller CallerContext, requireWrite bool) (bool, *sqlc.CheckTimeEntryTaskProjectAccessRow, error) {
 	row, err := s.repo.CheckTaskAccess(ctx, taskID, caller.UserID)
 	if err != nil {
 		return false, nil, apperror.Internal("Failed to verify task access")
@@ -101,13 +102,23 @@ func (s *service) checkTaskAccess(ctx context.Context, taskID uuid.UUID, caller 
 	if row == nil {
 		return false, nil, nil
 	}
-	if caller.IsSuperAdmin || row.IsPm || row.Visibility == sqlc.ProjectVisibilityPUBLIC {
-		return true, row, nil
+	if !caller.IsSuperAdmin && (row.IsArchived || row.ProjectArchived || row.WorkspaceArchived || row.OrgArchived) {
+		return false, row, nil
 	}
-	if row.Visibility == sqlc.ProjectVisibilityINTERNAL && row.IsWm {
-		return true, row, nil
+	role := middleware.ProjectContentRole(
+		row.Visibility,
+		row.ProjectRole,
+		row.WsRole,
+		row.OrgRole,
+		caller.IsSuperAdmin || row.OrgOwnerID == caller.UserID,
+	)
+	if role == "" {
+		return false, row, nil
 	}
-	return false, row, nil
+	if requireWrite && middleware.RoleRank[role] < middleware.RoleRank[middleware.RoleMember] {
+		return false, row, nil
+	}
+	return true, row, nil
 }
 
 func (s *service) Create(ctx context.Context, req CreateRequest, caller CallerContext) (*EntryResponse, error) {
@@ -116,7 +127,7 @@ func (s *service) Create(ctx context.Context, req CreateRequest, caller CallerCo
 		return nil, apperror.BadRequest("taskId must be a UUID")
 	}
 
-	allowed, taskRow, err := s.checkTaskAccess(ctx, taskID, caller)
+	allowed, taskRow, err := s.checkTaskAccess(ctx, taskID, caller, true)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +135,7 @@ func (s *service) Create(ctx context.Context, req CreateRequest, caller CallerCo
 		return nil, apperror.NotFound("Task not found")
 	}
 	if !allowed {
-		return nil, apperror.Forbidden("You do not have access to this task")
+		return nil, apperror.Forbidden("Insufficient permissions to log time on this task")
 	}
 
 	startPtr, err := parseTimeISO(req.StartTime)
@@ -180,7 +191,7 @@ func (s *service) Create(ctx context.Context, req CreateRequest, caller CallerCo
 
 func (s *service) resolveScopeFilters(ctx context.Context, caller CallerContext, taskID, userID *uuid.UUID) (*uuid.UUID, *uuid.UUID, error) {
 	if taskID != nil {
-		allowed, taskRow, err := s.checkTaskAccess(ctx, *taskID, caller)
+		allowed, taskRow, err := s.checkTaskAccess(ctx, *taskID, caller, false)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -296,7 +307,7 @@ func (s *service) FindOne(ctx context.Context, id uuid.UUID, caller CallerContex
 	}
 
 	if detail.UserID != caller.UserID {
-		allowed, _, accErr := s.checkTaskAccess(ctx, detail.TaskID, caller)
+		allowed, _, accErr := s.checkTaskAccess(ctx, detail.TaskID, caller, false)
 		if accErr != nil || !allowed {
 			return nil, apperror.NotFound("Time entry not found")
 		}
@@ -316,6 +327,10 @@ func (s *service) Update(ctx context.Context, id uuid.UUID, req UpdateRequest, c
 	}
 	if detail.UserID != callerID {
 		return nil, apperror.Forbidden("You can only edit your own time entries")
+	}
+	allowed, _, accErr := s.checkTaskAccess(ctx, detail.TaskID, CallerContext{UserID: callerID}, true)
+	if accErr != nil || !allowed {
+		return nil, apperror.Forbidden("Insufficient permissions to update time entry on this task")
 	}
 
 	startPtr, err := parseTimeISO(req.StartTime)
@@ -373,6 +388,10 @@ func (s *service) Remove(ctx context.Context, id, callerID uuid.UUID) error {
 	if detail.UserID != callerID {
 		return apperror.Forbidden("You can only delete your own time entries")
 	}
+	allowed, _, accErr := s.checkTaskAccess(ctx, detail.TaskID, CallerContext{UserID: callerID}, true)
+	if accErr != nil || !allowed {
+		return apperror.Forbidden("Insufficient permissions to delete time entry on this task")
+	}
 	if _, delErr := s.repo.Delete(ctx, id); delErr != nil {
 		return apperror.Internal("Failed to delete time entry")
 	}
@@ -385,15 +404,7 @@ func (s *service) StartTimer(ctx context.Context, req StartTimerRequest, caller 
 		return nil, apperror.BadRequest("taskId must be a UUID")
 	}
 
-	active, err := s.repo.GetActiveTimer(ctx, caller.UserID)
-	if err != nil {
-		return nil, apperror.Internal("Failed to check active timer")
-	}
-	if active != nil {
-		return nil, apperror.Conflict("You already have an active timer running. Stop it first.")
-	}
-
-	allowed, taskRow, err := s.checkTaskAccess(ctx, taskID, caller)
+	allowed, taskRow, err := s.checkTaskAccess(ctx, taskID, caller, true)
 	if err != nil {
 		return nil, err
 	}
@@ -401,7 +412,15 @@ func (s *service) StartTimer(ctx context.Context, req StartTimerRequest, caller 
 		return nil, apperror.NotFound("Task not found")
 	}
 	if !allowed {
-		return nil, apperror.Forbidden("You do not have access to this task")
+		return nil, apperror.Forbidden("Insufficient permissions to track time on this task")
+	}
+
+	active, err := s.repo.GetActiveTimer(ctx, caller.UserID)
+	if err != nil {
+		return nil, apperror.Internal("Failed to check active timer")
+	}
+	if active != nil {
+		return nil, apperror.Conflict("You already have an active timer running. Stop it first.")
 	}
 
 	now := time.Now().UTC()
@@ -441,6 +460,10 @@ func (s *service) StopTimer(ctx context.Context, req StopTimerRequest, caller Ca
 	}
 	if active == nil {
 		return nil, apperror.NotFound("No active timer found for this user")
+	}
+	allowed, _, accErr := s.checkTaskAccess(ctx, active.TaskID, caller, true)
+	if accErr != nil || !allowed {
+		return nil, apperror.Forbidden("Insufficient permissions to stop timer on this task")
 	}
 
 	endTime := time.Now().UTC()

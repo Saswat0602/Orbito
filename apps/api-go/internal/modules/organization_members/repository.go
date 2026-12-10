@@ -24,6 +24,8 @@ type Repository interface {
 	SetDefaultOrg(ctx context.Context, userID, orgID uuid.UUID) error
 	ClearDefaultOrg(ctx context.Context, userID, orgID uuid.UUID) error
 	GetUserGlobalRole(ctx context.Context, userID uuid.UUID) (sqlc.Role, error)
+	GetOrganizationMetaByID(ctx context.Context, orgID uuid.UUID) (*sqlc.GetOrganizationMetaByIDRow, error)
+	GetOrganizationMetaBySlug(ctx context.Context, slug string) (*sqlc.GetOrganizationMetaBySlugRow, error)
 	WithTx(ctx context.Context, fn func(repo Repository) error) error
 }
 
@@ -132,6 +134,28 @@ func (r *pgRepository) GetUserGlobalRole(ctx context.Context, userID uuid.UUID) 
 		return "", err
 	}
 	return u.Role, nil
+}
+
+func (r *pgRepository) GetOrganizationMetaByID(ctx context.Context, orgID uuid.UUID) (*sqlc.GetOrganizationMetaByIDRow, error) {
+	row, err := r.queries.GetOrganizationMetaByID(ctx, orgID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (r *pgRepository) GetOrganizationMetaBySlug(ctx context.Context, slug string) (*sqlc.GetOrganizationMetaBySlugRow, error) {
+	row, err := r.queries.GetOrganizationMetaBySlug(ctx, slug)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &row, nil
 }
 
 func (r *pgRepository) WithTx(ctx context.Context, fn func(repo Repository) error) error {

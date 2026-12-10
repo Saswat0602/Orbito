@@ -25,6 +25,8 @@ type Repository interface {
 	RoleStats(ctx context.Context, projectID uuid.UUID) ([]sqlc.ProjectMembersRoleStatsRow, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (*sqlc.GetUserByIDRow, error)
 	GetProjectByID(ctx context.Context, id uuid.UUID) (*sqlc.GetProjectByIDRowRow, error)
+	CheckUserInProjectOrg(ctx context.Context, userID, orgID uuid.UUID) (bool, error)
+	GetWorkspaceTenant(ctx context.Context, workspaceID uuid.UUID) (*sqlc.GetWorkspaceTenantForProjectMembersRow, error)
 	WithTx(ctx context.Context, fn func(repo Repository) error) error
 }
 
@@ -140,6 +142,25 @@ func (r *pgRepository) GetProjectByID(ctx context.Context, id uuid.UUID) (*sqlc.
 		return nil, err
 	}
 	return &p, nil
+}
+
+func (r *pgRepository) CheckUserInProjectOrg(ctx context.Context, userID, orgID uuid.UUID) (bool, error) {
+	exists, err := r.queries.CheckUserInProjectOrg(ctx, sqlc.CheckUserInProjectOrgParams{
+		UserID:         userID,
+		OrganizationID: orgID,
+	})
+	return exists.Valid && exists.Bool, err
+}
+
+func (r *pgRepository) GetWorkspaceTenant(ctx context.Context, workspaceID uuid.UUID) (*sqlc.GetWorkspaceTenantForProjectMembersRow, error) {
+	row, err := r.queries.GetWorkspaceTenantForProjectMembers(ctx, workspaceID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &row, nil
 }
 
 func (r *pgRepository) WithTx(ctx context.Context, fn func(repo Repository) error) error {

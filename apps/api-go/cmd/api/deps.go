@@ -14,6 +14,7 @@ import (
 	"github.com/orbito/api-go/internal/modules/automation"
 	"github.com/orbito/api-go/internal/modules/email"
 	"github.com/orbito/api-go/internal/modules/inbox"
+	"github.com/orbito/api-go/internal/modules/invitations"
 	"github.com/orbito/api-go/internal/modules/notifications"
 	"github.com/orbito/api-go/internal/modules/public"
 	"github.com/orbito/api-go/internal/modules/scheduler"
@@ -83,6 +84,7 @@ type platformDeps struct {
 	inboxSvc         inbox.Service
 	aiChatSvc        ai_chat.Service
 	publicSvc        public.Service
+	invitationsSvc   invitations.Service
 }
 
 func initRepo[T any](db *database.DB, ctor func(*database.DB) T) T {
@@ -118,8 +120,9 @@ func buildPlatformDeps(cfg *config.Config, db *database.DB, appLog *slog.Logger)
 		userChecker = authRepo.GetUserByID
 	}
 
+	rbacResolver := middleware.NewDBResolver(db)
 	eventsGW := events.NewGateway(tokenSvc, userChecker, events.NewRoomAuthorizer(db), cfg.CORSOrigins, appLog)
-	activitySvc := activity_log.NewService(initRepo(db, activity_log.NewRepository))
+	activitySvc := activity_log.NewService(initRepo(db, activity_log.NewRepository), rbacResolver)
 	notifRepo := initRepo(db, notifications.NewRepository)
 	notifSvc := notifications.NewService(notifRepo, eventsGW)
 
@@ -169,7 +172,7 @@ func buildPlatformDeps(cfg *config.Config, db *database.DB, appLog *slog.Logger)
 		settingsSvc: settingsSvc, emailSvc: emailSvc,
 		authSvc:          auth.NewService(authRepo, tokenSvc, emailSvc, settingsSvc, frontendURL),
 		authMw:           middleware.RequireAuth(tokenSvc, userChecker),
-		rbacResolver:     middleware.NewDBResolver(db),
+		rbacResolver:     rbacResolver,
 		eventsGW:         eventsGW,
 		activitySvc:      activitySvc,
 		notificationsSvc: notifSvc,

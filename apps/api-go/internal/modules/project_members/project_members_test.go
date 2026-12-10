@@ -15,17 +15,19 @@ import (
 )
 
 type mockRBACResolver struct {
-	projectRole middleware.Role
+	orgRole       middleware.Role
+	workspaceRole middleware.Role
+	projectRole   middleware.Role
 }
 
 func (m *mockRBACResolver) GetOrgMemberRole(_ context.Context, _, _ uuid.UUID) (middleware.Role, error) {
-	return middleware.RoleOwner, nil
+	return m.orgRole, nil
 }
 func (m *mockRBACResolver) GetOrgIDBySlug(_ context.Context, _ string) (uuid.UUID, error) {
 	return uuid.Nil, nil
 }
 func (m *mockRBACResolver) GetWorkspaceMemberRole(_ context.Context, _, _ uuid.UUID) (middleware.Role, error) {
-	return middleware.RoleOwner, nil
+	return m.workspaceRole, nil
 }
 func (m *mockRBACResolver) GetWorkspaceIDBySlug(_ context.Context, _ string) (uuid.UUID, error) {
 	return uuid.Nil, nil
@@ -209,6 +211,14 @@ func (m *mockRepo) GetProjectByID(_ context.Context, id uuid.UUID) (*sqlc.GetPro
 	return m.projects[id], nil
 }
 
+func (m *mockRepo) CheckUserInProjectOrg(_ context.Context, _, _ uuid.UUID) (bool, error) {
+	return true, nil
+}
+
+func (m *mockRepo) GetWorkspaceTenant(_ context.Context, wsID uuid.UUID) (*sqlc.GetWorkspaceTenantForProjectMembersRow, error) {
+	return &sqlc.GetWorkspaceTenantForProjectMembersRow{ID: wsID}, nil
+}
+
 func (m *mockRepo) WithTx(_ context.Context, fn func(repo Repository) error) error {
 	return fn(m)
 }
@@ -224,6 +234,7 @@ func TestProjectMembersService(t *testing.T) {
 		ID:          projectID,
 		Name:        "Orbito Project",
 		Slug:        "orbito-project",
+		Visibility:  sqlc.ProjectVisibilityPRIVATE,
 		WorkspaceID: uuid.New(),
 	}
 	repo.users[ownerUserID] = &sqlc.GetUserByIDRow{
@@ -250,7 +261,9 @@ func TestProjectMembersService(t *testing.T) {
 	}
 
 	rbac := &mockRBACResolver{
-		projectRole: middleware.RoleOwner,
+		orgRole:       middleware.RoleOwner,
+		workspaceRole: middleware.RoleOwner,
+		projectRole:   middleware.RoleOwner,
 	}
 
 	svc := NewService(repo, rbac)
@@ -326,5 +339,20 @@ func TestProjectMembersService(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, int64(1), stats.TotalMembers)
 		assert.Equal(t, int64(1), stats.ByRole["OWNER"])
+	})
+
+	t.Run("Denies project reads and mutations to cross-tenant outsider", func(t *testing.T) {
+		outsider := uuid.New()
+		outsiderSvc := NewService(repo, &mockRBACResolver{})
+		_, err := outsiderSvc.ListMembers(ctx, projectID, nil, outsider, false)
+		require.Error(t, err)
+		var appErr *apperror.AppError
+		require.ErrorAs(t, err, &appErr)
+		assert.Equal(t, 403, appErr.StatusCode)
+
+		_, err = outsiderSvc.GetStats(ctx, projectID, outsider, false)
+		require.Error(t, err)
+		require.ErrorAs(t, err, &appErr)
+		assert.Equal(t, 403, appErr.StatusCode)
 	})
 }

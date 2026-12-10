@@ -129,8 +129,18 @@ func (m *mockRepo) Delete(_ context.Context, id uuid.UUID) (int64, error) {
 func TestTimeEntries_StartStopTimerAndSummary(t *testing.T) {
 	repo := newMockRepo()
 	taskID, userID, otherID := uuid.New(), uuid.New(), uuid.New()
+	viewerTaskID := uuid.New()
 	repo.tasks[taskID] = sqlc.CheckTimeEntryTaskProjectAccessRow{
-		TaskID: taskID, ProjectID: uuid.New(), IsPm: true,
+		TaskID:      taskID,
+		ProjectID:   uuid.New(),
+		Visibility:  sqlc.ProjectVisibilityPRIVATE,
+		ProjectRole: sqlc.NullRole{Role: sqlc.RoleMEMBER, Valid: true},
+	}
+	repo.tasks[viewerTaskID] = sqlc.CheckTimeEntryTaskProjectAccessRow{
+		TaskID:      viewerTaskID,
+		ProjectID:   uuid.New(),
+		Visibility:  sqlc.ProjectVisibilityPUBLIC,
+		ProjectRole: sqlc.NullRole{Role: sqlc.RoleVIEWER, Valid: true},
 	}
 
 	h := NewHandler(NewService(repo))
@@ -140,6 +150,13 @@ func TestTimeEntries_StartStopTimerAndSummary(t *testing.T) {
 			next.ServeHTTP(w, r.WithContext(ctxhelper.WithUserID(r.Context(), currentID.String())))
 		})
 	})
+
+	// Viewer cannot start timer -> 403
+	viewerStartBody, _ := json.Marshal(StartTimerRequest{TaskID: viewerTaskID.String()})
+	reqViewer := httptest.NewRequest(http.MethodPost, "/timer/start", bytes.NewReader(viewerStartBody))
+	rrViewer := httptest.NewRecorder()
+	router.ServeHTTP(rrViewer, reqViewer)
+	assert.Equal(t, http.StatusForbidden, rrViewer.Code)
 
 	// Start timer -> 201
 	startBody, _ := json.Marshal(StartTimerRequest{TaskID: taskID.String()})

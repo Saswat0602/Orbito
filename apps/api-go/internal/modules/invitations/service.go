@@ -29,9 +29,9 @@ type Service interface {
 	DeclineInvitation(ctx context.Context, token string) (*MessageResponse, error)
 	VerifyInvitation(ctx context.Context, token string) (*VerifyInvitationResponse, error)
 	GetUserInvitations(ctx context.Context, userEmail string) ([]InvitationResponse, error)
-	GetEntityInvitations(ctx context.Context, entityType string, entityID uuid.UUID) ([]InvitationResponse, error)
-	ResendInvitation(ctx context.Context, invitationID, currentUserID uuid.UUID) (*ResendInvitationResponse, error)
-	DeleteInvitation(ctx context.Context, invitationID uuid.UUID) (*MessageResponse, error)
+	GetEntityInvitations(ctx context.Context, entityType string, entityID, currentUserID uuid.UUID, isSuperAdmin bool) ([]InvitationResponse, error)
+	ResendInvitation(ctx context.Context, invitationID, currentUserID uuid.UUID, isSuperAdmin bool) (*ResendInvitationResponse, error)
+	DeleteInvitation(ctx context.Context, invitationID, currentUserID uuid.UUID, isSuperAdmin bool) (*MessageResponse, error)
 }
 
 type service struct {
@@ -714,10 +714,68 @@ func (s *service) GetUserInvitations(ctx context.Context, userEmail string) ([]I
 	return res, nil
 }
 
-func (s *service) GetEntityInvitations(ctx context.Context, entityType string, entityID uuid.UUID) ([]InvitationResponse, error) {
+func (s *service) authorizeScopeManagement(ctx context.Context, orgID, wsID, projID *uuid.UUID, callerID uuid.UUID, isSuperAdmin bool) error {
+	if isSuperAdmin {
+		return nil
+	}
+	var owningOrgID uuid.UUID
+	switch {
+	case orgID != nil && *orgID != uuid.Nil:
+		org, err := s.repo.GetOrganizationByID(ctx, *orgID)
+		if err != nil {
+			return err
+		}
+		if org == nil {
+			return apperror.NotFound("Organization not found")
+		}
+		owningOrgID = org.ID
+	case wsID != nil && *wsID != uuid.Nil:
+		ws, err := s.repo.GetWorkspaceByID(ctx, *wsID)
+		if err != nil {
+			return err
+		}
+		if ws == nil {
+			return apperror.NotFound("Workspace not found")
+		}
+		owningOrgID = ws.OrganizationID
+	case projID != nil && *projID != uuid.Nil:
+		proj, err := s.repo.GetProjectWithWorkspaceAndOrg(ctx, *projID)
+		if err != nil {
+			return err
+		}
+		if proj == nil {
+			return apperror.NotFound("Project not found")
+		}
+		owningOrgID = proj.OrganizationID
+	default:
+		return apperror.Forbidden("Invalid invitation scope")
+	}
+
+	_, err := s.resolveInviterAuthority(ctx, CreateInvitationRequest{
+		OrganizationID: orgID,
+		WorkspaceID:    wsID,
+		ProjectID:      projID,
+	}, callerID, owningOrgID)
+	return err
+}
+
+func (s *service) GetEntityInvitations(ctx context.Context, entityType string, entityID, currentUserID uuid.UUID, isSuperAdmin bool) ([]InvitationResponse, error) {
 	normType := strings.ToLower(strings.TrimSpace(entityType))
 	if normType != "organization" && normType != "workspace" && normType != "project" {
 		return nil, apperror.BadRequest("Invalid entity type")
+	}
+
+	var orgID, wsID, projID *uuid.UUID
+	switch normType {
+	case "organization":
+		orgID = &entityID
+	case "workspace":
+		wsID = &entityID
+	case "project":
+		projID = &entityID
+	}
+	if err := s.authorizeScopeManagement(ctx, orgID, wsID, projID, currentUserID, isSuperAdmin); err != nil {
+		return nil, err
 	}
 
 	_ = s.repo.ExpirePendingEntityInvitations(ctx, normType, entityID)
@@ -735,13 +793,16 @@ func (s *service) GetEntityInvitations(ctx context.Context, entityType string, e
 	return res, nil
 }
 
-func (s *service) ResendInvitation(ctx context.Context, invitationID, currentUserID uuid.UUID) (*ResendInvitationResponse, error) {
+func (s *service) ResendInvitation(ctx context.Context, invitationID, currentUserID uuid.UUID, isSuperAdmin bool) (*ResendInvitationResponse, error) {
 	inv, err := s.repo.GetByID(ctx, invitationID)
 	if err != nil {
 		return nil, err
 	}
 	if inv == nil {
 		return nil, apperror.NotFound("Invitation not found")
+	}
+	if authErr := s.authorizeScopeManagement(ctx, pgUUIDPtr(inv.OrganizationID), pgUUIDPtr(inv.WorkspaceID), pgUUIDPtr(inv.ProjectID), currentUserID, isSuperAdmin); authErr != nil {
+		return nil, authErr
 	}
 
 	if inv.Status == sqlc.InvitationStatusDECLINED {
@@ -786,13 +847,24 @@ func (s *service) ResendInvitation(ctx context.Context, invitationID, currentUse
 	}, nil
 }
 
-func (s *service) DeleteInvitation(ctx context.Context, invitationID uuid.UUID) (*MessageResponse, error) {
+func pgUUIDPtr(id pgtype.UUID) *uuid.UUID {
+	if !id.Valid {
+		return nil
+	}
+	val := uuid.UUID(id.Bytes)
+	return &val
+}
+
+func (s *service) DeleteInvitation(ctx context.Context, invitationID, currentUserID uuid.UUID, isSuperAdmin bool) (*MessageResponse, error) {
 	inv, err := s.repo.GetByID(ctx, invitationID)
 	if err != nil {
 		return nil, err
 	}
 	if inv == nil {
 		return nil, apperror.NotFound("Invitation not found")
+	}
+	if authErr := s.authorizeScopeManagement(ctx, pgUUIDPtr(inv.OrganizationID), pgUUIDPtr(inv.WorkspaceID), pgUUIDPtr(inv.ProjectID), currentUserID, isSuperAdmin); authErr != nil {
+		return nil, authErr
 	}
 
 	if err := s.repo.Delete(ctx, invitationID); err != nil {

@@ -57,25 +57,50 @@ func parseMemberRole(roleStr *string) (sqlc.Role, error) {
 	}
 }
 
-func (s *service) checkElevatedAuthority(ctx context.Context, projectID, userID uuid.UUID, isSuperAdmin bool) error {
+func (s *service) checkElevatedAuthority(ctx context.Context, projectID, userID uuid.UUID, isSuperAdmin bool) (bool, error) {
 	if isSuperAdmin {
-		return nil
+		return true, nil
+	}
+
+	proj, pErr := s.repo.GetProjectByID(ctx, projectID)
+	if pErr != nil {
+		return false, pErr
+	}
+	if proj == nil {
+		return false, apperror.NotFound("Project not found")
+	}
+	if proj.OrganizationOwnerID == userID {
+		return true, nil
 	}
 
 	role, err := s.rbacResolver.GetProjectMemberRole(ctx, userID, projectID)
 	if err == nil && (role == middleware.RoleOwner || role == middleware.RoleManager) {
-		return nil
+		return role == middleware.RoleOwner, nil
 	}
 
-	proj, pErr := s.repo.GetProjectByID(ctx, projectID)
-	if pErr == nil && proj != nil {
-		wsRole, wErr := s.rbacResolver.GetWorkspaceMemberRole(ctx, userID, proj.WorkspaceID)
-		if wErr == nil && (wsRole == middleware.RoleOwner || wsRole == middleware.RoleManager) {
-			return nil
-		}
+	wsRole, wErr := s.rbacResolver.GetWorkspaceMemberRole(ctx, userID, proj.WorkspaceID)
+	if wErr == nil && (wsRole == middleware.RoleOwner || wsRole == middleware.RoleManager) {
+		return wsRole == middleware.RoleOwner, nil
 	}
 
-	return apperror.Forbidden("Forbidden: insufficient role to manage project members")
+	return false, apperror.Forbidden("Forbidden: insufficient role to manage project members")
+}
+
+func (s *service) requireProjectReadAccess(ctx context.Context, projectID, userID uuid.UUID, isSuperAdmin bool) (*sqlc.GetProjectByIDRowRow, error) {
+	proj, err := s.repo.GetProjectByID(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if proj == nil {
+		return nil, apperror.NotFound("Project not found")
+	}
+	effRole := middleware.ResolveEffectiveProjectRole(
+		ctx, s.rbacResolver, proj.ID, proj.WorkspaceID, proj.OrganizationID, proj.OrganizationOwnerID, string(proj.Visibility), userID, isSuperAdmin,
+	)
+	if effRole == "" {
+		return nil, apperror.Forbidden("Forbidden: you do not have access to this project")
+	}
+	return proj, nil
 }
 
 func (s *service) Create(ctx context.Context, req CreateProjectMemberRequest, currentUserID uuid.UUID, isSuperAdmin bool) (*ProjectMemberResponse, error) {
@@ -87,13 +112,17 @@ func (s *service) Create(ctx context.Context, req CreateProjectMemberRequest, cu
 		return nil, apperror.NotFound("Project not found")
 	}
 
-	if authErr := s.checkElevatedAuthority(ctx, req.ProjectID, currentUserID, isSuperAdmin); authErr != nil {
+	isOwnerLevel, authErr := s.checkElevatedAuthority(ctx, req.ProjectID, currentUserID, isSuperAdmin)
+	if authErr != nil {
 		return nil, authErr
 	}
 
 	assignedRole, err := parseMemberRole(req.Role)
 	if err != nil {
 		return nil, err
+	}
+	if assignedRole == sqlc.RoleOWNER && !isOwnerLevel {
+		return nil, apperror.Forbidden("Forbidden: only project or workspace owners can assign OWNER role")
 	}
 
 	user, err := s.repo.GetUserByID(ctx, req.UserID)
@@ -102,6 +131,16 @@ func (s *service) Create(ctx context.Context, req CreateProjectMemberRequest, cu
 	}
 	if user == nil {
 		return nil, apperror.NotFound("User not found")
+	}
+
+	if proj.OrganizationID != uuid.Nil {
+		inOrg, orgErr := s.repo.CheckUserInProjectOrg(ctx, req.UserID, proj.OrganizationID)
+		if orgErr != nil {
+			return nil, orgErr
+		}
+		if !inOrg {
+			return nil, apperror.Forbidden("User must belong to the parent organization before joining this project")
+		}
 	}
 
 	existing, err := s.repo.GetByUserAndProject(ctx, req.UserID, req.ProjectID)
@@ -129,12 +168,8 @@ func (s *service) Create(ctx context.Context, req CreateProjectMemberRequest, cu
 }
 
 func (s *service) ListMembers(ctx context.Context, projectID uuid.UUID, search *string, currentUserID uuid.UUID, isSuperAdmin bool) ([]ProjectMemberResponse, error) {
-	proj, err := s.repo.GetProjectByID(ctx, projectID)
-	if err != nil {
+	if _, err := s.requireProjectReadAccess(ctx, projectID, currentUserID, isSuperAdmin); err != nil {
 		return nil, err
-	}
-	if proj == nil {
-		return nil, apperror.NotFound("Project not found")
 	}
 
 	rows, err := s.repo.ListMembers(ctx, projectID, search)
@@ -184,6 +219,9 @@ func (s *service) FindOne(ctx context.Context, id uuid.UUID, currentUserID uuid.
 	if row == nil {
 		return nil, apperror.NotFound("Project member not found")
 	}
+	if _, authErr := s.requireProjectReadAccess(ctx, row.ProjectID, currentUserID, isSuperAdmin); authErr != nil {
+		return nil, authErr
+	}
 
 	var av, un *string
 	if row.UserAvatar.Valid {
@@ -215,6 +253,9 @@ func (s *service) FindOne(ctx context.Context, id uuid.UUID, currentUserID uuid.
 }
 
 func (s *service) FindByUserAndProject(ctx context.Context, targetUserID, projectID uuid.UUID, currentUserID uuid.UUID, isSuperAdmin bool) (*ProjectMemberResponse, error) {
+	if _, authErr := s.requireProjectReadAccess(ctx, projectID, currentUserID, isSuperAdmin); authErr != nil {
+		return nil, authErr
+	}
 	row, err := s.repo.GetByUserAndProject(ctx, targetUserID, projectID)
 	if err != nil {
 		return nil, err
@@ -259,13 +300,17 @@ func (s *service) UpdateRole(ctx context.Context, id uuid.UUID, req UpdateProjec
 		return nil, apperror.NotFound("Project member not found")
 	}
 
-	if authErr := s.checkElevatedAuthority(ctx, existing.ProjectID, currentUserID, isSuperAdmin); authErr != nil {
+	isOwnerLevel, authErr := s.checkElevatedAuthority(ctx, existing.ProjectID, currentUserID, isSuperAdmin)
+	if authErr != nil {
 		return nil, authErr
 	}
 
 	newRole, roleErr := parseMemberRole(&req.Role)
 	if roleErr != nil {
 		return nil, roleErr
+	}
+	if (existing.Role == sqlc.RoleOWNER || newRole == sqlc.RoleOWNER) && !isOwnerLevel {
+		return nil, apperror.Forbidden("Forbidden: only project or workspace owners can modify OWNER roles")
 	}
 
 	if existing.Role == sqlc.RoleOWNER && newRole != sqlc.RoleOWNER {
@@ -297,8 +342,12 @@ func (s *service) Remove(ctx context.Context, id uuid.UUID, currentUserID uuid.U
 
 	isSelf := existing.UserID == currentUserID
 	if !isSelf && !isSuperAdmin {
-		if authErr := s.checkElevatedAuthority(ctx, existing.ProjectID, currentUserID, isSuperAdmin); authErr != nil {
+		isOwnerLevel, authErr := s.checkElevatedAuthority(ctx, existing.ProjectID, currentUserID, isSuperAdmin)
+		if authErr != nil {
 			return authErr
+		}
+		if existing.Role == sqlc.RoleOWNER && !isOwnerLevel {
+			return apperror.Forbidden("Forbidden: only project or workspace owners can remove an OWNER")
 		}
 	}
 
@@ -316,12 +365,8 @@ func (s *service) Remove(ctx context.Context, id uuid.UUID, currentUserID uuid.U
 }
 
 func (s *service) GetStats(ctx context.Context, projectID uuid.UUID, currentUserID uuid.UUID, isSuperAdmin bool) (*ProjectMemberStatsResponse, error) {
-	proj, err := s.repo.GetProjectByID(ctx, projectID)
-	if err != nil {
+	if _, err := s.requireProjectReadAccess(ctx, projectID, currentUserID, isSuperAdmin); err != nil {
 		return nil, err
-	}
-	if proj == nil {
-		return nil, apperror.NotFound("Project not found")
 	}
 
 	roleStats, err := s.repo.RoleStats(ctx, projectID)
@@ -343,6 +388,20 @@ func (s *service) GetStats(ctx context.Context, projectID uuid.UUID, currentUser
 }
 
 func (s *service) ListByWorkspace(ctx context.Context, workspaceID uuid.UUID, currentUserID uuid.UUID, isSuperAdmin bool) ([]map[string]any, error) {
+	if !isSuperAdmin {
+		ws, err := s.repo.GetWorkspaceTenant(ctx, workspaceID)
+		if err != nil {
+			return nil, err
+		}
+		if ws == nil || ws.Archive || ws.OrgArchive {
+			return nil, apperror.NotFound("Workspace not found")
+		}
+		effRole := middleware.ResolveEffectiveWorkspaceRole(ctx, s.rbacResolver, ws.ID, ws.OrganizationID, ws.OrganizationOwnerID, currentUserID, false)
+		if effRole == "" {
+			return nil, apperror.Forbidden("Forbidden: you are not a member of this workspace")
+		}
+	}
+
 	rows, err := s.repo.ListByWorkspace(ctx, workspaceID)
 	if err != nil {
 		return nil, err
@@ -367,6 +426,9 @@ func (s *service) ListByWorkspace(ctx context.Context, workspaceID uuid.UUID, cu
 }
 
 func (s *service) ListUserProjects(ctx context.Context, targetUserID uuid.UUID, currentUserID uuid.UUID, isSuperAdmin bool) ([]map[string]any, error) {
+	if !isSuperAdmin && targetUserID != currentUserID {
+		return nil, apperror.Forbidden("Forbidden: cannot view another user's project memberships")
+	}
 	rows, err := s.repo.ListUserProjects(ctx, targetUserID)
 	if err != nil {
 		return nil, err

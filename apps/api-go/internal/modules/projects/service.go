@@ -31,6 +31,7 @@ type Service interface {
 	Delete(ctx context.Context, id uuid.UUID, currentUserID uuid.UUID, isSuperAdmin bool) error
 	GetStats(ctx context.Context, id uuid.UUID, currentUserID uuid.UUID, isSuperAdmin bool) (*ProjectStatsResponse, error)
 	GetCharts(ctx context.Context, slug string, currentUserID uuid.UUID, isSuperAdmin bool) (map[string]any, error)
+	GetCapabilities(ctx context.Context, id uuid.UUID, currentUserID uuid.UUID, isSuperAdmin bool) (*middleware.ScopeCapabilities, error)
 }
 
 type service struct {
@@ -44,6 +45,23 @@ func NewService(repo Repository, rbacResolver middleware.RBACResolver) Service {
 		repo:         repo,
 		rbacResolver: rbacResolver,
 	}
+}
+
+func (s *service) resolveProjectAccess(
+	ctx context.Context,
+	projectID, workspaceID, orgID, orgOwnerID uuid.UUID,
+	visibility string,
+	currentUserID uuid.UUID,
+	isSuperAdmin bool,
+) (middleware.Role, *middleware.ScopeCapabilities, error) {
+	role := middleware.ResolveEffectiveProjectRole(
+		ctx, s.rbacResolver, projectID, workspaceID, orgID, orgOwnerID, visibility, currentUserID, isSuperAdmin,
+	)
+	if role == "" {
+		return "", nil, apperror.Forbidden("Forbidden: you do not have access to this project")
+	}
+	caps := middleware.ComputeScopeCapabilities(role, isSuperAdmin)
+	return role, &caps, nil
 }
 
 func generateTaskPrefix(name string) string {
@@ -499,6 +517,10 @@ func (s *service) FindOne(ctx context.Context, id uuid.UUID, currentUserID uuid.
 	if row == nil {
 		return nil, apperror.NotFound("Project not found")
 	}
+	_, caps, authErr := s.resolveProjectAccess(ctx, row.ID, row.WorkspaceID, row.OrganizationID, row.OrganizationOwnerID, string(row.Visibility), currentUserID, isSuperAdmin)
+	if authErr != nil {
+		return nil, authErr
+	}
 
 	taskCount, _ := s.repo.CountTasks(ctx, id)
 	memberCount, _ := s.repo.CountMembers(ctx, id)
@@ -534,31 +556,33 @@ func (s *service) FindOne(ctx context.Context, id uuid.UUID, currentUserID uuid.
 	orgID := row.OrganizationID
 
 	return &ProjectResponse{
-		ID:             row.ID,
-		Name:           row.Name,
-		Slug:           row.Slug,
-		TaskPrefix:     tp,
-		Description:    desc,
-		Avatar:         av,
-		Color:          row.Color,
-		Status:         string(row.Status),
-		Priority:       string(row.Priority),
-		Visibility:     string(row.Visibility),
-		StartDate:      sDate,
-		EndDate:        eDate,
-		Settings:       row.Settings,
-		WorkflowID:     row.WorkflowID,
-		WorkspaceID:    row.WorkspaceID,
-		CreatedByID:    cID,
-		UpdatedByID:    uID,
-		CreatedAt:      row.CreatedAt.Time,
-		UpdatedAt:      row.UpdatedAt.Time,
-		Archive:        row.Archive,
-		WorkspaceName:  row.WorkspaceName,
-		WorkspaceSlug:  row.WorkspaceSlug,
-		OrganizationID: &orgID,
-		TaskCount:      taskCount,
-		MemberCount:    memberCount,
+		ID:              row.ID,
+		Name:            row.Name,
+		Slug:            row.Slug,
+		TaskPrefix:      tp,
+		Description:     desc,
+		Avatar:          av,
+		Color:           row.Color,
+		Status:          string(row.Status),
+		Priority:        string(row.Priority),
+		Visibility:      string(row.Visibility),
+		StartDate:       sDate,
+		EndDate:         eDate,
+		Settings:        row.Settings,
+		WorkflowID:      row.WorkflowID,
+		WorkspaceID:     row.WorkspaceID,
+		CreatedByID:     cID,
+		UpdatedByID:     uID,
+		CreatedAt:       row.CreatedAt.Time,
+		UpdatedAt:       row.UpdatedAt.Time,
+		Archive:         row.Archive,
+		WorkspaceName:   row.WorkspaceName,
+		WorkspaceSlug:   row.WorkspaceSlug,
+		OrganizationID:  &orgID,
+		TaskCount:       taskCount,
+		MemberCount:     memberCount,
+		CurrentUserRole: &caps.Role,
+		Capabilities:    caps,
 	}, nil
 }
 
@@ -570,6 +594,10 @@ func (s *service) GetBySlug(ctx context.Context, slug string, currentUserID uuid
 	if row == nil {
 		return nil, apperror.NotFound("Project not found")
 	}
+	_, caps, authErr := s.resolveProjectAccess(ctx, row.ID, row.WorkspaceID, row.OrganizationID, row.OrganizationOwnerID, string(row.Visibility), currentUserID, isSuperAdmin)
+	if authErr != nil {
+		return nil, authErr
+	}
 
 	taskCount, _ := s.repo.CountTasks(ctx, row.ID)
 	memberCount, _ := s.repo.CountMembers(ctx, row.ID)
@@ -605,31 +633,33 @@ func (s *service) GetBySlug(ctx context.Context, slug string, currentUserID uuid
 	orgID := row.OrganizationID
 
 	return &ProjectResponse{
-		ID:             row.ID,
-		Name:           row.Name,
-		Slug:           row.Slug,
-		TaskPrefix:     tp,
-		Description:    desc,
-		Avatar:         av,
-		Color:          row.Color,
-		Status:         string(row.Status),
-		Priority:       string(row.Priority),
-		Visibility:     string(row.Visibility),
-		StartDate:      sDate,
-		EndDate:        eDate,
-		Settings:       row.Settings,
-		WorkflowID:     row.WorkflowID,
-		WorkspaceID:    row.WorkspaceID,
-		CreatedByID:    cID,
-		UpdatedByID:    uID,
-		CreatedAt:      row.CreatedAt.Time,
-		UpdatedAt:      row.UpdatedAt.Time,
-		Archive:        row.Archive,
-		WorkspaceName:  row.WorkspaceName,
-		WorkspaceSlug:  row.WorkspaceSlug,
-		OrganizationID: &orgID,
-		TaskCount:      taskCount,
-		MemberCount:    memberCount,
+		ID:              row.ID,
+		Name:            row.Name,
+		Slug:            row.Slug,
+		TaskPrefix:      tp,
+		Description:     desc,
+		Avatar:          av,
+		Color:           row.Color,
+		Status:          string(row.Status),
+		Priority:        string(row.Priority),
+		Visibility:      string(row.Visibility),
+		StartDate:       sDate,
+		EndDate:         eDate,
+		Settings:        row.Settings,
+		WorkflowID:      row.WorkflowID,
+		WorkspaceID:     row.WorkspaceID,
+		CreatedByID:     cID,
+		UpdatedByID:     uID,
+		CreatedAt:       row.CreatedAt.Time,
+		UpdatedAt:       row.UpdatedAt.Time,
+		Archive:         row.Archive,
+		WorkspaceName:   row.WorkspaceName,
+		WorkspaceSlug:   row.WorkspaceSlug,
+		OrganizationID:  &orgID,
+		TaskCount:       taskCount,
+		MemberCount:     memberCount,
+		CurrentUserRole: &caps.Role,
+		Capabilities:    caps,
 	}, nil
 }
 
@@ -641,6 +671,10 @@ func (s *service) FindByKey(ctx context.Context, workspaceID uuid.UUID, key stri
 	if row == nil {
 		return nil, apperror.NotFound("Project not found")
 	}
+	_, caps, authErr := s.resolveProjectAccess(ctx, row.ID, row.WorkspaceID, row.OrganizationID, row.OrganizationOwnerID, string(row.Visibility), currentUserID, isSuperAdmin)
+	if authErr != nil {
+		return nil, authErr
+	}
 
 	taskCount, _ := s.repo.CountTasks(ctx, row.ID)
 	memberCount, _ := s.repo.CountMembers(ctx, row.ID)
@@ -676,31 +710,33 @@ func (s *service) FindByKey(ctx context.Context, workspaceID uuid.UUID, key stri
 	orgID := row.OrganizationID
 
 	return &ProjectResponse{
-		ID:             row.ID,
-		Name:           row.Name,
-		Slug:           row.Slug,
-		TaskPrefix:     tp,
-		Description:    desc,
-		Avatar:         av,
-		Color:          row.Color,
-		Status:         string(row.Status),
-		Priority:       string(row.Priority),
-		Visibility:     string(row.Visibility),
-		StartDate:      sDate,
-		EndDate:        eDate,
-		Settings:       row.Settings,
-		WorkflowID:     row.WorkflowID,
-		WorkspaceID:    row.WorkspaceID,
-		CreatedByID:    cID,
-		UpdatedByID:    uID,
-		CreatedAt:      row.CreatedAt.Time,
-		UpdatedAt:      row.UpdatedAt.Time,
-		Archive:        row.Archive,
-		WorkspaceName:  row.WorkspaceName,
-		WorkspaceSlug:  row.WorkspaceSlug,
-		OrganizationID: &orgID,
-		TaskCount:      taskCount,
-		MemberCount:    memberCount,
+		ID:              row.ID,
+		Name:            row.Name,
+		Slug:            row.Slug,
+		TaskPrefix:      tp,
+		Description:     desc,
+		Avatar:          av,
+		Color:           row.Color,
+		Status:          string(row.Status),
+		Priority:        string(row.Priority),
+		Visibility:      string(row.Visibility),
+		StartDate:       sDate,
+		EndDate:         eDate,
+		Settings:        row.Settings,
+		WorkflowID:      row.WorkflowID,
+		WorkspaceID:     row.WorkspaceID,
+		CreatedByID:     cID,
+		UpdatedByID:     uID,
+		CreatedAt:       row.CreatedAt.Time,
+		UpdatedAt:       row.UpdatedAt.Time,
+		Archive:         row.Archive,
+		WorkspaceName:   row.WorkspaceName,
+		WorkspaceSlug:   row.WorkspaceSlug,
+		OrganizationID:  &orgID,
+		TaskCount:       taskCount,
+		MemberCount:     memberCount,
+		CurrentUserRole: &caps.Role,
+		Capabilities:    caps,
 	}, nil
 }
 
@@ -769,11 +805,12 @@ func (s *service) Archive(ctx context.Context, id uuid.UUID, currentUserID uuid.
 		return apperror.NotFound("Project not found")
 	}
 
-	if !isSuperAdmin {
-		role, rErr := s.rbacResolver.GetProjectMemberRole(ctx, currentUserID, id)
-		if rErr != nil || (role != middleware.RoleOwner && role != middleware.RoleManager) {
-			return apperror.Forbidden("Forbidden: insufficient permissions to archive project")
-		}
+	role, _, authErr := s.resolveProjectAccess(ctx, id, existing.WorkspaceID, existing.OrganizationID, existing.OrganizationOwnerID, string(existing.Visibility), currentUserID, isSuperAdmin)
+	if authErr != nil {
+		return authErr
+	}
+	if middleware.RoleRank[role] < middleware.RoleRank[middleware.RoleManager] {
+		return apperror.Forbidden("Forbidden: insufficient permissions to archive project")
 	}
 
 	return s.repo.Archive(ctx, id, currentUserID)
@@ -796,11 +833,12 @@ func (s *service) Unarchive(ctx context.Context, id uuid.UUID, currentUserID uui
 		return apperror.Forbidden("Parent workspace is still archived")
 	}
 
-	if !isSuperAdmin {
-		role, rErr := s.rbacResolver.GetProjectMemberRole(ctx, currentUserID, id)
-		if rErr != nil || (role != middleware.RoleOwner && role != middleware.RoleManager) {
-			return apperror.Forbidden("Forbidden: insufficient permissions to unarchive project")
-		}
+	role, _, authErr := s.resolveProjectAccess(ctx, id, existing.WorkspaceID, existing.OrganizationID, existing.OrganizationOwnerID, string(existing.Visibility), currentUserID, isSuperAdmin)
+	if authErr != nil {
+		return authErr
+	}
+	if middleware.RoleRank[role] < middleware.RoleRank[middleware.RoleManager] {
+		return apperror.Forbidden("Forbidden: insufficient permissions to unarchive project")
 	}
 
 	return s.repo.Unarchive(ctx, id, currentUserID)
@@ -815,11 +853,12 @@ func (s *service) Delete(ctx context.Context, id uuid.UUID, currentUserID uuid.U
 		return apperror.NotFound("Project not found")
 	}
 
-	if !isSuperAdmin {
-		role, rErr := s.rbacResolver.GetProjectMemberRole(ctx, currentUserID, id)
-		if rErr != nil || role != middleware.RoleOwner {
-			return apperror.Forbidden("Forbidden: only project OWNER can delete project")
-		}
+	role, _, authErr := s.resolveProjectAccess(ctx, id, existing.WorkspaceID, existing.OrganizationID, existing.OrganizationOwnerID, string(existing.Visibility), currentUserID, isSuperAdmin)
+	if authErr != nil {
+		return authErr
+	}
+	if middleware.RoleRank[role] < middleware.RoleRank[middleware.RoleOwner] {
+		return apperror.Forbidden("Forbidden: only project OWNER can delete project")
 	}
 
 	return s.repo.Delete(ctx, id)
@@ -832,6 +871,9 @@ func (s *service) GetStats(ctx context.Context, id uuid.UUID, currentUserID uuid
 	}
 	if existing == nil {
 		return nil, apperror.NotFound("Project not found")
+	}
+	if _, _, authErr := s.resolveProjectAccess(ctx, id, existing.WorkspaceID, existing.OrganizationID, existing.OrganizationOwnerID, string(existing.Visibility), currentUserID, isSuperAdmin); authErr != nil {
+		return nil, authErr
 	}
 
 	totalTasks, err := s.repo.CountTasks(ctx, id)
@@ -868,6 +910,9 @@ func (s *service) GetCharts(ctx context.Context, slug string, currentUserID uuid
 	if proj == nil {
 		return nil, apperror.NotFound("Project not found")
 	}
+	if _, _, authErr := s.resolveProjectAccess(ctx, proj.ID, proj.WorkspaceID, proj.OrganizationID, proj.OrganizationOwnerID, string(proj.Visibility), currentUserID, isSuperAdmin); authErr != nil {
+		return nil, authErr
+	}
 
 	totalTasks, _ := s.repo.CountTasks(ctx, proj.ID)
 	completedTasks, _ := s.repo.CountCompletedTasks(ctx, proj.ID)
@@ -895,6 +940,21 @@ func (s *service) GetCharts(ctx context.Context, slug string, currentUserID uuid
 		},
 		"task-status": statusData,
 	}, nil
+}
+
+func (s *service) GetCapabilities(ctx context.Context, id uuid.UUID, currentUserID uuid.UUID, isSuperAdmin bool) (*middleware.ScopeCapabilities, error) {
+	proj, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if proj == nil {
+		return nil, apperror.NotFound("Project not found")
+	}
+	_, caps, authErr := s.resolveProjectAccess(ctx, proj.ID, proj.WorkspaceID, proj.OrganizationID, proj.OrganizationOwnerID, string(proj.Visibility), currentUserID, isSuperAdmin)
+	if authErr != nil {
+		return nil, authErr
+	}
+	return caps, nil
 }
 
 // Helpers

@@ -13,6 +13,7 @@ func Routes(h *Handler, authMw func(http.Handler) http.Handler) http.Handler {
 	r.Use(authMw)
 
 	r.Post("/", h.Create)
+	r.Post("/invite", h.Invite)
 	r.Get("/", h.FindAll)
 	r.Get("/project/{id}", h.FindAllByProject)
 	r.Get("/project/{projectId}/stats", h.GetStats)

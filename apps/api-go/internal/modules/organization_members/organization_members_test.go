@@ -88,6 +88,22 @@ func (m *MockRepo) GetUserGlobalRole(ctx context.Context, userID uuid.UUID) (sql
 	return args.Get(0).(sqlc.Role), args.Error(1)
 }
 
+func (m *MockRepo) GetOrganizationMetaByID(ctx context.Context, orgID uuid.UUID) (*sqlc.GetOrganizationMetaByIDRow, error) {
+	args := m.Called(ctx, orgID)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*sqlc.GetOrganizationMetaByIDRow), args.Error(1)
+}
+
+func (m *MockRepo) GetOrganizationMetaBySlug(ctx context.Context, slug string) (*sqlc.GetOrganizationMetaBySlugRow, error) {
+	args := m.Called(ctx, slug)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*sqlc.GetOrganizationMetaBySlugRow), args.Error(1)
+}
+
 func (m *MockRepo) WithTx(ctx context.Context, fn func(repo organization_members.Repository) error) error {
 	return fn(m)
 }
@@ -98,7 +114,12 @@ func TestOrganizationMembers_List(t *testing.T) {
 
 	orgID := uuid.New()
 	userID := uuid.New()
+	outsiderID := uuid.New()
 
+	mockRepo.On("GetUserGlobalRole", mock.Anything, userID).Return(sqlc.RoleMEMBER, nil).Once()
+	mockRepo.On("GetByUserAndOrg", mock.Anything, userID, orgID).Return(&sqlc.GetOrganizationMemberByUserAndOrgRow{
+		Role: sqlc.RoleMEMBER,
+	}, nil).Once()
 	mockRepo.On("List", mock.Anything, orgID, "").Return([]sqlc.ListOrganizationMembersRow{
 		{
 			ID:             uuid.New(),
@@ -117,6 +138,18 @@ func TestOrganizationMembers_List(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Len(t, res, 1)
 	assert.Equal(t, "member@example.com", res[0].User.Email)
+
+	// Cross-tenant outsider must be rejected
+	mockRepo.On("GetUserGlobalRole", mock.Anything, outsiderID).Return(sqlc.RoleMEMBER, nil).Once()
+	mockRepo.On("GetByUserAndOrg", mock.Anything, outsiderID, orgID).Return((*sqlc.GetOrganizationMemberByUserAndOrgRow)(nil), nil).Once()
+	mockRepo.On("GetOrganizationMetaByID", mock.Anything, orgID).Return(&sqlc.GetOrganizationMetaByIDRow{
+		ID:      orgID,
+		OwnerID: userID,
+	}, nil).Once()
+
+	_, err = svc.FindAll(context.Background(), &orgID, "", outsiderID)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "not a member of this organization")
 }
 
 func TestOrganizationMembers_UpdateRole(t *testing.T) {
@@ -154,6 +187,10 @@ func TestOrganizationMembers_UpdateRole(t *testing.T) {
 			OrganizationID: orgID,
 			Role:           sqlc.RoleMANAGER,
 			OrgOwnerID:     ownerID,
+		}, nil).Once()
+		mockRepo.On("GetUserGlobalRole", mock.Anything, ownerID).Return(sqlc.RoleMEMBER, nil).Once()
+		mockRepo.On("GetByUserAndOrg", mock.Anything, ownerID, orgID).Return(&sqlc.GetOrganizationMemberByUserAndOrgRow{
+			Role: sqlc.RoleOWNER,
 		}, nil).Once()
 
 		res, err := svc.UpdateRole(context.Background(), membershipID, sqlc.RoleMANAGER, ownerID)
@@ -270,6 +307,10 @@ func TestOrganizationMembers_HTTP(t *testing.T) {
 			OrganizationID: orgID,
 			Role:           sqlc.RoleMANAGER,
 			OrgOwnerID:     userID,
+		}, nil).Once()
+		mockRepo.On("GetUserGlobalRole", mock.Anything, userID).Return(sqlc.RoleMEMBER, nil).Once()
+		mockRepo.On("GetByUserAndOrg", mock.Anything, userID, orgID).Return(&sqlc.GetOrganizationMemberByUserAndOrgRow{
+			Role: sqlc.RoleOWNER,
 		}, nil).Once()
 
 		req := httptest.NewRequest(http.MethodPatch, "/"+membershipID.String(), strings.NewReader(`{"role":"MANAGER"}`))

@@ -33,6 +33,7 @@ func Routes(h *Handler, authMw func(http.Handler) http.Handler, rbacResolver mid
 		r.With(middleware.RequireWorkspaceRole(rbacResolver, middleware.RoleOwner, "id")).Delete("/", h.Delete)
 		r.With(middleware.RequireWorkspaceRole(rbacResolver, middleware.RoleViewer, "id")).Get("/members", h.GetMembers)
 		r.With(middleware.RequireWorkspaceRole(rbacResolver, middleware.RoleViewer, "id")).Get("/charts", h.GetCharts)
+		r.With(middleware.RequireWorkspaceRole(rbacResolver, middleware.RoleViewer, "id")).Get("/capabilities", h.GetCapabilities)
 	})
 
 	return r

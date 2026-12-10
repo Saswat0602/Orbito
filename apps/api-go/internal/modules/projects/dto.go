@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/orbito/api-go/internal/middleware"
 )
 
 // CreateProjectRequest contains payload for creating a new project.
@@ -75,9 +76,11 @@ type ProjectResponse struct {
 	Archive        bool            `json:"archive"`
 	WorkspaceName  string          `json:"workspaceName,omitempty"`
 	WorkspaceSlug  string          `json:"workspaceSlug,omitempty"`
-	OrganizationID *uuid.UUID      `json:"organizationId,omitempty"`
-	TaskCount      int64           `json:"taskCount,omitempty"`
-	MemberCount    int64           `json:"memberCount,omitempty"`
+	OrganizationID  *uuid.UUID                    `json:"organizationId,omitempty"`
+	TaskCount       int64                         `json:"taskCount,omitempty"`
+	MemberCount     int64                         `json:"memberCount,omitempty"`
+	CurrentUserRole *string                       `json:"currentUserRole,omitempty"`
+	Capabilities    *middleware.ScopeCapabilities `json:"capabilities,omitempty"`
 }
 
 // ProjectListResponse provides pagination wrappers for project lists.

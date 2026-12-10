@@ -71,24 +71,29 @@ func (h *Handler) CreateFromProject(w http.ResponseWriter, r *http.Request) {
 
 // FindAll handles GET /api/task-statuses.
 func (h *Handler) FindAll(w http.ResponseWriter, r *http.Request) {
+	userID, isSuperAdmin, err := extractAuth(r)
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
 	var wfID, orgID *uuid.UUID
 	if s := r.URL.Query().Get("workflowId"); s != "" {
-		id, err := uuid.Parse(s)
-		if err != nil {
+		id, pErr := uuid.Parse(s)
+		if pErr != nil {
 			httpx.RespondError(w, r, apperror.BadRequest("Invalid workflowId format"))
 			return
 		}
 		wfID = &id
 	}
 	if s := r.URL.Query().Get("organizationId"); s != "" {
-		id, err := uuid.Parse(s)
-		if err != nil {
+		id, pErr := uuid.Parse(s)
+		if pErr != nil {
 			httpx.RespondError(w, r, apperror.BadRequest("Invalid organizationId format"))
 			return
 		}
 		orgID = &id
 	}
-	res, err := h.service.FindAll(r.Context(), wfID, orgID)
+	res, err := h.service.FindAll(r.Context(), wfID, orgID, userID, isSuperAdmin)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return
@@ -98,13 +103,18 @@ func (h *Handler) FindAll(w http.ResponseWriter, r *http.Request) {
 
 // FindByProject handles GET /api/task-statuses/project.
 func (h *Handler) FindByProject(w http.ResponseWriter, r *http.Request) {
+	userID, isSuperAdmin, err := extractAuth(r)
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
 	rawID := r.URL.Query().Get("projectId")
 	projectID, err := uuid.Parse(rawID)
 	if err != nil {
 		httpx.RespondJSON(w, http.StatusOK, []TaskStatusResponse{})
 		return
 	}
-	res, err := h.service.FindByProject(r.Context(), projectID)
+	res, err := h.service.FindByProject(r.Context(), projectID, userID, isSuperAdmin)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return
@@ -134,16 +144,21 @@ func (h *Handler) UpdatePositions(w http.ResponseWriter, r *http.Request) {
 
 // FindDeleted handles GET /api/task-statuses/deleted.
 func (h *Handler) FindDeleted(w http.ResponseWriter, r *http.Request) {
+	userID, isSuperAdmin, err := extractAuth(r)
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
 	var wfID *uuid.UUID
 	if s := r.URL.Query().Get("workflowId"); s != "" {
-		id, err := uuid.Parse(s)
-		if err != nil {
+		id, pErr := uuid.Parse(s)
+		if pErr != nil {
 			httpx.RespondError(w, r, apperror.BadRequest("Invalid workflowId format"))
 			return
 		}
 		wfID = &id
 	}
-	res, err := h.service.FindDeleted(r.Context(), wfID)
+	res, err := h.service.FindDeleted(r.Context(), wfID, userID, isSuperAdmin)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return
@@ -153,12 +168,17 @@ func (h *Handler) FindDeleted(w http.ResponseWriter, r *http.Request) {
 
 // FindOne handles GET /api/task-statuses/{id}.
 func (h *Handler) FindOne(w http.ResponseWriter, r *http.Request) {
+	userID, isSuperAdmin, err := extractAuth(r)
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
 	id, err := httpx.URLParamUUID(r, "id")
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return
 	}
-	res, err := h.service.FindOne(r.Context(), id)
+	res, err := h.service.FindOne(r.Context(), id, userID, isSuperAdmin)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return

@@ -10,11 +10,39 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/shared/ctxhelper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type mockRBACResolver struct {
+	role middleware.Role
+	info *middleware.ProjectScopeInfo
+}
+
+func (m *mockRBACResolver) GetOrgMemberRole(_ context.Context, _, _ uuid.UUID) (middleware.Role, error) {
+	return m.role, nil
+}
+func (m *mockRBACResolver) GetOrgIDBySlug(_ context.Context, _ string) (uuid.UUID, error) {
+	return uuid.Nil, nil
+}
+func (m *mockRBACResolver) GetWorkspaceMemberRole(_ context.Context, _, _ uuid.UUID) (middleware.Role, error) {
+	return m.role, nil
+}
+func (m *mockRBACResolver) GetWorkspaceIDBySlug(_ context.Context, _ string) (uuid.UUID, error) {
+	return uuid.Nil, nil
+}
+func (m *mockRBACResolver) GetProjectMemberRole(_ context.Context, _, _ uuid.UUID) (middleware.Role, error) {
+	return m.role, nil
+}
+func (m *mockRBACResolver) GetProjectScopeInfo(_ context.Context, _ uuid.UUID) (*middleware.ProjectScopeInfo, error) {
+	return m.info, nil
+}
+func (m *mockRBACResolver) GetProjectScopeInfoBySlug(_ context.Context, _ string) (*middleware.ProjectScopeInfo, error) {
+	return m.info, nil
+}
 
 type mockActivityRepo struct {
 	logs        []sqlc.ActivityLog
@@ -49,7 +77,7 @@ func (m *mockActivityRepo) Create(_ context.Context, arg sqlc.CreateActivityLogR
 
 func (m *mockActivityRepo) ResolveTaskByIDOrSlug(_ context.Context, identifier string) (*sqlc.ResolveActivityTaskByIDOrSlugRow, error) {
 	if identifier == m.taskID.String() || identifier == m.taskSlug {
-		return &sqlc.ResolveActivityTaskByIDOrSlugRow{ID: m.taskID, Slug: m.taskSlug}, nil
+		return &sqlc.ResolveActivityTaskByIDOrSlugRow{ID: m.taskID, Slug: m.taskSlug, ProjectID: m.projectID}, nil
 	}
 	return nil, nil
 }
@@ -315,4 +343,21 @@ func TestActivityLogEndpointsAndLogging(t *testing.T) {
 	var taskRes PaginatedRawResponse
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &taskRes))
 	assert.Equal(t, int64(2), taskRes.Pagination.TotalCount)
+
+	// Cross-tenant outsider receives 403 on project/workspace/org/task activity feeds
+	denyRouter := Routes(
+		NewHandler(NewService(repo, &mockRBACResolver{info: &middleware.ProjectScopeInfo{ID: projID, Visibility: "PRIVATE", WorkspaceID: wsID, OrganizationID: orgID}})),
+		nil,
+	)
+	for _, path := range []string{
+		"/?workspaceId=" + wsID.String(),
+		"/project/orb",
+		"/organization/" + orgID.String() + "/recent",
+		"/organization/" + orgID.String() + "/stats",
+		"/task/ORB-1/activities",
+	} {
+		denyRec := httptest.NewRecorder()
+		denyRouter.ServeHTTP(denyRec, withUser(httptest.NewRequest(http.MethodGet, path, nil), uuid.New()))
+		assert.Equal(t, http.StatusForbidden, denyRec.Code)
+	}
 }

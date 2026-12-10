@@ -86,7 +86,10 @@ const countProjectsByOrganization = `-- name: CountProjectsByOrganization :one
 SELECT count(*)
 FROM projects p
 JOIN workspaces w ON p.workspace_id = w.id
+JOIN organizations o ON w.organization_id = o.id
 WHERE p.archive = false
+  AND w.archive = false
+  AND o.archive = false
   AND w.organization_id = $1
   AND ($2::uuid IS NULL OR p.workspace_id = $2)
   AND ($3::text IS NULL OR p.status::text = $3)
@@ -94,7 +97,11 @@ WHERE p.archive = false
   AND ($5::text IS NULL OR p.name ILIKE '%' || $5 || '%' OR p.slug ILIKE '%' || $5 || '%')
   AND (
       $6::boolean = true
-      OR p.visibility = 'PUBLIC'
+      OR o.owner_id = $7
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = $7)
+          OR EXISTS (SELECT 1 FROM organization_members om WHERE om.organization_id = w.organization_id AND om.user_id = $7)
+      ))
       OR (p.visibility = 'INTERNAL' AND EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = $7))
       OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = $7)
   )
@@ -129,14 +136,21 @@ const countProjectsForUser = `-- name: CountProjectsForUser :one
 SELECT count(*)
 FROM projects p
 JOIN workspaces w ON p.workspace_id = w.id
+JOIN organizations o ON w.organization_id = o.id
 WHERE p.archive = false
+  AND w.archive = false
+  AND o.archive = false
   AND ($1::uuid IS NULL OR p.workspace_id = $1)
   AND ($2::text IS NULL OR p.status::text = $2)
   AND ($3::text IS NULL OR p.priority::text = $3)
   AND ($4::text IS NULL OR p.name ILIKE '%' || $4 || '%' OR p.slug ILIKE '%' || $4 || '%')
   AND (
       $5::boolean = true
-      OR p.visibility = 'PUBLIC'
+      OR o.owner_id = $6
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = $6)
+          OR EXISTS (SELECT 1 FROM organization_members om WHERE om.organization_id = w.organization_id AND om.user_id = $6)
+      ))
       OR (p.visibility = 'INTERNAL' AND EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = $6))
       OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = $6)
   )
@@ -802,7 +816,10 @@ SELECT
     (SELECT count(*) FROM project_members pm WHERE pm.project_id = p.id) AS member_count
 FROM projects p
 JOIN workspaces w ON p.workspace_id = w.id
+JOIN organizations o ON w.organization_id = o.id
 WHERE p.archive = false
+  AND w.archive = false
+  AND o.archive = false
   AND w.organization_id = $1
   AND ($2::uuid IS NULL OR p.workspace_id = $2)
   AND ($3::text IS NULL OR p.status::text = $3)
@@ -810,7 +827,11 @@ WHERE p.archive = false
   AND ($5::text IS NULL OR p.name ILIKE '%' || $5 || '%' OR p.slug ILIKE '%' || $5 || '%')
   AND (
       $6::boolean = true
-      OR p.visibility = 'PUBLIC'
+      OR o.owner_id = $7
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = $7)
+          OR EXISTS (SELECT 1 FROM organization_members om WHERE om.organization_id = w.organization_id AND om.user_id = $7)
+      ))
       OR (p.visibility = 'INTERNAL' AND EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = $7))
       OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = $7)
   )
@@ -918,14 +939,21 @@ SELECT
     (SELECT count(*) FROM project_members pm WHERE pm.project_id = p.id) AS member_count
 FROM projects p
 JOIN workspaces w ON p.workspace_id = w.id
+JOIN organizations o ON w.organization_id = o.id
 WHERE p.archive = false
+  AND w.archive = false
+  AND o.archive = false
   AND ($1::uuid IS NULL OR p.workspace_id = $1)
   AND ($2::text IS NULL OR p.status::text = $2)
   AND ($3::text IS NULL OR p.priority::text = $3)
   AND ($4::text IS NULL OR p.name ILIKE '%' || $4 || '%' OR p.slug ILIKE '%' || $4 || '%')
   AND (
       $5::boolean = true
-      OR p.visibility = 'PUBLIC'
+      OR o.owner_id = $6
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = $6)
+          OR EXISTS (SELECT 1 FROM organization_members om WHERE om.organization_id = w.organization_id AND om.user_id = $6)
+      ))
       OR (p.visibility = 'INTERNAL' AND EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = $6))
       OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = $6)
   )

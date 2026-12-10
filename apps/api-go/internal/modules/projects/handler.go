@@ -388,3 +388,27 @@ func (h *Handler) GetCharts(w http.ResponseWriter, r *http.Request) {
 
 	httpx.RespondJSON(w, http.StatusOK, res)
 }
+
+// GetCapabilities handles GET /api/projects/{id}/capabilities.
+func (h *Handler) GetCapabilities(w http.ResponseWriter, r *http.Request) {
+	currentUserID, err := uuid.Parse(ctxhelper.GetUserID(r.Context()))
+	if err != nil {
+		httpx.RespondError(w, r, apperror.Unauthorized("Unauthenticated"))
+		return
+	}
+
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.RespondError(w, r, apperror.BadRequest("Invalid project ID"))
+		return
+	}
+
+	isSuperAdmin := ctxhelper.GetUserRole(r.Context()) == string(middleware.RoleSuperAdmin)
+	res, err := h.service.GetCapabilities(r.Context(), id, currentUserID, isSuperAdmin)
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
+
+	httpx.RespondJSON(w, http.StatusOK, res)
+}

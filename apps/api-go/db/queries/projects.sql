@@ -68,14 +68,21 @@ SELECT
     (SELECT count(*) FROM project_members pm WHERE pm.project_id = p.id) AS member_count
 FROM projects p
 JOIN workspaces w ON p.workspace_id = w.id
+JOIN organizations o ON w.organization_id = o.id
 WHERE p.archive = false
+  AND w.archive = false
+  AND o.archive = false
   AND (sqlc.narg(workspace_id)::uuid IS NULL OR p.workspace_id = sqlc.narg(workspace_id))
   AND (sqlc.narg(status)::text IS NULL OR p.status::text = sqlc.narg(status))
   AND (sqlc.narg(priority)::text IS NULL OR p.priority::text = sqlc.narg(priority))
   AND (sqlc.narg(search)::text IS NULL OR p.name ILIKE '%' || sqlc.narg(search) || '%' OR p.slug ILIKE '%' || sqlc.narg(search) || '%')
   AND (
       sqlc.arg(is_admin)::boolean = true
-      OR p.visibility = 'PUBLIC'
+      OR o.owner_id = sqlc.arg(user_id)
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = sqlc.arg(user_id))
+          OR EXISTS (SELECT 1 FROM organization_members om WHERE om.organization_id = w.organization_id AND om.user_id = sqlc.arg(user_id))
+      ))
       OR (p.visibility = 'INTERNAL' AND EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = sqlc.arg(user_id)))
       OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(user_id))
   )
@@ -86,14 +93,21 @@ LIMIT sqlc.arg(lim)::int OFFSET sqlc.arg(offs)::int;
 SELECT count(*)
 FROM projects p
 JOIN workspaces w ON p.workspace_id = w.id
+JOIN organizations o ON w.organization_id = o.id
 WHERE p.archive = false
+  AND w.archive = false
+  AND o.archive = false
   AND (sqlc.narg(workspace_id)::uuid IS NULL OR p.workspace_id = sqlc.narg(workspace_id))
   AND (sqlc.narg(status)::text IS NULL OR p.status::text = sqlc.narg(status))
   AND (sqlc.narg(priority)::text IS NULL OR p.priority::text = sqlc.narg(priority))
   AND (sqlc.narg(search)::text IS NULL OR p.name ILIKE '%' || sqlc.narg(search) || '%' OR p.slug ILIKE '%' || sqlc.narg(search) || '%')
   AND (
       sqlc.arg(is_admin)::boolean = true
-      OR p.visibility = 'PUBLIC'
+      OR o.owner_id = sqlc.arg(user_id)
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = sqlc.arg(user_id))
+          OR EXISTS (SELECT 1 FROM organization_members om WHERE om.organization_id = w.organization_id AND om.user_id = sqlc.arg(user_id))
+      ))
       OR (p.visibility = 'INTERNAL' AND EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = sqlc.arg(user_id)))
       OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(user_id))
   );
@@ -108,7 +122,10 @@ SELECT
     (SELECT count(*) FROM project_members pm WHERE pm.project_id = p.id) AS member_count
 FROM projects p
 JOIN workspaces w ON p.workspace_id = w.id
+JOIN organizations o ON w.organization_id = o.id
 WHERE p.archive = false
+  AND w.archive = false
+  AND o.archive = false
   AND w.organization_id = sqlc.arg(organization_id)
   AND (sqlc.narg(workspace_id)::uuid IS NULL OR p.workspace_id = sqlc.narg(workspace_id))
   AND (sqlc.narg(status)::text IS NULL OR p.status::text = sqlc.narg(status))
@@ -116,7 +133,11 @@ WHERE p.archive = false
   AND (sqlc.narg(search)::text IS NULL OR p.name ILIKE '%' || sqlc.narg(search) || '%' OR p.slug ILIKE '%' || sqlc.narg(search) || '%')
   AND (
       sqlc.arg(is_admin)::boolean = true
-      OR p.visibility = 'PUBLIC'
+      OR o.owner_id = sqlc.arg(user_id)
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = sqlc.arg(user_id))
+          OR EXISTS (SELECT 1 FROM organization_members om WHERE om.organization_id = w.organization_id AND om.user_id = sqlc.arg(user_id))
+      ))
       OR (p.visibility = 'INTERNAL' AND EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = sqlc.arg(user_id)))
       OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(user_id))
   )
@@ -127,7 +148,10 @@ LIMIT sqlc.arg(lim)::int OFFSET sqlc.arg(offs)::int;
 SELECT count(*)
 FROM projects p
 JOIN workspaces w ON p.workspace_id = w.id
+JOIN organizations o ON w.organization_id = o.id
 WHERE p.archive = false
+  AND w.archive = false
+  AND o.archive = false
   AND w.organization_id = sqlc.arg(organization_id)
   AND (sqlc.narg(workspace_id)::uuid IS NULL OR p.workspace_id = sqlc.narg(workspace_id))
   AND (sqlc.narg(status)::text IS NULL OR p.status::text = sqlc.narg(status))
@@ -135,7 +159,11 @@ WHERE p.archive = false
   AND (sqlc.narg(search)::text IS NULL OR p.name ILIKE '%' || sqlc.narg(search) || '%' OR p.slug ILIKE '%' || sqlc.narg(search) || '%')
   AND (
       sqlc.arg(is_admin)::boolean = true
-      OR p.visibility = 'PUBLIC'
+      OR o.owner_id = sqlc.arg(user_id)
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = sqlc.arg(user_id))
+          OR EXISTS (SELECT 1 FROM organization_members om WHERE om.organization_id = w.organization_id AND om.user_id = sqlc.arg(user_id))
+      ))
       OR (p.visibility = 'INTERNAL' AND EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = sqlc.arg(user_id)))
       OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(user_id))
   );

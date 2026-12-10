@@ -188,3 +188,29 @@ SELECT p.id AS project_id, p.workflow_id
 FROM "projects" p
 WHERE p.id = $1;
 
+-- name: GetOrgAuthForStatusQuery :one
+SELECT o.id, o.owner_id, om.role AS member_role
+FROM "organizations" o
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = $2
+WHERE o.id = $1;
+
+-- name: GetProjectAccessForStatuses :one
+SELECT
+    p.id AS project_id,
+    p.workflow_id,
+    p.visibility,
+    p.archive AS project_archived,
+    w.archive AS workspace_archived,
+    o.archive AS org_archived,
+    o.owner_id AS org_owner_id,
+    pm.role AS project_role,
+    wm.role AS ws_role,
+    om.role AS org_role
+FROM "projects" p
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+LEFT JOIN "project_members" pm ON pm.project_id = p.id AND pm.user_id = $2
+LEFT JOIN "workspace_members" wm ON wm.workspace_id = p.workspace_id AND wm.user_id = $2
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = $2
+WHERE p.id = $1;
+

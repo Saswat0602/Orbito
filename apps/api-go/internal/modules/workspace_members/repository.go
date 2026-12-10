@@ -21,6 +21,9 @@ type Repository interface {
 	UpdateRole(ctx context.Context, id uuid.UUID, role sqlc.Role, updatedByID uuid.UUID) (*sqlc.WorkspaceMember, error)
 	Delete(ctx context.Context, id uuid.UUID) error
 	GetUserGlobalRole(ctx context.Context, userID uuid.UUID) (sqlc.Role, error)
+	GetWorkspaceTenantMeta(ctx context.Context, wsID uuid.UUID) (*sqlc.GetWorkspaceTenantMetaRow, error)
+	CheckUserInWorkspaceOrg(ctx context.Context, userID, orgID uuid.UUID) (bool, error)
+	CountWorkspaceOwners(ctx context.Context, wsID uuid.UUID) (int64, error)
 	WithTx(ctx context.Context, fn func(repo Repository) error) error
 }
 
@@ -116,6 +119,29 @@ func (r *pgRepository) GetUserGlobalRole(ctx context.Context, userID uuid.UUID) 
 		return "", err
 	}
 	return u.Role, nil
+}
+
+func (r *pgRepository) GetWorkspaceTenantMeta(ctx context.Context, wsID uuid.UUID) (*sqlc.GetWorkspaceTenantMetaRow, error) {
+	row, err := r.queries.GetWorkspaceTenantMeta(ctx, wsID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (r *pgRepository) CheckUserInWorkspaceOrg(ctx context.Context, userID, orgID uuid.UUID) (bool, error) {
+	exists, err := r.queries.CheckUserInWorkspaceOrg(ctx, sqlc.CheckUserInWorkspaceOrgParams{
+		UserID:         userID,
+		OrganizationID: orgID,
+	})
+	return exists.Valid && exists.Bool, err
+}
+
+func (r *pgRepository) CountWorkspaceOwners(ctx context.Context, wsID uuid.UUID) (int64, error) {
+	return r.queries.CountWorkspaceOwners(ctx, wsID)
 }
 
 func (r *pgRepository) WithTx(ctx context.Context, fn func(repo Repository) error) error {

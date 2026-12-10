@@ -921,7 +921,7 @@ func (q *Queries) ResolveActivityProjectByIDOrSlug(ctx context.Context, arg Reso
 }
 
 const resolveActivityTaskByIDOrSlug = `-- name: ResolveActivityTaskByIDOrSlug :one
-SELECT id, slug
+SELECT id, slug, project_id
 FROM "tasks"
 WHERE ($1::boolean = true AND id = $2::uuid)
    OR ($1::boolean = false AND slug = $3::text)
@@ -935,13 +935,14 @@ type ResolveActivityTaskByIDOrSlugParams struct {
 }
 
 type ResolveActivityTaskByIDOrSlugRow struct {
-	ID   uuid.UUID `json:"id"`
-	Slug string    `json:"slug"`
+	ID        uuid.UUID `json:"id"`
+	Slug      string    `json:"slug"`
+	ProjectID uuid.UUID `json:"project_id"`
 }
 
 func (q *Queries) ResolveActivityTaskByIDOrSlug(ctx context.Context, arg ResolveActivityTaskByIDOrSlugParams) (ResolveActivityTaskByIDOrSlugRow, error) {
 	row := q.db.QueryRow(ctx, resolveActivityTaskByIDOrSlug, arg.IsUuid, arg.TaskUuid, arg.TaskSlug)
 	var i ResolveActivityTaskByIDOrSlugRow
-	err := row.Scan(&i.ID, &i.Slug)
+	err := row.Scan(&i.ID, &i.Slug, &i.ProjectID)
 	return i, err
 }

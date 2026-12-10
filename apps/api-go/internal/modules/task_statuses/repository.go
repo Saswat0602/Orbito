@@ -15,6 +15,8 @@ type Repository interface {
 	GetWorkflowAuth(ctx context.Context, workflowID, userID uuid.UUID) (*sqlc.GetWorkflowOrgOwnerAndUserRoleRow, error)
 	GetStatusAuth(ctx context.Context, statusID, userID uuid.UUID) (*sqlc.GetTaskStatusAuthByIDRow, error)
 	GetProjectWorkflow(ctx context.Context, projectID uuid.UUID) (*sqlc.GetProjectWorkflowForStatusCreateRow, error)
+	GetOrgAuth(ctx context.Context, orgID, userID uuid.UUID) (*sqlc.GetOrgAuthForStatusQueryRow, error)
+	GetProjectAccess(ctx context.Context, projectID, userID uuid.UUID) (*sqlc.GetProjectAccessForStatusesRow, error)
 	FindSoftDeleted(ctx context.Context, workflowID uuid.UUID, name string) (*sqlc.TaskStatus, error)
 	RestoreOnCreate(ctx context.Context, id, updatedByID uuid.UUID) (*sqlc.TaskStatus, error)
 	CountWorkflowStatuses(ctx context.Context, workflowID uuid.UUID) (int64, error)
@@ -73,6 +75,28 @@ func (r *pgRepository) GetStatusAuth(ctx context.Context, statusID, userID uuid.
 
 func (r *pgRepository) GetProjectWorkflow(ctx context.Context, projectID uuid.UUID) (*sqlc.GetProjectWorkflowForStatusCreateRow, error) {
 	row, err := r.queries.GetProjectWorkflowForStatusCreate(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (r *pgRepository) GetOrgAuth(ctx context.Context, orgID, userID uuid.UUID) (*sqlc.GetOrgAuthForStatusQueryRow, error) {
+	row, err := r.queries.GetOrgAuthForStatusQuery(ctx, sqlc.GetOrgAuthForStatusQueryParams{
+		ID:     orgID,
+		UserID: userID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (r *pgRepository) GetProjectAccess(ctx context.Context, projectID, userID uuid.UUID) (*sqlc.GetProjectAccessForStatusesRow, error) {
+	row, err := r.queries.GetProjectAccessForStatuses(ctx, sqlc.GetProjectAccessForStatusesParams{
+		ID:     projectID,
+		UserID: userID,
+	})
 	if err != nil {
 		return nil, err
 	}

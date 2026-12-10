@@ -13,6 +13,13 @@ type CreateProjectMemberRequest struct {
 	Role      *string   `json:"role"`
 }
 
+// InviteProjectMemberRequest invites a user by email to a project.
+type InviteProjectMemberRequest struct {
+	ProjectID uuid.UUID `json:"projectId"`
+	Email     string    `json:"email"`
+	Role      string    `json:"role"`
+}
+
 // UpdateProjectMemberRoleRequest contains the new role to assign.
 type UpdateProjectMemberRoleRequest struct {
 	Role string `json:"role"`

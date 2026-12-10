@@ -122,6 +122,12 @@ func (h *Handler) GetUserInvitations(w http.ResponseWriter, r *http.Request) {
 
 // GetEntityInvitations handles GET /api/invitations/entity/{entityType}/{entityId}.
 func (h *Handler) GetEntityInvitations(w http.ResponseWriter, r *http.Request) {
+	currentUserID, err := uuid.Parse(ctxhelper.GetUserID(r.Context()))
+	if err != nil {
+		httpx.RespondError(w, r, apperror.Unauthorized("Unauthenticated"))
+		return
+	}
+
 	entityType := chi.URLParam(r, "entityType")
 	entityID, err := uuid.Parse(chi.URLParam(r, "entityId"))
 	if err != nil {
@@ -129,7 +135,8 @@ func (h *Handler) GetEntityInvitations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := h.service.GetEntityInvitations(r.Context(), entityType, entityID)
+	isSuperAdmin := ctxhelper.GetUserRole(r.Context()) == string(middleware.RoleSuperAdmin)
+	res, err := h.service.GetEntityInvitations(r.Context(), entityType, entityID, currentUserID, isSuperAdmin)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return
@@ -152,7 +159,8 @@ func (h *Handler) Resend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := h.service.ResendInvitation(r.Context(), invitationID, currentUserID)
+	isSuperAdmin := ctxhelper.GetUserRole(r.Context()) == string(middleware.RoleSuperAdmin)
+	res, err := h.service.ResendInvitation(r.Context(), invitationID, currentUserID, isSuperAdmin)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return
@@ -163,13 +171,20 @@ func (h *Handler) Resend(w http.ResponseWriter, r *http.Request) {
 
 // Delete handles DELETE /api/invitations/{id}.
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
+	currentUserID, err := uuid.Parse(ctxhelper.GetUserID(r.Context()))
+	if err != nil {
+		httpx.RespondError(w, r, apperror.Unauthorized("Unauthenticated"))
+		return
+	}
+
 	invitationID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		httpx.RespondError(w, r, apperror.BadRequest("Invalid invitation ID"))
 		return
 	}
 
-	res, err := h.service.DeleteInvitation(r.Context(), invitationID)
+	isSuperAdmin := ctxhelper.GetUserRole(r.Context()) == string(middleware.RoleSuperAdmin)
+	res, err := h.service.DeleteInvitation(r.Context(), invitationID, currentUserID, isSuperAdmin)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return

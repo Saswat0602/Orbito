@@ -1,8 +1,12 @@
 package main
 
 import (
+	"context"
+
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/orbito/api-go/internal/modules/gantt"
+	"github.com/orbito/api-go/internal/modules/invitations"
 	"github.com/orbito/api-go/internal/modules/labels"
 	"github.com/orbito/api-go/internal/modules/project_members"
 	"github.com/orbito/api-go/internal/modules/projects"
@@ -25,7 +29,17 @@ func mountWorkRoutes(r chi.Router, d *platformDeps) (projectsRouter, tasksRouter
 	r.Mount("/api/projects", projectsRouter)
 
 	projMembersSvc := project_members.NewService(initRepo(d.db, project_members.NewRepository), d.rbacResolver)
-	r.Mount("/api/project-members", project_members.Routes(project_members.NewHandler(projMembersSvc), d.authMw))
+	projMembersHandler := project_members.NewHandler(projMembersSvc)
+	if d.invitationsSvc != nil {
+		projMembersHandler.SetInviteFn(func(ctx context.Context, projectID uuid.UUID, email, role string, inviterID uuid.UUID, isSuperAdmin bool) (any, error) {
+			return d.invitationsSvc.CreateInvitation(ctx, invitations.CreateInvitationRequest{
+				Email:     email,
+				ProjectID: &projectID,
+				Role:      role,
+			}, inviterID, isSuperAdmin)
+		})
+	}
+	r.Mount("/api/project-members", project_members.Routes(projMembersHandler, d.authMw))
 
 	workflowsSvc := workflows.NewService(initRepo(d.db, workflows.NewRepository))
 	r.Mount("/api/workflows", workflows.Routes(workflows.NewHandler(workflowsSvc), d.authMw))
@@ -74,7 +88,7 @@ func mountWorkRoutes(r chi.Router, d *platformDeps) (projectsRouter, tasksRouter
 	time_entries.AttachEventEmitter(timeSvc, d.eventsGW)
 	r.Mount("/api/time-entries", time_entries.Routes(time_entries.NewHandler(timeSvc), d.authMw))
 
-	ganttSvc := gantt.NewService(initRepo(d.db, gantt.NewRepository))
-	r.Mount("/api/gantt", gantt.Routes(gantt.NewHandler(ganttSvc), d.authMw))
+	ganttSvc := gantt.NewService(initRepo(d.db, gantt.NewRepository), d.rbacResolver)
+	r.Mount("/api/gantt", gantt.Routes(gantt.NewHandler(ganttSvc), d.authMw, d.rbacResolver))
 	return projectsRouter, tasksRouter
 }

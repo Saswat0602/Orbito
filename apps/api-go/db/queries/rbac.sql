@@ -1,6 +1,15 @@
 -- name: GetOrganizationMemberRole :one
-SELECT role FROM "organization_members"
-WHERE "user_id" = $1 AND "organization_id" = $2;
+SELECT r.role FROM (
+    SELECT om.role, 1 AS priority
+    FROM "organization_members" om
+    WHERE om."user_id" = $1 AND om."organization_id" = $2
+    UNION ALL
+    SELECT 'OWNER'::"Role" AS role, 2 AS priority
+    FROM "organizations" o
+    WHERE o.id = $2 AND o."owner_id" = $1
+) r
+ORDER BY r.priority ASC
+LIMIT 1;
 
 -- name: GetOrganizationIDBySlug :one
 SELECT id FROM "organizations"
@@ -19,9 +28,15 @@ SELECT role FROM "project_members"
 WHERE "user_id" = $1 AND "project_id" = $2;
 
 -- name: GetProjectScopeInfo :one
-SELECT id, visibility, "workspace_id" FROM "projects"
-WHERE id = $1 AND archive = false;
+SELECT p.id, p.visibility, p."workspace_id", w."organization_id"
+FROM "projects" p
+JOIN "workspaces" w ON w.id = p."workspace_id"
+JOIN "organizations" o ON o.id = w."organization_id"
+WHERE p.id = $1 AND p.archive = false AND w.archive = false AND o.archive = false;
 
 -- name: GetProjectScopeInfoBySlug :one
-SELECT id, visibility, "workspace_id" FROM "projects"
-WHERE slug = $1 AND archive = false;
+SELECT p.id, p.visibility, p."workspace_id", w."organization_id"
+FROM "projects" p
+JOIN "workspaces" w ON w.id = p."workspace_id"
+JOIN "organizations" o ON o.id = w."organization_id"
+WHERE p.slug = $1 AND p.archive = false AND w.archive = false AND o.archive = false;

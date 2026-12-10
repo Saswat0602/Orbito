@@ -85,9 +85,10 @@ func GetMemberRole(ctx context.Context) (Role, bool) {
 
 // ProjectScopeInfo holds projection data needed for project scope validation.
 type ProjectScopeInfo struct {
-	ID          uuid.UUID
-	Visibility  string
-	WorkspaceID uuid.UUID
+	ID             uuid.UUID
+	Visibility     string
+	WorkspaceID    uuid.UUID
+	OrganizationID uuid.UUID
 }
 
 // RBACResolver queries persistence for tenant memberships and scope slugs.
@@ -160,16 +161,17 @@ func (r *DBResolver) GetProjectMemberRole(ctx context.Context, userID, projectID
 	return Role(role), nil
 }
 
-// GetProjectScopeInfo retrieves project visibility and workspace ID.
+// GetProjectScopeInfo retrieves project visibility, workspace ID, and organization ID.
 func (r *DBResolver) GetProjectScopeInfo(ctx context.Context, projectID uuid.UUID) (*ProjectScopeInfo, error) {
 	p, err := r.queries.GetProjectScopeInfo(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
 	return &ProjectScopeInfo{
-		ID:          p.ID,
-		Visibility:  string(p.Visibility),
-		WorkspaceID: p.WorkspaceID,
+		ID:             p.ID,
+		Visibility:     string(p.Visibility),
+		WorkspaceID:    p.WorkspaceID,
+		OrganizationID: p.OrganizationID,
 	}, nil
 }
 
@@ -180,9 +182,10 @@ func (r *DBResolver) GetProjectScopeInfoBySlug(ctx context.Context, slug string)
 		return nil, err
 	}
 	return &ProjectScopeInfo{
-		ID:          p.ID,
-		Visibility:  string(p.Visibility),
-		WorkspaceID: p.WorkspaceID,
+		ID:             p.ID,
+		Visibility:     string(p.Visibility),
+		WorkspaceID:    p.WorkspaceID,
+		OrganizationID: p.OrganizationID,
 	}, nil
 }
 
@@ -250,20 +253,19 @@ func RequireScopeRole(resolver RBACResolver, minRole Role, scopeType ScopeType, 
 				return
 			}
 
-			// Public project read-only exception for VIEWER minimum requirement
-			if scopeType == ScopeProject && projInfo != nil && projInfo.Visibility == "PUBLIC" {
-				method := strings.ToUpper(r.Method)
-				isReadOnly := method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
-				if isReadOnly && RoleRank[RoleViewer] >= RoleRank[minRole] {
-					ctx := WithScopeID(r.Context(), resolvedID)
-					ctx = WithMemberRole(ctx, RoleViewer)
-					next.ServeHTTP(w, r.WithContext(ctx))
-					return
-				}
-			}
-
 			memberRole, err := resolveMemberRole(r.Context(), resolver, scopeType, userUUID, resolvedID, projInfo)
 			if err != nil || memberRole == "" {
+				// Same-tenant read-only fallback for PUBLIC projects when caller belongs to workspace or org
+				if scopeType == ScopeProject && projInfo != nil && projInfo.Visibility == "PUBLIC" {
+					method := strings.ToUpper(r.Method)
+					isReadOnly := method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
+					if isReadOnly && RoleRank[RoleViewer] >= RoleRank[minRole] && canReadPublicProject(r.Context(), resolver, userUUID, projInfo) {
+						ctx := WithScopeID(r.Context(), resolvedID)
+						ctx = WithMemberRole(ctx, RoleViewer)
+						next.ServeHTTP(w, r.WithContext(ctx))
+						return
+					}
+				}
 				httpx.RespondError(w, r, apperror.Forbidden("Not a member of this scope"))
 				return
 			}
@@ -435,6 +437,23 @@ func resolveMemberRole(
 	default:
 		return "", apperror.Forbidden("Unknown scope")
 	}
+}
+
+func canReadPublicProject(ctx context.Context, resolver RBACResolver, userID uuid.UUID, projInfo *ProjectScopeInfo) bool {
+	if projInfo == nil {
+		return false
+	}
+	if projInfo.WorkspaceID != uuid.Nil {
+		if wsRole, err := resolver.GetWorkspaceMemberRole(ctx, userID, projInfo.WorkspaceID); err == nil && wsRole != "" {
+			return true
+		}
+	}
+	if projInfo.OrganizationID != uuid.Nil {
+		if orgRole, err := resolver.GetOrgMemberRole(ctx, userID, projInfo.OrganizationID); err == nil && orgRole != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func getScopeNotFoundMessage(scopeType ScopeType) string {

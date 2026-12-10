@@ -72,6 +72,24 @@ func (m *MockRepo) GetUserGlobalRole(ctx context.Context, userID uuid.UUID) (sql
 	return args.Get(0).(sqlc.Role), args.Error(1)
 }
 
+func (m *MockRepo) GetWorkspaceTenantMeta(ctx context.Context, wsID uuid.UUID) (*sqlc.GetWorkspaceTenantMetaRow, error) {
+	args := m.Called(ctx, wsID)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*sqlc.GetWorkspaceTenantMetaRow), args.Error(1)
+}
+
+func (m *MockRepo) CheckUserInWorkspaceOrg(ctx context.Context, userID, orgID uuid.UUID) (bool, error) {
+	args := m.Called(ctx, userID, orgID)
+	return args.Bool(0), args.Error(1)
+}
+
+func (m *MockRepo) CountWorkspaceOwners(ctx context.Context, wsID uuid.UUID) (int64, error) {
+	args := m.Called(ctx, wsID)
+	return args.Get(0).(int64), args.Error(1)
+}
+
 func (m *MockRepo) WithTx(ctx context.Context, fn func(repo workspace_members.Repository) error) error {
 	return fn(m)
 }
@@ -84,6 +102,10 @@ func TestWorkspaceMembers_List(t *testing.T) {
 	userID := uuid.New()
 
 	t.Run("Returns members list with role and joinedAt timestamps", func(t *testing.T) {
+		mockRepo.On("GetUserGlobalRole", mock.Anything, userID).Return(sqlc.RoleMEMBER, nil).Once()
+		mockRepo.On("GetByUserAndWorkspace", mock.Anything, userID, wsID).Return(&sqlc.GetWorkspaceMemberByUserAndWorkspaceRow{
+			Role: sqlc.RoleMEMBER,
+		}, nil).Once()
 		mockRepo.On("Count", mock.Anything, &wsID, "").Return(int64(1), nil).Once()
 		mockRepo.On("List", mock.Anything, &wsID, "", int32(20), int32(0)).Return([]sqlc.ListWorkspaceMembersPaginatedRow{
 			{
@@ -109,6 +131,24 @@ func TestWorkspaceMembers_List(t *testing.T) {
 		assert.Equal(t, "MEMBER", res.Items[0].Role)
 		assert.False(t, res.Items[0].JoinedAt.IsZero())
 	})
+
+	t.Run("Rejects unscoped listing for non-super-admin and cross-tenant reads", func(t *testing.T) {
+		outsider := uuid.New()
+		mockRepo.On("GetUserGlobalRole", mock.Anything, outsider).Return(sqlc.RoleMEMBER, nil).Once()
+		_, err := svc.FindAll(context.Background(), nil, "", 1, 20, outsider)
+		assert.Error(t, err)
+
+		mockRepo.On("GetUserGlobalRole", mock.Anything, outsider).Return(sqlc.RoleMEMBER, nil).Once()
+		mockRepo.On("GetByUserAndWorkspace", mock.Anything, outsider, wsID).Return((*sqlc.GetWorkspaceMemberByUserAndWorkspaceRow)(nil), nil).Once()
+		mockRepo.On("GetWorkspaceTenantMeta", mock.Anything, wsID).Return(&sqlc.GetWorkspaceTenantMetaRow{
+			ID:                  wsID,
+			OrganizationID:      uuid.New(),
+			OrganizationOwnerID: uuid.New(),
+		}, nil).Once()
+		_, err = svc.FindAll(context.Background(), &wsID, "", 1, 20, outsider)
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "not a member")
+	})
 }
 
 func TestWorkspaceMembers_AddMember(t *testing.T) {
@@ -120,12 +160,16 @@ func TestWorkspaceMembers_AddMember(t *testing.T) {
 	targetUserID := uuid.New()
 	memberID := uuid.New()
 
+	orgID := uuid.New()
 	t.Run("Adds user to workspace with specified role", func(t *testing.T) {
-		mockRepo.On("GetByUserAndWorkspace", mock.Anything, targetUserID, wsID).Return((*sqlc.GetWorkspaceMemberByUserAndWorkspaceRow)(nil), nil).Once()
+		mockRepo.On("GetWorkspaceTenantMeta", mock.Anything, wsID).Return(&sqlc.GetWorkspaceTenantMetaRow{
+			ID:                  wsID,
+			OrganizationID:      orgID,
+			OrganizationOwnerID: requesterID,
+		}, nil).Twice()
 		mockRepo.On("GetUserGlobalRole", mock.Anything, requesterID).Return(sqlc.RoleMEMBER, nil).Once()
-		mockRepo.On("GetByUserAndWorkspace", mock.Anything, requesterID, wsID).Return(&sqlc.GetWorkspaceMemberByUserAndWorkspaceRow{
-			Role: sqlc.RoleOWNER,
-		}, nil).Once()
+		mockRepo.On("CheckUserInWorkspaceOrg", mock.Anything, targetUserID, orgID).Return(true, nil).Once()
+		mockRepo.On("GetByUserAndWorkspace", mock.Anything, targetUserID, wsID).Return((*sqlc.GetWorkspaceMemberByUserAndWorkspaceRow)(nil), nil).Once()
 
 		mockRepo.On("Create", mock.Anything, mock.MatchedBy(func(p sqlc.CreateWorkspaceMemberDirectParams) bool {
 			return p.Role == sqlc.RoleMEMBER && p.UserID == targetUserID && p.WorkspaceID == wsID
@@ -140,6 +184,10 @@ func TestWorkspaceMembers_AddMember(t *testing.T) {
 			UserID:      targetUserID,
 			WorkspaceID: wsID,
 			UserEmail:   "target@example.com",
+		}, nil).Once()
+		mockRepo.On("GetUserGlobalRole", mock.Anything, requesterID).Return(sqlc.RoleMEMBER, nil).Once()
+		mockRepo.On("GetByUserAndWorkspace", mock.Anything, requesterID, wsID).Return(&sqlc.GetWorkspaceMemberByUserAndWorkspaceRow{
+			Role: sqlc.RoleOWNER,
 		}, nil).Once()
 
 		res, err := svc.AddMember(context.Background(), workspace_members.AddWorkspaceMemberRequest{
@@ -172,8 +220,10 @@ func TestWorkspaceMembers_Remove(t *testing.T) {
 		}, nil).Once()
 
 		mockRepo.On("GetUserGlobalRole", mock.Anything, requesterID).Return(sqlc.RoleMEMBER, nil).Once()
-		mockRepo.On("GetByUserAndWorkspace", mock.Anything, requesterID, wsID).Return(&sqlc.GetWorkspaceMemberByUserAndWorkspaceRow{
-			Role: sqlc.RoleOWNER,
+		mockRepo.On("GetWorkspaceTenantMeta", mock.Anything, wsID).Return(&sqlc.GetWorkspaceTenantMetaRow{
+			ID:                  wsID,
+			OrganizationID:      uuid.New(),
+			OrganizationOwnerID: requesterID,
 		}, nil).Once()
 
 		mockRepo.On("Delete", mock.Anything, memberID).Return(nil).Once()
@@ -200,6 +250,10 @@ func TestWorkspaceMembers_HTTP(t *testing.T) {
 	router := workspace_members.Routes(handler, authMw)
 
 	t.Run("GET /workspace/:id returns 200 with members", func(t *testing.T) {
+		mockRepo.On("GetUserGlobalRole", mock.Anything, userID).Return(sqlc.RoleMEMBER, nil).Once()
+		mockRepo.On("GetByUserAndWorkspace", mock.Anything, userID, wsID).Return(&sqlc.GetWorkspaceMemberByUserAndWorkspaceRow{
+			Role: sqlc.RoleMEMBER,
+		}, nil).Once()
 		mockRepo.On("Count", mock.Anything, &wsID, "").Return(int64(1), nil).Once()
 		mockRepo.On("List", mock.Anything, &wsID, "", int32(20), int32(0)).Return([]sqlc.ListWorkspaceMembersPaginatedRow{
 			{
@@ -225,10 +279,7 @@ func TestWorkspaceMembers_HTTP(t *testing.T) {
 			ID:          memberID,
 			UserID:      userID,
 			WorkspaceID: wsID,
-		}, nil).Once()
-		mockRepo.On("GetUserGlobalRole", mock.Anything, userID).Return(sqlc.RoleMEMBER, nil).Once()
-		mockRepo.On("GetByUserAndWorkspace", mock.Anything, userID, wsID).Return(&sqlc.GetWorkspaceMemberByUserAndWorkspaceRow{
-			Role: sqlc.RoleOWNER,
+			Role:        sqlc.RoleMEMBER,
 		}, nil).Once()
 		mockRepo.On("Delete", mock.Anything, memberID).Return(nil).Once()
 

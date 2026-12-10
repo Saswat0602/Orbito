@@ -38,8 +38,25 @@ func (m *mockRepo) GetTaskScope(_ context.Context, identifier string) (*sqlc.Get
 	return nil, nil
 }
 
-func (m *mockRepo) CheckCallerMembership(_ context.Context, _, _, _ uuid.UUID) (sqlc.CheckCallerTaskMembershipRow, error) {
-	return sqlc.CheckCallerTaskMembershipRow{IsPm: true}, nil
+func (m *mockRepo) CheckCallerMembership(_ context.Context, _, _, _, userID uuid.UUID) (sqlc.CheckCallerTaskMembershipRow, error) {
+	if u, ok := m.userAcc[userID]; ok {
+		if u.IsPm {
+			return sqlc.CheckCallerTaskMembershipRow{
+				IsPm:        true,
+				ProjectRole: sqlc.RoleMEMBER,
+			}, nil
+		}
+		if u.IsWm {
+			return sqlc.CheckCallerTaskMembershipRow{
+				IsWm:   true,
+				WsRole: sqlc.RoleMEMBER,
+			}, nil
+		}
+		if u.IsOm {
+			return sqlc.CheckCallerTaskMembershipRow{IsOm: true}, nil
+		}
+	}
+	return sqlc.CheckCallerTaskMembershipRow{}, nil
 }
 
 func (m *mockRepo) CheckTargetUserAccess(_ context.Context, _, _, _, userID uuid.UUID) (*sqlc.CheckTargetUserTenantAccessRow, error) {
@@ -178,14 +195,24 @@ func TestTaskWatchers_LifecycleAndOwnership(t *testing.T) {
 	repo.userAcc[otherID] = sqlc.CheckTargetUserTenantAccessRow{ID: otherID, IsPm: true}
 
 	h := NewHandler(NewService(repo))
+	currentCaller := userID
 	router := Routes(h, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx := ctxhelper.WithUserRole(ctxhelper.WithUserID(r.Context(), otherID.String()), "MEMBER")
+			ctx := ctxhelper.WithUserRole(ctxhelper.WithUserID(r.Context(), currentCaller.String()), "MEMBER")
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	})
 
-	// Toggle ON
+	// Member cannot watch on behalf of another user (403)
+	currentCaller = otherID
+	forOtherBody, _ := json.Marshal(CreateRequest{TaskID: "OR-1", UserID: userID.String()})
+	reqSpoof := httptest.NewRequest(http.MethodPost, "/toggle", bytes.NewReader(forOtherBody))
+	rrSpoof := httptest.NewRecorder()
+	router.ServeHTTP(rrSpoof, reqSpoof)
+	assert.Equal(t, http.StatusForbidden, rrSpoof.Code)
+
+	// Toggle ON as self (userID)
+	currentCaller = userID
 	body, _ := json.Marshal(CreateRequest{TaskID: "OR-1", UserID: userID.String()})
 	reqToggle := httptest.NewRequest(http.MethodPost, "/toggle", bytes.NewReader(body))
 	rrToggle := httptest.NewRecorder()
@@ -198,12 +225,14 @@ func TestTaskWatchers_LifecycleAndOwnership(t *testing.T) {
 	require.NotNil(t, tog.Watcher)
 
 	// Other user cannot DELETE userID's watcher (403)
+	currentCaller = otherID
 	reqDelOther := httptest.NewRequest(http.MethodDelete, "/"+tog.Watcher.ID, nil)
 	rrDelOther := httptest.NewRecorder()
 	router.ServeHTTP(rrDelOther, reqDelOther)
 	assert.Equal(t, http.StatusForbidden, rrDelOther.Code)
 
-	// Toggle OFF
+	// Toggle OFF as self (userID)
+	currentCaller = userID
 	reqToggleOff := httptest.NewRequest(http.MethodPost, "/toggle", bytes.NewReader(body))
 	rrToggleOff := httptest.NewRecorder()
 	router.ServeHTTP(rrToggleOff, reqToggleOff)

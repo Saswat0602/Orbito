@@ -1,6 +1,7 @@
 package project_members
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -11,14 +12,23 @@ import (
 	"github.com/orbito/api-go/internal/shared/httpx"
 )
 
+// ProjectInviteFn delegates project email invitations while enforcing project/org RBAC.
+type ProjectInviteFn func(ctx context.Context, projectID uuid.UUID, email, role string, inviterID uuid.UUID, isSuperAdmin bool) (any, error)
+
 // Handler processes HTTP requests for project members.
 type Handler struct {
-	service Service
+	service   Service
+	inviteFn  ProjectInviteFn
 }
 
 // NewHandler constructs a project members HTTP handler.
 func NewHandler(svc Service) *Handler {
 	return &Handler{service: svc}
+}
+
+// SetInviteFn wires email-based project member invitations into POST /api/project-members/invite.
+func (h *Handler) SetInviteFn(fn ProjectInviteFn) {
+	h.inviteFn = fn
 }
 
 // Create handles POST /api/project-members.
@@ -295,4 +305,36 @@ func (h *Handler) ListUserProjects(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httpx.RespondJSON(w, http.StatusOK, res)
+}
+
+// Invite handles POST /api/project-members/invite.
+func (h *Handler) Invite(w http.ResponseWriter, r *http.Request) {
+	currentUserID, err := uuid.Parse(ctxhelper.GetUserID(r.Context()))
+	if err != nil {
+		httpx.RespondError(w, r, apperror.Unauthorized("Unauthenticated"))
+		return
+	}
+
+	var req InviteProjectMemberRequest
+	if bErr := httpx.BindJSON(r, &req); bErr != nil {
+		httpx.RespondError(w, r, bErr)
+		return
+	}
+	if req.ProjectID == uuid.Nil || req.Email == "" {
+		httpx.RespondError(w, r, apperror.BadRequest("projectId and email are required"))
+		return
+	}
+	if h.inviteFn == nil {
+		httpx.RespondError(w, r, apperror.Internal("Project invitation service unavailable"))
+		return
+	}
+
+	isSuperAdmin := ctxhelper.GetUserRole(r.Context()) == string(middleware.RoleSuperAdmin)
+	res, err := h.inviteFn(r.Context(), req.ProjectID, req.Email, req.Role, currentUserID, isSuperAdmin)
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
+
+	httpx.RespondJSON(w, http.StatusCreated, res)
 }

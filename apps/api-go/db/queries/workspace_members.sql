@@ -47,3 +47,17 @@ RETURNING *;
 -- name: DeleteWorkspaceMemberByID :exec
 DELETE FROM "workspace_members"
 WHERE id = $1;
+
+-- name: GetWorkspaceTenantMeta :one
+SELECT w.id, w.organization_id, o.owner_id AS organization_owner_id, w.archive, o.archive AS org_archive
+FROM "workspaces" w
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE w.id = $1;
+
+-- name: CheckUserInWorkspaceOrg :one
+SELECT EXISTS(SELECT 1 FROM "organization_members" WHERE user_id = $1 AND organization_id = $2)
+    OR EXISTS(SELECT 1 FROM "organizations" WHERE id = $2 AND owner_id = $1);
+
+-- name: CountWorkspaceOwners :one
+SELECT COUNT(*) FROM "workspace_members"
+WHERE workspace_id = $1 AND role = 'OWNER';

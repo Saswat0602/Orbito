@@ -12,6 +12,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const checkUserInWorkspaceOrg = `-- name: CheckUserInWorkspaceOrg :one
+SELECT EXISTS(SELECT 1 FROM "organization_members" WHERE user_id = $1 AND organization_id = $2)
+    OR EXISTS(SELECT 1 FROM "organizations" WHERE id = $2 AND owner_id = $1)
+`
+
+type CheckUserInWorkspaceOrgParams struct {
+	UserID         uuid.UUID `json:"user_id"`
+	OrganizationID uuid.UUID `json:"organization_id"`
+}
+
+func (q *Queries) CheckUserInWorkspaceOrg(ctx context.Context, arg CheckUserInWorkspaceOrgParams) (pgtype.Bool, error) {
+	row := q.db.QueryRow(ctx, checkUserInWorkspaceOrg, arg.UserID, arg.OrganizationID)
+	var column_1 pgtype.Bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countWorkspaceMembersFiltered = `-- name: CountWorkspaceMembersFiltered :one
 SELECT COUNT(*)
 FROM "workspace_members" wm
@@ -28,6 +45,18 @@ type CountWorkspaceMembersFilteredParams struct {
 
 func (q *Queries) CountWorkspaceMembersFiltered(ctx context.Context, arg CountWorkspaceMembersFilteredParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countWorkspaceMembersFiltered, arg.Column1, arg.Column2)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countWorkspaceOwners = `-- name: CountWorkspaceOwners :one
+SELECT COUNT(*) FROM "workspace_members"
+WHERE workspace_id = $1 AND role = 'OWNER'
+`
+
+func (q *Queries) CountWorkspaceOwners(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countWorkspaceOwners, workspaceID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -162,6 +191,34 @@ func (q *Queries) GetWorkspaceMemberDetailsByID(ctx context.Context, id uuid.UUI
 		&i.WsName,
 		&i.WsSlug,
 		&i.WsOrgID,
+	)
+	return i, err
+}
+
+const getWorkspaceTenantMeta = `-- name: GetWorkspaceTenantMeta :one
+SELECT w.id, w.organization_id, o.owner_id AS organization_owner_id, w.archive, o.archive AS org_archive
+FROM "workspaces" w
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE w.id = $1
+`
+
+type GetWorkspaceTenantMetaRow struct {
+	ID                  uuid.UUID `json:"id"`
+	OrganizationID      uuid.UUID `json:"organization_id"`
+	OrganizationOwnerID uuid.UUID `json:"organization_owner_id"`
+	Archive             bool      `json:"archive"`
+	OrgArchive          bool      `json:"org_archive"`
+}
+
+func (q *Queries) GetWorkspaceTenantMeta(ctx context.Context, id uuid.UUID) (GetWorkspaceTenantMetaRow, error) {
+	row := q.db.QueryRow(ctx, getWorkspaceTenantMeta, id)
+	var i GetWorkspaceTenantMetaRow
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.OrganizationOwnerID,
+		&i.Archive,
+		&i.OrgArchive,
 	)
 	return i, err
 }

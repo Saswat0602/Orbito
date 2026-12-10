@@ -11,8 +11,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/shared/apperror"
+	"github.com/orbito/api-go/internal/shared/ctxhelper"
 	"github.com/orbito/api-go/internal/shared/pagination"
 )
 
@@ -35,12 +37,92 @@ type Service interface {
 }
 
 type service struct {
-	repo Repository
+	repo         Repository
+	rbacResolver middleware.RBACResolver
 }
 
 // NewService constructs an activity_log service.
-func NewService(repo Repository) Service {
-	return &service{repo: repo}
+func NewService(repo Repository, rbacResolver ...middleware.RBACResolver) Service {
+	var resolver middleware.RBACResolver
+	if len(rbacResolver) > 0 {
+		resolver = rbacResolver[0]
+	}
+	return &service{repo: repo, rbacResolver: resolver}
+}
+
+func (s *service) extractCaller(ctx context.Context) (uuid.UUID, bool, error) {
+	isSuperAdmin := ctxhelper.GetUserRole(ctx) == string(middleware.RoleSuperAdmin)
+	if isSuperAdmin {
+		id, _ := uuid.Parse(ctxhelper.GetUserID(ctx))
+		return id, true, nil
+	}
+	uid, err := uuid.Parse(ctxhelper.GetUserID(ctx))
+	if err != nil {
+		return uuid.Nil, false, apperror.Unauthorized("Unauthenticated")
+	}
+	return uid, false, nil
+}
+
+func (s *service) assertOrgReadAccess(ctx context.Context, orgID uuid.UUID) error {
+	if s.rbacResolver == nil {
+		return nil
+	}
+	callerID, isSA, err := s.extractCaller(ctx)
+	if err != nil {
+		return err
+	}
+	if isSA {
+		return nil
+	}
+	role, rErr := s.rbacResolver.GetOrgMemberRole(ctx, callerID, orgID)
+	if rErr != nil || role == "" {
+		return apperror.Forbidden("You do not have access to this organization")
+	}
+	return nil
+}
+
+func (s *service) assertWorkspaceReadAccess(ctx context.Context, workspaceID uuid.UUID) error {
+	if s.rbacResolver == nil {
+		return nil
+	}
+	callerID, isSA, err := s.extractCaller(ctx)
+	if err != nil {
+		return err
+	}
+	if isSA {
+		return nil
+	}
+	var orgID uuid.UUID
+	if oid, oErr := s.repo.GetOrganizationIDForWorkspace(ctx, workspaceID); oErr == nil && oid != nil {
+		orgID = *oid
+	}
+	role := middleware.ResolveEffectiveWorkspaceRole(ctx, s.rbacResolver, workspaceID, orgID, uuid.Nil, callerID, false)
+	if role == "" {
+		return apperror.Forbidden("You do not have access to this workspace")
+	}
+	return nil
+}
+
+func (s *service) assertProjectReadAccess(ctx context.Context, projectID uuid.UUID) error {
+	if s.rbacResolver == nil {
+		return nil
+	}
+	callerID, isSA, err := s.extractCaller(ctx)
+	if err != nil {
+		return err
+	}
+	if isSA {
+		return nil
+	}
+	info, err := s.rbacResolver.GetProjectScopeInfo(ctx, projectID)
+	if err != nil || info == nil {
+		return apperror.Forbidden("You do not have access to this project")
+	}
+	role := middleware.ResolveEffectiveProjectRole(ctx, s.rbacResolver, projectID, info.WorkspaceID, info.OrganizationID, uuid.Nil, info.Visibility, callerID, false)
+	if role == "" {
+		return apperror.Forbidden("You do not have access to this project")
+	}
+	return nil
 }
 
 func safeInt32(n int) int32 {
@@ -245,6 +327,9 @@ func (s *service) GetTaskActivities(ctx context.Context, taskIdentifier string, 
 	if taskRow == nil {
 		return nil, apperror.NotFound("Task not found")
 	}
+	if authErr := s.assertProjectReadAccess(ctx, taskRow.ProjectID); authErr != nil {
+		return nil, authErr
+	}
 
 	total, err := s.repo.CountTaskActivities(ctx, taskRow.ID)
 	if err != nil {
@@ -313,6 +398,9 @@ func (s *service) GetRecentActivityByWorkspaceOptimized(ctx context.Context, wor
 	if ws == nil {
 		return nil, apperror.NotFound("Workspace not found")
 	}
+	if authErr := s.assertWorkspaceReadAccess(ctx, workspaceID); authErr != nil {
+		return nil, authErr
+	}
 
 	total, err := s.repo.CountWorkspaceActivityOptimized(ctx, workspaceID)
 	if err != nil {
@@ -377,6 +465,9 @@ func (s *service) GetRecentActivityByProject(ctx context.Context, projectIdentif
 	if proj == nil {
 		return nil, apperror.NotFound("Project not found")
 	}
+	if authErr := s.assertProjectReadAccess(ctx, proj.ID); authErr != nil {
+		return nil, authErr
+	}
 
 	total, err := s.repo.CountProjectActivities(ctx, proj.ID)
 	if err != nil {
@@ -435,6 +526,9 @@ func (s *service) GetRecentActivityByOrganizationComprehensive(ctx context.Conte
 	var f OrgFilters
 	if filters != nil {
 		f = *filters
+	}
+	if authErr := s.assertOrgReadAccess(ctx, orgID); authErr != nil {
+		return nil, authErr
 	}
 
 	total, err := s.repo.CountOrganizationActivityComprehensive(ctx, sqlc.CountOrganizationActivityComprehensiveParams{
@@ -507,6 +601,9 @@ func (s *service) GetOrganizationActivityStats(ctx context.Context, orgID uuid.U
 	}
 
 	since := time.Now().UTC().AddDate(0, 0, -days)
+	if authErr := s.assertOrgReadAccess(ctx, orgID); authErr != nil {
+		return nil, authErr
+	}
 	rows, err := s.repo.ListOrganizationActivitiesForStats(ctx, orgID, pgtype.Timestamp{Time: since, Valid: true})
 	if err != nil {
 		return nil, fmt.Errorf("list org activity stats: %w", err)
@@ -573,6 +670,20 @@ func (s *service) GetUserRecentActivity(ctx context.Context, userID uuid.UUID, l
 			Activities: []RawActivityItem{},
 			Pagination: pagination.New(page, limit, 0),
 		}, nil
+	}
+	if s.rbacResolver != nil {
+		callerID, isSA, authErr := s.extractCaller(ctx)
+		if authErr != nil {
+			return nil, authErr
+		}
+		if !isSA && callerID != userID {
+			return nil, apperror.Forbidden("You can only view your own activity log")
+		}
+		if orgID != nil {
+			if authErr := s.assertOrgReadAccess(ctx, *orgID); authErr != nil {
+				return nil, authErr
+			}
+		}
 	}
 
 	total, err := s.repo.CountUserRecentActivities(ctx, sqlc.CountUserRecentActivitiesParams{

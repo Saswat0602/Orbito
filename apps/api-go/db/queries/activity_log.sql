@@ -10,7 +10,7 @@ INSERT INTO "activity_logs" (
 ) RETURNING *;
 
 -- name: ResolveActivityTaskByIDOrSlug :one
-SELECT id, slug
+SELECT id, slug, project_id
 FROM "tasks"
 WHERE (sqlc.arg(is_uuid)::boolean = true AND id = sqlc.narg(task_uuid)::uuid)
    OR (sqlc.arg(is_uuid)::boolean = false AND slug = sqlc.arg(task_slug)::text)

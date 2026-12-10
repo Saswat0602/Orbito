@@ -12,6 +12,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const checkUserInProjectOrg = `-- name: CheckUserInProjectOrg :one
+SELECT EXISTS(SELECT 1 FROM "organization_members" WHERE user_id = $1 AND organization_id = $2)
+    OR EXISTS(SELECT 1 FROM "organizations" WHERE id = $2 AND owner_id = $1)
+`
+
+type CheckUserInProjectOrgParams struct {
+	UserID         uuid.UUID `json:"user_id"`
+	OrganizationID uuid.UUID `json:"organization_id"`
+}
+
+func (q *Queries) CheckUserInProjectOrg(ctx context.Context, arg CheckUserInProjectOrgParams) (pgtype.Bool, error) {
+	row := q.db.QueryRow(ctx, checkUserInProjectOrg, arg.UserID, arg.OrganizationID)
+	var column_1 pgtype.Bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countProjectMembersFiltered = `-- name: CountProjectMembersFiltered :one
 SELECT count(*)
 FROM project_members pm
@@ -199,6 +216,34 @@ func (q *Queries) GetProjectMemberByUserAndProject(ctx context.Context, arg GetP
 		&i.UserLastName,
 		&i.UserAvatar,
 		&i.UserUsername,
+	)
+	return i, err
+}
+
+const getWorkspaceTenantForProjectMembers = `-- name: GetWorkspaceTenantForProjectMembers :one
+SELECT w.id, w.organization_id, o.owner_id AS organization_owner_id, w.archive, o.archive AS org_archive
+FROM "workspaces" w
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE w.id = $1
+`
+
+type GetWorkspaceTenantForProjectMembersRow struct {
+	ID                  uuid.UUID `json:"id"`
+	OrganizationID      uuid.UUID `json:"organization_id"`
+	OrganizationOwnerID uuid.UUID `json:"organization_owner_id"`
+	Archive             bool      `json:"archive"`
+	OrgArchive          bool      `json:"org_archive"`
+}
+
+func (q *Queries) GetWorkspaceTenantForProjectMembers(ctx context.Context, id uuid.UUID) (GetWorkspaceTenantForProjectMembersRow, error) {
+	row := q.db.QueryRow(ctx, getWorkspaceTenantForProjectMembers, id)
+	var i GetWorkspaceTenantForProjectMembersRow
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.OrganizationOwnerID,
+		&i.Archive,
+		&i.OrgArchive,
 	)
 	return i, err
 }

@@ -3,13 +3,24 @@ SELECT
     t.id AS task_id,
     t.title AS task_title,
     t.slug AS task_slug,
+    t.is_archived,
     p.id AS project_id,
     p.visibility,
     p.workspace_id,
-    EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $2) AS is_pm,
-    EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = $2) AS is_wm
+    p.archive AS project_archived,
+    w.archive AS workspace_archived,
+    o.archive AS org_archived,
+    o.owner_id AS org_owner_id,
+    pm.role AS project_role,
+    wm.role AS ws_role,
+    om.role AS org_role
 FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+LEFT JOIN "project_members" pm ON pm.project_id = p.id AND pm.user_id = $2
+LEFT JOIN "workspace_members" wm ON wm.workspace_id = p.workspace_id AND wm.user_id = $2
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = $2
 WHERE t.id = $1;
 
 -- name: CreateTimeEntryRecord :one

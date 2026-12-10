@@ -68,3 +68,11 @@ WHERE id = $1;
 UPDATE "users"
 SET default_organization_id = NULL
 WHERE id = $1 AND default_organization_id = $2;
+
+-- name: GetOrganizationMetaByID :one
+SELECT id, owner_id, archive FROM "organizations"
+WHERE id = $1;
+
+-- name: GetOrganizationMetaBySlug :one
+SELECT id, owner_id, archive FROM "organizations"
+WHERE slug = $1;

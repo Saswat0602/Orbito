@@ -10,10 +10,39 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
+	"github.com/orbito/api-go/internal/shared/ctxhelper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type mockRBACResolver struct {
+	role middleware.Role
+	info *middleware.ProjectScopeInfo
+}
+
+func (m *mockRBACResolver) GetOrgMemberRole(_ context.Context, _, _ uuid.UUID) (middleware.Role, error) {
+	return m.role, nil
+}
+func (m *mockRBACResolver) GetOrgIDBySlug(_ context.Context, _ string) (uuid.UUID, error) {
+	return uuid.Nil, nil
+}
+func (m *mockRBACResolver) GetWorkspaceMemberRole(_ context.Context, _, _ uuid.UUID) (middleware.Role, error) {
+	return m.role, nil
+}
+func (m *mockRBACResolver) GetWorkspaceIDBySlug(_ context.Context, _ string) (uuid.UUID, error) {
+	return uuid.Nil, nil
+}
+func (m *mockRBACResolver) GetProjectMemberRole(_ context.Context, _, _ uuid.UUID) (middleware.Role, error) {
+	return m.role, nil
+}
+func (m *mockRBACResolver) GetProjectScopeInfo(_ context.Context, _ uuid.UUID) (*middleware.ProjectScopeInfo, error) {
+	return m.info, nil
+}
+func (m *mockRBACResolver) GetProjectScopeInfoBySlug(_ context.Context, _ string) (*middleware.ProjectScopeInfo, error) {
+	return m.info, nil
+}
 
 type mockRepo struct {
 	projID    uuid.UUID
@@ -139,4 +168,23 @@ func TestGantt_ProjectCriticalPathAndResources(t *testing.T) {
 	require.Len(t, alloc, 2)
 	assert.Equal(t, 2.0, alloc[0].Workload)
 	assert.Equal(t, 2.0, alloc[1].Workload)
+
+	// Cross-tenant outsider denied on project/sprint gantt and resource allocation
+	outsiderRouter := Routes(
+		NewHandler(NewService(repo, &mockRBACResolver{info: &middleware.ProjectScopeInfo{ID: projID, Visibility: "PRIVATE", WorkspaceID: uuid.New(), OrganizationID: uuid.New()}})),
+		func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				next.ServeHTTP(w, r.WithContext(ctxhelper.WithUserID(r.Context(), uuid.New().String())))
+			})
+		},
+	)
+	for _, path := range []string{
+		"/project/" + projID.String(),
+		"/project/" + projID.String() + "/resources",
+		"/sprint/" + sprintID.String(),
+	} {
+		rrDeny := httptest.NewRecorder()
+		outsiderRouter.ServeHTTP(rrDeny, httptest.NewRequest(http.MethodGet, path, nil))
+		assert.Equal(t, http.StatusForbidden, rrDeny.Code)
+	}
 }

@@ -24,6 +24,8 @@ type mockRepo struct {
 	statuses          map[uuid.UUID]*sqlc.GetTaskStatusFullByIDRow
 	activeFull        map[uuid.UUID]*sqlc.GetActiveTaskStatusFullByIDRow
 	projWF            map[uuid.UUID]*sqlc.GetProjectWorkflowForStatusCreateRow
+	orgAuth           map[uuid.UUID]*sqlc.GetOrgAuthForStatusQueryRow
+	projAccess        map[uuid.UUID]*sqlc.GetProjectAccessForStatusesRow
 	conflict          bool
 	softDeletedCalled bool
 }
@@ -35,6 +37,8 @@ func newMockRepo() *mockRepo {
 		statuses:   make(map[uuid.UUID]*sqlc.GetTaskStatusFullByIDRow),
 		activeFull: make(map[uuid.UUID]*sqlc.GetActiveTaskStatusFullByIDRow),
 		projWF:     make(map[uuid.UUID]*sqlc.GetProjectWorkflowForStatusCreateRow),
+		orgAuth:    make(map[uuid.UUID]*sqlc.GetOrgAuthForStatusQueryRow),
+		projAccess: make(map[uuid.UUID]*sqlc.GetProjectAccessForStatusesRow),
 	}
 }
 
@@ -54,6 +58,20 @@ func (m *mockRepo) GetStatusAuth(_ context.Context, statusID, _ uuid.UUID) (*sql
 
 func (m *mockRepo) GetProjectWorkflow(_ context.Context, projectID uuid.UUID) (*sqlc.GetProjectWorkflowForStatusCreateRow, error) {
 	if r, ok := m.projWF[projectID]; ok {
+		return r, nil
+	}
+	return nil, pgx.ErrNoRows
+}
+
+func (m *mockRepo) GetOrgAuth(_ context.Context, orgID, _ uuid.UUID) (*sqlc.GetOrgAuthForStatusQueryRow, error) {
+	if r, ok := m.orgAuth[orgID]; ok {
+		return r, nil
+	}
+	return nil, pgx.ErrNoRows
+}
+
+func (m *mockRepo) GetProjectAccess(_ context.Context, projectID, _ uuid.UUID) (*sqlc.GetProjectAccessForStatusesRow, error) {
+	if r, ok := m.projAccess[projectID]; ok {
 		return r, nil
 	}
 	return nil, pgx.ErrNoRows
@@ -219,6 +237,30 @@ func TestTaskStatusesService_RBACAndLifecycle(t *testing.T) {
 	err = svc.Remove(ctx, statusID, ownerID, false)
 	require.NoError(t, err)
 	assert.True(t, repo.softDeletedCalled)
+
+	// Member cannot create status directly on workflow (requires MANAGER)
+	repo.wfAuth[wfID] = &sqlc.GetWorkflowOrgOwnerAndUserRoleRow{
+		WorkflowID: wfID,
+		OwnerID:    ownerID,
+		MemberRole: sqlc.NullRole{Role: sqlc.RoleMEMBER, Valid: true},
+	}
+	_, err = svc.Create(ctx, CreateTaskStatusRequest{
+		Name: "Blocked", Color: "#AABBCC", Category: "IN_PROGRESS", Position: &pos, WorkflowID: wfID.String(),
+	}, memberID, false)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "MANAGER")
+
+	// Outsider cannot read statuses for private project
+	privProjID := uuid.New()
+	repo.projAccess[privProjID] = &sqlc.GetProjectAccessForStatusesRow{
+		ProjectID:  privProjID,
+		WorkflowID: wfID,
+		Visibility: sqlc.ProjectVisibilityPRIVATE,
+		OrgOwnerID: ownerID,
+	}
+	_, err = svc.FindByProject(ctx, privProjID, outsiderID, false)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "do not have access")
 }
 
 func TestTaskStatusesHandler_ValidationAndRoutes(t *testing.T) {

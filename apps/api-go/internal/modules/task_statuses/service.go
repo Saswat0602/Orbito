@@ -18,13 +18,13 @@ import (
 type Service interface {
 	Create(ctx context.Context, req CreateTaskStatusRequest, userID uuid.UUID, isSuperAdmin bool) (*TaskStatusResponse, error)
 	CreateFromProject(ctx context.Context, req CreateTaskStatusFromProjectRequest, userID uuid.UUID, isSuperAdmin bool) (*TaskStatusResponse, error)
-	FindAll(ctx context.Context, workflowID, orgID *uuid.UUID) ([]TaskStatusResponse, error)
-	FindByProject(ctx context.Context, projectID uuid.UUID) ([]TaskStatusResponse, error)
-	FindOne(ctx context.Context, id uuid.UUID) (*TaskStatusResponse, error)
+	FindAll(ctx context.Context, workflowID, orgID *uuid.UUID, userID uuid.UUID, isSuperAdmin bool) ([]TaskStatusResponse, error)
+	FindByProject(ctx context.Context, projectID, userID uuid.UUID, isSuperAdmin bool) ([]TaskStatusResponse, error)
+	FindOne(ctx context.Context, id, userID uuid.UUID, isSuperAdmin bool) (*TaskStatusResponse, error)
 	Update(ctx context.Context, id uuid.UUID, req UpdateTaskStatusRequest, userID uuid.UUID, isSuperAdmin bool) (*TaskStatusResponse, error)
 	UpdatePositions(ctx context.Context, req UpdatePositionsRequest, userID uuid.UUID, isSuperAdmin bool) ([]TaskStatusResponse, error)
 	Remove(ctx context.Context, id, userID uuid.UUID, isSuperAdmin bool) error
-	FindDeleted(ctx context.Context, workflowID *uuid.UUID) ([]TaskStatusResponse, error)
+	FindDeleted(ctx context.Context, workflowID *uuid.UUID, userID uuid.UUID, isSuperAdmin bool) ([]TaskStatusResponse, error)
 	Restore(ctx context.Context, id, userID uuid.UUID, isSuperAdmin bool) (*TaskStatusResponse, error)
 }
 
@@ -87,12 +87,53 @@ func safeCountInt32(n int64) int32 {
 	return int32(n)
 }
 
+func (s *service) assertOrgMemberByID(ctx context.Context, orgID, userID uuid.UUID, isSuperAdmin bool, minRole middleware.Role) error {
+	if isSuperAdmin {
+		return nil
+	}
+	row, err := s.repo.GetOrgAuth(ctx, orgID, userID)
+	if err != nil {
+		return apperror.NotFound("Organization not found")
+	}
+	return checkOrgAuthorization(row.OwnerID, row.MemberRole, userID, isSuperAdmin, minRole)
+}
+
+func (s *service) assertProjectAccess(ctx context.Context, projectID, userID uuid.UUID, isSuperAdmin bool, minRole middleware.Role) (*sqlc.GetProjectAccessForStatusesRow, error) {
+	row, err := s.repo.GetProjectAccess(ctx, projectID, userID)
+	if err != nil {
+		return nil, apperror.NotFound("Project or associated workflow not found")
+	}
+	if isSuperAdmin {
+		return row, nil
+	}
+	if row.ProjectArchived || row.WorkspaceArchived || row.OrgArchived {
+		return nil, apperror.Forbidden("Cannot access statuses of an archived project or organization")
+	}
+	if row.OrgOwnerID == userID {
+		return row, nil
+	}
+	if row.WsRole.Valid && (row.WsRole.Role == sqlc.RoleOWNER || row.WsRole.Role == sqlc.RoleMANAGER) {
+		return row, nil
+	}
+	if row.OrgRole.Valid && (row.OrgRole.Role == sqlc.RoleOWNER || row.OrgRole.Role == sqlc.RoleMANAGER) {
+		return row, nil
+	}
+	role := middleware.ProjectContentRole(row.Visibility, row.ProjectRole, row.WsRole, row.OrgRole, false)
+	if role == "" {
+		return nil, apperror.Forbidden("You do not have access to this project")
+	}
+	if minRole != "" && middleware.RoleRank[role] < middleware.RoleRank[minRole] {
+		return nil, apperror.Forbidden(fmt.Sprintf("This action requires the %s role or higher", minRole))
+	}
+	return row, nil
+}
+
 func (s *service) Create(ctx context.Context, req CreateTaskStatusRequest, userID uuid.UUID, isSuperAdmin bool) (*TaskStatusResponse, error) {
 	workflowID, err := uuid.Parse(req.WorkflowID)
 	if err != nil {
 		return nil, apperror.NotFound("Workflow not found")
 	}
-	if authErr := s.assertOrgMemberForWorkflow(ctx, workflowID, userID, isSuperAdmin, ""); authErr != nil {
+	if authErr := s.assertOrgMemberForWorkflow(ctx, workflowID, userID, isSuperAdmin, middleware.RoleManager); authErr != nil {
 		return nil, authErr
 	}
 
@@ -146,16 +187,13 @@ func (s *service) CreateFromProject(ctx context.Context, req CreateTaskStatusFro
 	if err != nil {
 		return nil, apperror.NotFound("Project or associated workflow not found")
 	}
-	proj, err := s.repo.GetProjectWorkflow(ctx, projectID)
-	if err != nil {
-		return nil, apperror.NotFound("Project or associated workflow not found")
-	}
-
-	if authErr := s.assertOrgMemberForWorkflow(ctx, proj.WorkflowID, userID, isSuperAdmin, ""); authErr != nil {
+	projAccess, authErr := s.assertProjectAccess(ctx, projectID, userID, isSuperAdmin, middleware.RoleManager)
+	if authErr != nil {
 		return nil, authErr
 	}
+	workflowID := projAccess.WorkflowID
 
-	count, err := s.repo.CountWorkflowStatuses(ctx, proj.WorkflowID)
+	count, err := s.repo.CountWorkflowStatuses(ctx, workflowID)
 	if err != nil {
 		return nil, fmt.Errorf("count workflow statuses: %w", err)
 	}
@@ -167,7 +205,7 @@ func (s *service) CreateFromProject(ctx context.Context, req CreateTaskStatusFro
 		Category:    DefaultFromProjectCategory,
 		Position:    safeCountInt32(count),
 		IsDefault:   count == 0,
-		WorkflowID:  proj.WorkflowID,
+		WorkflowID:  workflowID,
 		CreatedByID: pgtype.UUID{Bytes: userID, Valid: true},
 		UpdatedByID: pgtype.UUID{Bytes: userID, Valid: true},
 	})
@@ -185,7 +223,19 @@ func (s *service) CreateFromProject(ctx context.Context, req CreateTaskStatusFro
 	return mapFullStatus(full), nil
 }
 
-func (s *service) FindAll(ctx context.Context, workflowID, orgID *uuid.UUID) ([]TaskStatusResponse, error) {
+func (s *service) FindAll(ctx context.Context, workflowID, orgID *uuid.UUID, userID uuid.UUID, isSuperAdmin bool) ([]TaskStatusResponse, error) {
+	if workflowID != nil {
+		if err := s.assertOrgMemberForWorkflow(ctx, *workflowID, userID, isSuperAdmin, ""); err != nil {
+			return nil, err
+		}
+	} else if orgID != nil {
+		if err := s.assertOrgMemberByID(ctx, *orgID, userID, isSuperAdmin, ""); err != nil {
+			return nil, err
+		}
+	} else if !isSuperAdmin {
+		return nil, apperror.BadRequest("workflowId or organizationId query parameter is required")
+	}
+
 	var wfParam, orgParam pgtype.UUID
 	if workflowID != nil {
 		wfParam = pgtype.UUID{Bytes: *workflowID, Valid: true}
@@ -229,7 +279,10 @@ func (s *service) FindAll(ctx context.Context, workflowID, orgID *uuid.UUID) ([]
 	return res, nil
 }
 
-func (s *service) FindByProject(ctx context.Context, projectID uuid.UUID) ([]TaskStatusResponse, error) {
+func (s *service) FindByProject(ctx context.Context, projectID, userID uuid.UUID, isSuperAdmin bool) ([]TaskStatusResponse, error) {
+	if _, err := s.assertProjectAccess(ctx, projectID, userID, isSuperAdmin, middleware.RoleViewer); err != nil {
+		return nil, err
+	}
 	rows, err := s.repo.ListByProject(ctx, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list project statuses: %w", err)
@@ -266,7 +319,10 @@ func (s *service) FindByProject(ctx context.Context, projectID uuid.UUID) ([]Tas
 	return res, nil
 }
 
-func (s *service) FindOne(ctx context.Context, id uuid.UUID) (*TaskStatusResponse, error) {
+func (s *service) FindOne(ctx context.Context, id, userID uuid.UUID, isSuperAdmin bool) (*TaskStatusResponse, error) {
+	if _, err := s.assertOrgMemberForStatus(ctx, id, userID, isSuperAdmin, ""); err != nil {
+		return nil, err
+	}
 	row, err := s.repo.GetActiveFullByID(ctx, id)
 	if err != nil {
 		return nil, apperror.NotFound("Task status not found")
@@ -401,7 +457,7 @@ func (s *service) UpdatePositions(ctx context.Context, req UpdatePositionsReques
 		if err != nil {
 			return nil, apperror.NotFound("Task status not found")
 		}
-		if _, err := s.assertOrgMemberForStatus(ctx, statusID, userID, isSuperAdmin, ""); err != nil {
+		if _, err := s.assertOrgMemberForStatus(ctx, statusID, userID, isSuperAdmin, middleware.RoleManager); err != nil {
 			return nil, err
 		}
 		updates = append(updates, PositionUpdate{ID: statusID, Position: item.Position})
@@ -440,7 +496,15 @@ func (s *service) Remove(ctx context.Context, id, userID uuid.UUID, isSuperAdmin
 	return nil
 }
 
-func (s *service) FindDeleted(ctx context.Context, workflowID *uuid.UUID) ([]TaskStatusResponse, error) {
+func (s *service) FindDeleted(ctx context.Context, workflowID *uuid.UUID, userID uuid.UUID, isSuperAdmin bool) ([]TaskStatusResponse, error) {
+	if workflowID == nil {
+		if !isSuperAdmin {
+			return nil, apperror.BadRequest("workflowId query parameter is required")
+		}
+	} else if err := s.assertOrgMemberForWorkflow(ctx, *workflowID, userID, isSuperAdmin, middleware.RoleManager); err != nil {
+		return nil, err
+	}
+
 	var wfParam pgtype.UUID
 	if workflowID != nil {
 		wfParam = pgtype.UUID{Bytes: *workflowID, Valid: true}

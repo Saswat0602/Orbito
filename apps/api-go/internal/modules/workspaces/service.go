@@ -7,8 +7,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/shared/apperror"
+	"github.com/orbito/api-go/internal/shared/ctxhelper"
 	"github.com/orbito/api-go/internal/shared/slugify"
 )
 
@@ -27,19 +29,61 @@ type Service interface {
 	GetMembers(ctx context.Context, id, currentUserID uuid.UUID) ([]WorkspaceMemberDTO, error)
 	GetTree(ctx context.Context, orgID, currentUserID uuid.UUID) ([]map[string]any, error)
 	GetCharts(ctx context.Context, id, currentUserID uuid.UUID) (*WorkspaceChartDataResponse, error)
+	GetCapabilities(ctx context.Context, id, currentUserID uuid.UUID, isSuperAdmin bool) (*middleware.ScopeCapabilities, error)
 }
 
 type service struct {
 	repo          Repository
 	chartsService ChartsService
+	rbacResolver  middleware.RBACResolver
 }
 
 // NewService constructs a workspaces service instance.
-func NewService(repo Repository, chartsService ChartsService) Service {
+func NewService(repo Repository, chartsService ChartsService, rbacResolver ...middleware.RBACResolver) Service {
+	var resolver middleware.RBACResolver
+	if len(rbacResolver) > 0 {
+		resolver = rbacResolver[0]
+	}
 	return &service{
 		repo:          repo,
 		chartsService: chartsService,
+		rbacResolver:  resolver,
 	}
+}
+
+func isCtxSuperAdmin(ctx context.Context) bool {
+	return ctxhelper.GetUserRole(ctx) == string(middleware.RoleSuperAdmin)
+}
+
+func (s *service) requireOrgAccess(ctx context.Context, orgID, userID uuid.UUID, minRole middleware.Role) error {
+	if isCtxSuperAdmin(ctx) {
+		return nil
+	}
+	if s.rbacResolver == nil {
+		return apperror.Forbidden("Authorization resolver unavailable")
+	}
+	role, err := s.rbacResolver.GetOrgMemberRole(ctx, userID, orgID)
+	if err != nil || role == "" {
+		return apperror.Forbidden("You are not a member of this organization")
+	}
+	if middleware.RoleRank[role] < middleware.RoleRank[minRole] {
+		return apperror.Forbidden("Insufficient organization permissions")
+	}
+	return nil
+}
+
+func (s *service) resolveWorkspaceRole(ctx context.Context, wsID, orgID, orgOwnerID, userID uuid.UUID, isSuperAdmin bool) (middleware.Role, error) {
+	role := middleware.ResolveEffectiveWorkspaceRole(ctx, s.rbacResolver, wsID, orgID, orgOwnerID, userID, isSuperAdmin)
+	if role == "" {
+		return "", apperror.Forbidden("You are not a member of this workspace")
+	}
+	return role, nil
+}
+
+func buildWorkspaceCapabilitiesPtr(role middleware.Role, isSuperAdmin bool) (*string, *middleware.ScopeCapabilities) {
+	caps := middleware.ComputeScopeCapabilities(role, isSuperAdmin)
+	rStr := caps.Role
+	return &rStr, &caps
 }
 
 func textToPtr(t pgtype.Text) *string {
@@ -64,6 +108,19 @@ func tsToTime(t pgtype.Timestamp) time.Time {
 }
 
 func (s *service) Create(ctx context.Context, req CreateWorkspaceRequest, currentUserID uuid.UUID) (*WorkspaceResponse, error) {
+	if err := s.requireOrgAccess(ctx, req.OrganizationID, currentUserID, middleware.RoleMember); err != nil {
+		return nil, err
+	}
+	if req.ParentWorkspaceID != nil && *req.ParentWorkspaceID != uuid.Nil {
+		parent, pErr := s.repo.GetByID(ctx, *req.ParentWorkspaceID)
+		if pErr != nil {
+			return nil, pErr
+		}
+		if parent == nil || parent.OrganizationID != req.OrganizationID {
+			return nil, apperror.BadRequest("Parent workspace must belong to the same organization")
+		}
+	}
+
 	slug := req.Slug
 	if slug == "" {
 		slug = slugify.Slugify(req.Name)
@@ -130,6 +187,7 @@ func (s *service) Create(ctx context.Context, req CreateWorkspaceRequest, curren
 		parentID = &id
 	}
 
+	rolePtr, capsPtr := buildWorkspaceCapabilitiesPtr(middleware.RoleOwner, isCtxSuperAdmin(ctx))
 	return &WorkspaceResponse{
 		ID:                createdWs.ID,
 		Name:              createdWs.Name,
@@ -141,6 +199,9 @@ func (s *service) Create(ctx context.Context, req CreateWorkspaceRequest, curren
 		OrganizationID:    createdWs.OrganizationID,
 		ParentWorkspaceID: parentID,
 		Path:              textToPtr(createdWs.Path),
+		Role:              rolePtr,
+		CurrentUserRole:   rolePtr,
+		Capabilities:      capsPtr,
 		Archive:           createdWs.Archive,
 		CreatedAt:         tsToTime(createdWs.CreatedAt),
 		UpdatedAt:         tsToTime(createdWs.UpdatedAt),
@@ -153,9 +214,11 @@ func (s *service) FindAll(ctx context.Context, currentUserID uuid.UUID, orgID *u
 		return nil, err
 	}
 
+	isSA := isCtxSuperAdmin(ctx)
 	res := make([]WorkspaceResponse, 0, len(rows))
 	for _, r := range rows {
 		roleStr := string(r.UserRole)
+		caps := middleware.ComputeScopeCapabilities(middleware.Role(roleStr), isSA)
 		var parentID *uuid.UUID
 		if r.ParentWorkspaceID.Valid {
 			id := uuid.UUID(r.ParentWorkspaceID.Bytes)
@@ -173,6 +236,8 @@ func (s *service) FindAll(ctx context.Context, currentUserID uuid.UUID, orgID *u
 			ParentWorkspaceID: parentID,
 			Path:              textToPtr(r.Path),
 			Role:              &roleStr,
+			CurrentUserRole:   &caps.Role,
+			Capabilities:      &caps,
 			Archive:           r.Archive,
 			CreatedAt:         tsToTime(r.CreatedAt),
 			UpdatedAt:         tsToTime(r.UpdatedAt),
@@ -182,7 +247,10 @@ func (s *service) FindAll(ctx context.Context, currentUserID uuid.UUID, orgID *u
 	return res, nil
 }
 
-func (s *service) FindArchived(ctx context.Context, orgID, _ uuid.UUID) ([]WorkspaceResponse, error) {
+func (s *service) FindArchived(ctx context.Context, orgID, currentUserID uuid.UUID) ([]WorkspaceResponse, error) {
+	if err := s.requireOrgAccess(ctx, orgID, currentUserID, middleware.RoleViewer); err != nil {
+		return nil, err
+	}
 	rows, err := s.repo.ListArchived(ctx, orgID)
 	if err != nil {
 		return nil, err
@@ -215,7 +283,7 @@ func (s *service) FindArchived(ctx context.Context, orgID, _ uuid.UUID) ([]Works
 	return res, nil
 }
 
-func (s *service) FindOne(ctx context.Context, id, _ uuid.UUID) (*WorkspaceResponse, error) {
+func (s *service) FindOne(ctx context.Context, id, currentUserID uuid.UUID) (*WorkspaceResponse, error) {
 	row, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -224,6 +292,13 @@ func (s *service) FindOne(ctx context.Context, id, _ uuid.UUID) (*WorkspaceRespo
 		return nil, apperror.NotFound("Workspace not found")
 	}
 
+	isSA := isCtxSuperAdmin(ctx)
+	role, rErr := s.resolveWorkspaceRole(ctx, row.ID, row.OrganizationID, row.OrganizationOwnerID, currentUserID, isSA)
+	if rErr != nil {
+		return nil, rErr
+	}
+	rolePtr, capsPtr := buildWorkspaceCapabilitiesPtr(role, isSA)
+
 	var parentID *uuid.UUID
 	if row.ParentWorkspaceID.Valid {
 		pID := uuid.UUID(row.ParentWorkspaceID.Bytes)
@@ -241,13 +316,16 @@ func (s *service) FindOne(ctx context.Context, id, _ uuid.UUID) (*WorkspaceRespo
 		OrganizationID:    row.OrganizationID,
 		ParentWorkspaceID: parentID,
 		Path:              textToPtr(row.Path),
+		Role:              rolePtr,
+		CurrentUserRole:   rolePtr,
+		Capabilities:      capsPtr,
 		Archive:           row.Archive,
 		CreatedAt:         tsToTime(row.CreatedAt),
 		UpdatedAt:         tsToTime(row.UpdatedAt),
 	}, nil
 }
 
-func (s *service) FindBySlug(ctx context.Context, orgID uuid.UUID, slug string, _ uuid.UUID) (*WorkspaceResponse, error) {
+func (s *service) FindBySlug(ctx context.Context, orgID uuid.UUID, slug string, currentUserID uuid.UUID) (*WorkspaceResponse, error) {
 	row, err := s.repo.GetByOrgAndSlug(ctx, orgID, slug)
 	if err != nil {
 		return nil, err
@@ -256,6 +334,13 @@ func (s *service) FindBySlug(ctx context.Context, orgID uuid.UUID, slug string, 
 		return nil, apperror.NotFound("Workspace not found")
 	}
 
+	isSA := isCtxSuperAdmin(ctx)
+	role, rErr := s.resolveWorkspaceRole(ctx, row.ID, row.OrganizationID, row.OrganizationOwnerID, currentUserID, isSA)
+	if rErr != nil {
+		return nil, rErr
+	}
+	rolePtr, capsPtr := buildWorkspaceCapabilitiesPtr(role, isSA)
+
 	var parentID *uuid.UUID
 	if row.ParentWorkspaceID.Valid {
 		pID := uuid.UUID(row.ParentWorkspaceID.Bytes)
@@ -273,13 +358,16 @@ func (s *service) FindBySlug(ctx context.Context, orgID uuid.UUID, slug string, 
 		OrganizationID:    row.OrganizationID,
 		ParentWorkspaceID: parentID,
 		Path:              textToPtr(row.Path),
+		Role:              rolePtr,
+		CurrentUserRole:   rolePtr,
+		Capabilities:      capsPtr,
 		Archive:           row.Archive,
 		CreatedAt:         tsToTime(row.CreatedAt),
 		UpdatedAt:         tsToTime(row.UpdatedAt),
 	}, nil
 }
 
-func (s *service) FindBySlugOnly(ctx context.Context, slug string, _ uuid.UUID) (*WorkspaceResponse, error) {
+func (s *service) FindBySlugOnly(ctx context.Context, slug string, currentUserID uuid.UUID) (*WorkspaceResponse, error) {
 	row, err := s.repo.GetBySlugOnly(ctx, slug)
 	if err != nil {
 		return nil, err
@@ -288,6 +376,13 @@ func (s *service) FindBySlugOnly(ctx context.Context, slug string, _ uuid.UUID) 
 		return nil, apperror.NotFound("Workspace not found")
 	}
 
+	isSA := isCtxSuperAdmin(ctx)
+	role, rErr := s.resolveWorkspaceRole(ctx, row.ID, row.OrganizationID, row.OrganizationOwnerID, currentUserID, isSA)
+	if rErr != nil {
+		return nil, rErr
+	}
+	rolePtr, capsPtr := buildWorkspaceCapabilitiesPtr(role, isSA)
+
 	var parentID *uuid.UUID
 	if row.ParentWorkspaceID.Valid {
 		pID := uuid.UUID(row.ParentWorkspaceID.Bytes)
@@ -305,6 +400,9 @@ func (s *service) FindBySlugOnly(ctx context.Context, slug string, _ uuid.UUID) 
 		OrganizationID:    row.OrganizationID,
 		ParentWorkspaceID: parentID,
 		Path:              textToPtr(row.Path),
+		Role:              rolePtr,
+		CurrentUserRole:   rolePtr,
+		Capabilities:      capsPtr,
 		Archive:           row.Archive,
 		CreatedAt:         tsToTime(row.CreatedAt),
 		UpdatedAt:         tsToTime(row.UpdatedAt),
@@ -318,6 +416,14 @@ func (s *service) Update(ctx context.Context, id uuid.UUID, req UpdateWorkspaceR
 	}
 	if existing == nil {
 		return nil, apperror.NotFound("Workspace not found")
+	}
+	isSA := isCtxSuperAdmin(ctx)
+	role, rErr := s.resolveWorkspaceRole(ctx, existing.ID, existing.OrganizationID, existing.OrganizationOwnerID, currentUserID, isSA)
+	if rErr != nil {
+		return nil, rErr
+	}
+	if middleware.RoleRank[role] < middleware.RoleRank[middleware.RoleManager] {
+		return nil, apperror.Forbidden("Insufficient role to update workspace settings")
 	}
 
 	var finalSlug string
@@ -382,6 +488,13 @@ func (s *service) Archive(ctx context.Context, id, currentUserID uuid.UUID) erro
 	if existing == nil {
 		return apperror.NotFound("Workspace not found")
 	}
+	role, rErr := s.resolveWorkspaceRole(ctx, existing.ID, existing.OrganizationID, existing.OrganizationOwnerID, currentUserID, isCtxSuperAdmin(ctx))
+	if rErr != nil {
+		return rErr
+	}
+	if middleware.RoleRank[role] < middleware.RoleRank[middleware.RoleManager] {
+		return apperror.Forbidden("Insufficient role to archive workspace")
+	}
 	if existing.Archive {
 		return apperror.Conflict("Workspace is already archived")
 	}
@@ -397,6 +510,13 @@ func (s *service) Unarchive(ctx context.Context, id, currentUserID uuid.UUID) er
 	if existing == nil {
 		return apperror.NotFound("Workspace not found")
 	}
+	role, rErr := s.resolveWorkspaceRole(ctx, existing.ID, existing.OrganizationID, existing.OrganizationOwnerID, currentUserID, isCtxSuperAdmin(ctx))
+	if rErr != nil {
+		return rErr
+	}
+	if middleware.RoleRank[role] < middleware.RoleRank[middleware.RoleManager] {
+		return apperror.Forbidden("Insufficient role to unarchive workspace")
+	}
 	if !existing.Archive {
 		return apperror.Conflict("Workspace is not archived")
 	}
@@ -404,7 +524,7 @@ func (s *service) Unarchive(ctx context.Context, id, currentUserID uuid.UUID) er
 	return s.repo.Unarchive(ctx, id, currentUserID)
 }
 
-func (s *service) Delete(ctx context.Context, id, _ uuid.UUID) error {
+func (s *service) Delete(ctx context.Context, id, currentUserID uuid.UUID) error {
 	existing, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		return err
@@ -412,11 +532,29 @@ func (s *service) Delete(ctx context.Context, id, _ uuid.UUID) error {
 	if existing == nil {
 		return apperror.NotFound("Workspace not found")
 	}
+	role, rErr := s.resolveWorkspaceRole(ctx, existing.ID, existing.OrganizationID, existing.OrganizationOwnerID, currentUserID, isCtxSuperAdmin(ctx))
+	if rErr != nil {
+		return rErr
+	}
+	if middleware.RoleRank[role] < middleware.RoleRank[middleware.RoleOwner] {
+		return apperror.Forbidden("Only workspace owners can delete a workspace")
+	}
 
 	return s.repo.Delete(ctx, id)
 }
 
-func (s *service) GetMembers(ctx context.Context, id, _ uuid.UUID) ([]WorkspaceMemberDTO, error) {
+func (s *service) GetMembers(ctx context.Context, id, currentUserID uuid.UUID) ([]WorkspaceMemberDTO, error) {
+	existing, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, apperror.NotFound("Workspace not found")
+	}
+	if _, rErr := s.resolveWorkspaceRole(ctx, existing.ID, existing.OrganizationID, existing.OrganizationOwnerID, currentUserID, isCtxSuperAdmin(ctx)); rErr != nil {
+		return nil, rErr
+	}
+
 	rows, err := s.repo.ListMembersDetails(ctx, id)
 	if err != nil {
 		return nil, err
@@ -440,7 +578,10 @@ func (s *service) GetMembers(ctx context.Context, id, _ uuid.UUID) ([]WorkspaceM
 	return res, nil
 }
 
-func (s *service) GetTree(ctx context.Context, orgID, _ uuid.UUID) ([]map[string]any, error) {
+func (s *service) GetTree(ctx context.Context, orgID, currentUserID uuid.UUID) ([]map[string]any, error) {
+	if err := s.requireOrgAccess(ctx, orgID, currentUserID, middleware.RoleViewer); err != nil {
+		return nil, err
+	}
 	rows, err := s.repo.ListTree(ctx, orgID)
 	if err != nil {
 		return nil, err
@@ -465,7 +606,7 @@ func (s *service) GetTree(ctx context.Context, orgID, _ uuid.UUID) ([]map[string
 	return res, nil
 }
 
-func (s *service) GetCharts(ctx context.Context, id, _ uuid.UUID) (*WorkspaceChartDataResponse, error) {
+func (s *service) GetCharts(ctx context.Context, id, currentUserID uuid.UUID) (*WorkspaceChartDataResponse, error) {
 	existing, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -473,6 +614,25 @@ func (s *service) GetCharts(ctx context.Context, id, _ uuid.UUID) (*WorkspaceCha
 	if existing == nil {
 		return nil, apperror.NotFound("Workspace not found")
 	}
+	if _, rErr := s.resolveWorkspaceRole(ctx, existing.ID, existing.OrganizationID, existing.OrganizationOwnerID, currentUserID, isCtxSuperAdmin(ctx)); rErr != nil {
+		return nil, rErr
+	}
 
 	return s.chartsService.GetChartData(ctx, id)
+}
+
+func (s *service) GetCapabilities(ctx context.Context, id, currentUserID uuid.UUID, isSuperAdmin bool) (*middleware.ScopeCapabilities, error) {
+	existing, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, apperror.NotFound("Workspace not found")
+	}
+	role, rErr := s.resolveWorkspaceRole(ctx, existing.ID, existing.OrganizationID, existing.OrganizationOwnerID, currentUserID, isSuperAdmin)
+	if rErr != nil {
+		return nil, rErr
+	}
+	caps := middleware.ComputeScopeCapabilities(role, isSuperAdmin)
+	return &caps, nil
 }

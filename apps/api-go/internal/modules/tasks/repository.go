@@ -756,7 +756,7 @@ func buildVisibilityClause(b *argBuilder, acc AccessContext, userID uuid.UUID) s
 		return ""
 	}
 	uRef := b.add(userID)
-	return fmt.Sprintf(`(p.visibility = 'PUBLIC' OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = %s)) OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = %s) OR EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = %s AND wm.role IN ('MANAGER','OWNER')))`, uRef, uRef, uRef)
+	return fmt.Sprintf(`((p.visibility = 'PUBLIC' AND (EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = %s) OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = w.organization_id AND om.user_id = %s) OR EXISTS(SELECT 1 FROM "organizations" o WHERE o.id = w.organization_id AND o.owner_id = %s))) OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = %s)) OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = %s) OR EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = %s AND wm.role IN ('MANAGER','OWNER')))`, uRef, uRef, uRef, uRef, uRef, uRef)
 }
 
 func sprintFilter(b *argBuilder, sprintID uuid.UUID) string {
@@ -1025,13 +1025,10 @@ func (r *pgRepository) GetProjectAccessByID(ctx context.Context, projectID, user
 	if visibility == sqlc.ProjectVisibilityINTERNAL && wsRole.Valid {
 		return AccessContext{IsElevated: false, Role: middleware.Role(wsRole.Role)}, nil
 	}
-	if visibility == sqlc.ProjectVisibilityPUBLIC {
+	if visibility == sqlc.ProjectVisibilityPUBLIC && (wsRole.Valid || orgRole.Valid) {
 		return AccessContext{IsElevated: false, Role: middleware.RoleViewer}, nil
 	}
-	if !wsRole.Valid && !orgRole.Valid {
-		return AccessContext{}, apperror.Forbidden("Not a member of this project")
-	}
-	return AccessContext{IsElevated: false, Role: middleware.RoleViewer}, nil
+	return AccessContext{}, apperror.Forbidden("Not a member of this project")
 }
 
 func (r *pgRepository) QueryColumnTasks(ctx context.Context, projectID, statusID uuid.UUID, sprintID *uuid.UUID, includeSubtasks, restrictedToUser bool, userID uuid.UUID, limit, offset int) ([]uuid.UUID, int64, error) {

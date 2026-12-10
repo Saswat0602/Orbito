@@ -251,6 +251,21 @@ func TestSprintsService_LifecycleAndRBAC(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "COMPLETED", completed.Status)
 	assert.Equal(t, 1, emitter.completed)
+
+	// Cross-tenant outsider cannot read sprints of PUBLIC or PRIVATE projects
+	outsiderID := uuid.New()
+	pubProjID := uuid.New()
+	repo.projByID[pubProjID] = &sqlc.GetProjectAccessInfoForSprintRow{
+		ID:             pubProjID,
+		Name:           "Public Project",
+		Slug:           "public-project",
+		Visibility:     sqlc.ProjectVisibilityPUBLIC,
+		OrganizationID: orgID,
+		OrgOwnerID:     ownerID,
+	}
+	_, err = svc.FindAll(ctx, &pubProjID, nil, outsiderID, false)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Not a member")
 }
 
 func TestSprintsHandler_Validation(t *testing.T) {

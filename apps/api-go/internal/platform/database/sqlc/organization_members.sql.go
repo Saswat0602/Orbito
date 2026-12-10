@@ -186,6 +186,42 @@ func (q *Queries) GetOrganizationMemberByUserAndOrg(ctx context.Context, arg Get
 	return i, err
 }
 
+const getOrganizationMetaByID = `-- name: GetOrganizationMetaByID :one
+SELECT id, owner_id, archive FROM "organizations"
+WHERE id = $1
+`
+
+type GetOrganizationMetaByIDRow struct {
+	ID      uuid.UUID `json:"id"`
+	OwnerID uuid.UUID `json:"owner_id"`
+	Archive bool      `json:"archive"`
+}
+
+func (q *Queries) GetOrganizationMetaByID(ctx context.Context, id uuid.UUID) (GetOrganizationMetaByIDRow, error) {
+	row := q.db.QueryRow(ctx, getOrganizationMetaByID, id)
+	var i GetOrganizationMetaByIDRow
+	err := row.Scan(&i.ID, &i.OwnerID, &i.Archive)
+	return i, err
+}
+
+const getOrganizationMetaBySlug = `-- name: GetOrganizationMetaBySlug :one
+SELECT id, owner_id, archive FROM "organizations"
+WHERE slug = $1
+`
+
+type GetOrganizationMetaBySlugRow struct {
+	ID      uuid.UUID `json:"id"`
+	OwnerID uuid.UUID `json:"owner_id"`
+	Archive bool      `json:"archive"`
+}
+
+func (q *Queries) GetOrganizationMetaBySlug(ctx context.Context, slug string) (GetOrganizationMetaBySlugRow, error) {
+	row := q.db.QueryRow(ctx, getOrganizationMetaBySlug, slug)
+	var i GetOrganizationMetaBySlugRow
+	err := row.Scan(&i.ID, &i.OwnerID, &i.Archive)
+	return i, err
+}
+
 const listOrganizationMembers = `-- name: ListOrganizationMembers :many
 SELECT om.id, om.role, om.joined_at, om.user_id, om.organization_id, om.is_default, om.created_at, om.updated_at,
        u.id AS user_user_id, u.email AS user_email, u.first_name AS user_first_name, u.last_name AS user_last_name, u.avatar AS user_avatar, u.status AS user_status,

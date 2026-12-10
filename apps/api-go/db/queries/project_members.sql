@@ -86,3 +86,13 @@ SELECT role, count(*) AS count
 FROM project_members
 WHERE project_id = $1
 GROUP BY role;
+
+-- name: CheckUserInProjectOrg :one
+SELECT EXISTS(SELECT 1 FROM "organization_members" WHERE user_id = $1 AND organization_id = $2)
+    OR EXISTS(SELECT 1 FROM "organizations" WHERE id = $2 AND owner_id = $1);
+
+-- name: GetWorkspaceTenantForProjectMembers :one
+SELECT w.id, w.organization_id, o.owner_id AS organization_owner_id, w.archive, o.archive AS org_archive
+FROM "workspaces" w
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE w.id = $1;

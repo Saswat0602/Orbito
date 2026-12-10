@@ -557,7 +557,7 @@ func TestInvitationsService(t *testing.T) {
 		invResp := cRes.(*InvitationResponse)
 		oldToken := invResp.Token
 
-		rRes, err := svc.ResendInvitation(ctx, invResp.ID, inviterID)
+		rRes, err := svc.ResendInvitation(ctx, invResp.ID, inviterID, false)
 		require.NoError(t, err)
 		assert.NotEqual(t, oldToken, rRes.Invitation.Token)
 		assert.True(t, rRes.EmailSent)
@@ -573,7 +573,11 @@ func TestInvitationsService(t *testing.T) {
 		require.NoError(t, err)
 		invResp := cRes.(*InvitationResponse)
 
-		delRes, err := svc.DeleteInvitation(ctx, invResp.ID)
+		outsiderSvc := NewService(repo, &mockRBACResolver{}, mockEmail, "http://localhost:3001")
+		_, err = outsiderSvc.GetEntityInvitations(ctx, "organization", orgID, uuid.New(), false)
+		require.Error(t, err)
+
+		delRes, err := svc.DeleteInvitation(ctx, invResp.ID, inviterID, false)
 		require.NoError(t, err)
 		assert.Equal(t, "Invitation deleted successfully", delRes.Message)
 		assert.Nil(t, repo.invitations[invResp.ID])

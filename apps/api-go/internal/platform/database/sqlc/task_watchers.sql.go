@@ -14,25 +14,46 @@ import (
 
 const checkCallerTaskMembership = `-- name: CheckCallerTaskMembership :one
 SELECT
-    EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = $1 AND pm.user_id = $3) AS is_pm,
-    EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = $2 AND wm.user_id = $3) AS is_wm
+    EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = $1 AND pm.user_id = $4) AS is_pm,
+    EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = $2 AND wm.user_id = $4) AS is_wm,
+    EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = $3 AND om.user_id = $4) AS is_om,
+    EXISTS(SELECT 1 FROM "organizations" o WHERE o.id = $3 AND o.owner_id = $4) AS is_org_owner,
+    (SELECT pm.role FROM "project_members" pm WHERE pm.project_id = $1 AND pm.user_id = $4 LIMIT 1) AS project_role,
+    (SELECT wm.role FROM "workspace_members" wm WHERE wm.workspace_id = $2 AND wm.user_id = $4 LIMIT 1) AS ws_role
 `
 
 type CheckCallerTaskMembershipParams struct {
-	ProjectID   uuid.UUID `json:"project_id"`
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	UserID      uuid.UUID `json:"user_id"`
+	ProjectID      uuid.UUID `json:"project_id"`
+	WorkspaceID    uuid.UUID `json:"workspace_id"`
+	OrganizationID uuid.UUID `json:"organization_id"`
+	UserID         uuid.UUID `json:"user_id"`
 }
 
 type CheckCallerTaskMembershipRow struct {
-	IsPm bool `json:"is_pm"`
-	IsWm bool `json:"is_wm"`
+	IsPm        bool `json:"is_pm"`
+	IsWm        bool `json:"is_wm"`
+	IsOm        bool `json:"is_om"`
+	IsOrgOwner  bool `json:"is_org_owner"`
+	ProjectRole Role `json:"project_role"`
+	WsRole      Role `json:"ws_role"`
 }
 
 func (q *Queries) CheckCallerTaskMembership(ctx context.Context, arg CheckCallerTaskMembershipParams) (CheckCallerTaskMembershipRow, error) {
-	row := q.db.QueryRow(ctx, checkCallerTaskMembership, arg.ProjectID, arg.WorkspaceID, arg.UserID)
+	row := q.db.QueryRow(ctx, checkCallerTaskMembership,
+		arg.ProjectID,
+		arg.WorkspaceID,
+		arg.OrganizationID,
+		arg.UserID,
+	)
 	var i CheckCallerTaskMembershipRow
-	err := row.Scan(&i.IsPm, &i.IsWm)
+	err := row.Scan(
+		&i.IsPm,
+		&i.IsWm,
+		&i.IsOm,
+		&i.IsOrgOwner,
+		&i.ProjectRole,
+		&i.WsRole,
+	)
 	return i, err
 }
 

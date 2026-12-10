@@ -518,4 +518,44 @@ func TestProjectsService(t *testing.T) {
 		require.NoError(t, err)
 		assert.Nil(t, repo.projects[targetID])
 	})
+
+	t.Run("Denies Viewer mutations and cross-tenant reads", func(t *testing.T) {
+		projID := uuid.New()
+		foreignOrgID := uuid.New()
+		foreignWsID := uuid.New()
+		foreignOwner := uuid.New()
+		repo.projects[projID] = &sqlc.Project{
+			ID:          projID,
+			Name:        "Secret Project",
+			Slug:        "secret-project",
+			Visibility:  sqlc.ProjectVisibilityPRIVATE,
+			WorkspaceID: foreignWsID,
+			Status:      sqlc.ProjectStatusACTIVE,
+			Priority:    sqlc.ProjectPriorityMEDIUM,
+		}
+		repo.workspaces[foreignWsID] = &sqlc.GetWorkspaceByIDRow{
+			ID:                  foreignWsID,
+			OrganizationID:      foreignOrgID,
+			OrganizationOwnerID: foreignOwner,
+		}
+
+		viewerID := uuid.New()
+		viewerSvc := NewService(repo, &mockRBACResolver{projectRole: middleware.RoleViewer, workspaceRole: middleware.RoleViewer})
+		err := viewerSvc.Archive(ctx, projID, viewerID, false)
+		require.Error(t, err)
+		var appErr *apperror.AppError
+		require.ErrorAs(t, err, &appErr)
+		assert.Equal(t, 403, appErr.StatusCode)
+
+		outsiderSvc := NewService(repo, &mockRBACResolver{})
+		_, err = outsiderSvc.FindOne(ctx, projID, viewerID, false)
+		require.Error(t, err)
+		require.ErrorAs(t, err, &appErr)
+		assert.Equal(t, 403, appErr.StatusCode)
+
+		_, err = outsiderSvc.GetStats(ctx, projID, viewerID, false)
+		require.Error(t, err)
+		require.ErrorAs(t, err, &appErr)
+		assert.Equal(t, 403, appErr.StatusCode)
+	})
 }

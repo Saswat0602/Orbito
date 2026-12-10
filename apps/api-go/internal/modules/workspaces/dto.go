@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/orbito/api-go/internal/middleware"
 )
 
 // CreateWorkspaceRequest contains payload for workspace creation.
@@ -41,9 +42,11 @@ type WorkspaceResponse struct {
 	Settings          json.RawMessage `json:"settings,omitempty"`
 	OrganizationID    uuid.UUID       `json:"organizationId"`
 	ParentWorkspaceID *uuid.UUID      `json:"parentWorkspaceId,omitempty"`
-	Path              *string         `json:"path,omitempty"`
-	Role              *string         `json:"role,omitempty"`
-	Archive           bool            `json:"archive"`
+	Path              *string                       `json:"path,omitempty"`
+	Role              *string                       `json:"role,omitempty"`
+	CurrentUserRole   *string                       `json:"currentUserRole,omitempty"`
+	Capabilities      *middleware.ScopeCapabilities `json:"capabilities,omitempty"`
+	Archive           bool                          `json:"archive"`
 	CreatedAt         time.Time       `json:"createdAt"`
 	UpdatedAt         time.Time       `json:"updatedAt"`
 }

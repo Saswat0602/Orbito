@@ -10,12 +10,40 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/modules/workspaces"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/shared/ctxhelper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 )
+
+type mockRBACResolver struct {
+	orgRole middleware.Role
+	wsRole  middleware.Role
+}
+
+func (m *mockRBACResolver) GetOrgMemberRole(_ context.Context, _, _ uuid.UUID) (middleware.Role, error) {
+	return m.orgRole, nil
+}
+func (m *mockRBACResolver) GetOrgIDBySlug(_ context.Context, _ string) (uuid.UUID, error) {
+	return uuid.Nil, nil
+}
+func (m *mockRBACResolver) GetWorkspaceMemberRole(_ context.Context, _, _ uuid.UUID) (middleware.Role, error) {
+	return m.wsRole, nil
+}
+func (m *mockRBACResolver) GetWorkspaceIDBySlug(_ context.Context, _ string) (uuid.UUID, error) {
+	return uuid.Nil, nil
+}
+func (m *mockRBACResolver) GetProjectMemberRole(_ context.Context, _, _ uuid.UUID) (middleware.Role, error) {
+	return "", nil
+}
+func (m *mockRBACResolver) GetProjectScopeInfo(_ context.Context, _ uuid.UUID) (*middleware.ProjectScopeInfo, error) {
+	return nil, nil
+}
+func (m *mockRBACResolver) GetProjectScopeInfoBySlug(_ context.Context, _ string) (*middleware.ProjectScopeInfo, error) {
+	return nil, nil
+}
 
 type MockRepo struct {
 	mock.Mock
@@ -151,7 +179,7 @@ func (m *MockRepo) WithTx(ctx context.Context, fn func(repo workspaces.Repositor
 func TestWorkspacesService_Create(t *testing.T) {
 	mockRepo := new(MockRepo)
 	chartsSvc := workspaces.NewChartsService(mockRepo)
-	svc := workspaces.NewService(mockRepo, chartsSvc)
+	svc := workspaces.NewService(mockRepo, chartsSvc, &mockRBACResolver{orgRole: middleware.RoleMember, wsRole: middleware.RoleOwner})
 
 	userID := uuid.New()
 	orgID := uuid.New()
@@ -195,7 +223,7 @@ func TestWorkspacesService_Create(t *testing.T) {
 func TestWorkspacesService_ChartsAndMetrics(t *testing.T) {
 	mockRepo := new(MockRepo)
 	chartsSvc := workspaces.NewChartsService(mockRepo)
-	svc := workspaces.NewService(mockRepo, chartsSvc)
+	svc := workspaces.NewService(mockRepo, chartsSvc, &mockRBACResolver{orgRole: middleware.RoleMember, wsRole: middleware.RoleViewer})
 
 	wsID := uuid.New()
 	userID := uuid.New()
@@ -266,7 +294,7 @@ func TestWorkspacesService_ActiveAndArchived(t *testing.T) {
 func TestWorkspacesHandler_HTTP(t *testing.T) {
 	mockRepo := new(MockRepo)
 	chartsSvc := workspaces.NewChartsService(mockRepo)
-	svc := workspaces.NewService(mockRepo, chartsSvc)
+	svc := workspaces.NewService(mockRepo, chartsSvc, &mockRBACResolver{orgRole: middleware.RoleMember, wsRole: middleware.RoleOwner})
 	handler := workspaces.NewHandler(svc)
 
 	userID := uuid.New()
@@ -301,5 +329,32 @@ func TestWorkspacesHandler_HTTP(t *testing.T) {
 		router.ServeHTTP(rec, req)
 		assert.Equal(t, http.StatusCreated, rec.Code)
 		assert.Contains(t, rec.Body.String(), `"slug":"product-dev"`)
+	})
+
+	t.Run("Viewer cannot archive workspace and non-member cannot view slug", func(t *testing.T) {
+		viewerRepo := new(MockRepo)
+		viewerSvc := workspaces.NewService(viewerRepo, workspaces.NewChartsService(viewerRepo), &mockRBACResolver{wsRole: middleware.RoleViewer})
+		wsID := uuid.New()
+		viewerID := uuid.New()
+		viewerRepo.On("GetByID", mock.Anything, wsID).Return(&sqlc.GetWorkspaceByIDRow{
+			ID:                  wsID,
+			OrganizationID:      orgID,
+			OrganizationOwnerID: uuid.New(),
+		}, nil).Once()
+
+		err := viewerSvc.Archive(context.Background(), wsID, viewerID)
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "Insufficient role")
+
+		outsiderSvc := workspaces.NewService(viewerRepo, workspaces.NewChartsService(viewerRepo), &mockRBACResolver{})
+		viewerRepo.On("GetBySlugOnly", mock.Anything, "secret-ws").Return(&sqlc.GetWorkspaceBySlugOnlyRow{
+			ID:                  wsID,
+			OrganizationID:      orgID,
+			OrganizationOwnerID: uuid.New(),
+		}, nil).Once()
+
+		_, err = outsiderSvc.FindBySlugOnly(context.Background(), "secret-ws", viewerID)
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "not a member")
 	})
 }

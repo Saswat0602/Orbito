@@ -8,8 +8,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/shared/apperror"
+	"github.com/orbito/api-go/internal/shared/ctxhelper"
 )
 
 // Service defines business operations for Gantt visualization and resource allocation.
@@ -20,12 +22,40 @@ type Service interface {
 }
 
 type service struct {
-	repo Repository
+	repo         Repository
+	rbacResolver middleware.RBACResolver
 }
 
 // NewService constructs a gantt service.
-func NewService(repo Repository) Service {
-	return &service{repo: repo}
+func NewService(repo Repository, rbacResolver ...middleware.RBACResolver) Service {
+	var resolver middleware.RBACResolver
+	if len(rbacResolver) > 0 {
+		resolver = rbacResolver[0]
+	}
+	return &service{repo: repo, rbacResolver: resolver}
+}
+
+func (s *service) assertProjectReadAccess(ctx context.Context, projectID uuid.UUID) error {
+	if s.rbacResolver == nil {
+		return nil
+	}
+	isSuperAdmin := ctxhelper.GetUserRole(ctx) == string(middleware.RoleSuperAdmin)
+	if isSuperAdmin {
+		return nil
+	}
+	userID, err := uuid.Parse(ctxhelper.GetUserID(ctx))
+	if err != nil {
+		return apperror.Unauthorized("Unauthenticated")
+	}
+	info, err := s.rbacResolver.GetProjectScopeInfo(ctx, projectID)
+	if err != nil || info == nil {
+		return apperror.Forbidden("You do not have access to this project")
+	}
+	role := middleware.ResolveEffectiveProjectRole(ctx, s.rbacResolver, projectID, info.WorkspaceID, info.OrganizationID, uuid.Nil, info.Visibility, userID, false)
+	if role == "" {
+		return apperror.Forbidden("You do not have access to this project")
+	}
+	return nil
 }
 
 var statusProgressMap = map[string]int{
@@ -202,6 +232,9 @@ func (s *service) buildTaskItems(
 }
 
 func (s *service) GetProjectGanttData(ctx context.Context, projectID uuid.UUID) (*ChartData, error) {
+	if err := s.assertProjectReadAccess(ctx, projectID); err != nil {
+		return nil, err
+	}
 	project, err := s.repo.GetProjectBasic(ctx, projectID)
 	if err != nil {
 		return nil, apperror.Internal("Failed to fetch project")
@@ -302,6 +335,9 @@ func (s *service) GetSprintGanttData(ctx context.Context, sprintID uuid.UUID) (*
 	if sprint == nil {
 		return nil, apperror.NotFound("Sprint not found")
 	}
+	if authErr := s.assertProjectReadAccess(ctx, sprint.ProjectID); authErr != nil {
+		return nil, authErr
+	}
 
 	rawTasks, err := s.repo.ListSprintTasks(ctx, sprintID)
 	if err != nil {
@@ -349,6 +385,9 @@ func (s *service) GetSprintGanttData(ctx context.Context, sprintID uuid.UUID) (*
 }
 
 func (s *service) GetResourceAllocation(ctx context.Context, projectID uuid.UUID) ([]ResourceAllocation, error) {
+	if err := s.assertProjectReadAccess(ctx, projectID); err != nil {
+		return nil, err
+	}
 	tasks, err := s.repo.ListResourceTasks(ctx, projectID)
 	if err != nil {
 		return nil, apperror.Internal("Failed to fetch resource allocation tasks")

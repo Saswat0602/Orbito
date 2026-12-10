@@ -29,8 +29,12 @@ WHERE u.id = sqlc.arg(user_id)::uuid;
 
 -- name: CheckCallerTaskMembership :one
 SELECT
-    EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = $1 AND pm.user_id = $3) AS is_pm,
-    EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = $2 AND wm.user_id = $3) AS is_wm;
+    EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = $1 AND pm.user_id = $4) AS is_pm,
+    EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = $2 AND wm.user_id = $4) AS is_wm,
+    EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = $3 AND om.user_id = $4) AS is_om,
+    EXISTS(SELECT 1 FROM "organizations" o WHERE o.id = $3 AND o.owner_id = $4) AS is_org_owner,
+    (SELECT pm.role FROM "project_members" pm WHERE pm.project_id = $1 AND pm.user_id = $4 LIMIT 1) AS project_role,
+    (SELECT wm.role FROM "workspace_members" wm WHERE wm.workspace_id = $2 AND wm.user_id = $4 LIMIT 1) AS ws_role;
 
 -- name: CreateTaskWatcherRecord :one
 INSERT INTO "task_watchers" (id, task_id, user_id, created_at, updated_at)

@@ -17,13 +17,24 @@ SELECT
     t.id AS task_id,
     t.title AS task_title,
     t.slug AS task_slug,
+    t.is_archived,
     p.id AS project_id,
     p.visibility,
     p.workspace_id,
-    EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $2) AS is_pm,
-    EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = $2) AS is_wm
+    p.archive AS project_archived,
+    w.archive AS workspace_archived,
+    o.archive AS org_archived,
+    o.owner_id AS org_owner_id,
+    pm.role AS project_role,
+    wm.role AS ws_role,
+    om.role AS org_role
 FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+LEFT JOIN "project_members" pm ON pm.project_id = p.id AND pm.user_id = $2
+LEFT JOIN "workspace_members" wm ON wm.workspace_id = p.workspace_id AND wm.user_id = $2
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = $2
 WHERE t.id = $1
 `
 
@@ -33,14 +44,20 @@ type CheckTimeEntryTaskProjectAccessParams struct {
 }
 
 type CheckTimeEntryTaskProjectAccessRow struct {
-	TaskID      uuid.UUID         `json:"task_id"`
-	TaskTitle   string            `json:"task_title"`
-	TaskSlug    string            `json:"task_slug"`
-	ProjectID   uuid.UUID         `json:"project_id"`
-	Visibility  ProjectVisibility `json:"visibility"`
-	WorkspaceID uuid.UUID         `json:"workspace_id"`
-	IsPm        bool              `json:"is_pm"`
-	IsWm        bool              `json:"is_wm"`
+	TaskID            uuid.UUID         `json:"task_id"`
+	TaskTitle         string            `json:"task_title"`
+	TaskSlug          string            `json:"task_slug"`
+	IsArchived        bool              `json:"is_archived"`
+	ProjectID         uuid.UUID         `json:"project_id"`
+	Visibility        ProjectVisibility `json:"visibility"`
+	WorkspaceID       uuid.UUID         `json:"workspace_id"`
+	ProjectArchived   bool              `json:"project_archived"`
+	WorkspaceArchived bool              `json:"workspace_archived"`
+	OrgArchived       bool              `json:"org_archived"`
+	OrgOwnerID        uuid.UUID         `json:"org_owner_id"`
+	ProjectRole       NullRole          `json:"project_role"`
+	WsRole            NullRole          `json:"ws_role"`
+	OrgRole           NullRole          `json:"org_role"`
 }
 
 func (q *Queries) CheckTimeEntryTaskProjectAccess(ctx context.Context, arg CheckTimeEntryTaskProjectAccessParams) (CheckTimeEntryTaskProjectAccessRow, error) {
@@ -50,11 +67,17 @@ func (q *Queries) CheckTimeEntryTaskProjectAccess(ctx context.Context, arg Check
 		&i.TaskID,
 		&i.TaskTitle,
 		&i.TaskSlug,
+		&i.IsArchived,
 		&i.ProjectID,
 		&i.Visibility,
 		&i.WorkspaceID,
-		&i.IsPm,
-		&i.IsWm,
+		&i.ProjectArchived,
+		&i.WorkspaceArchived,
+		&i.OrgArchived,
+		&i.OrgOwnerID,
+		&i.ProjectRole,
+		&i.WsRole,
+		&i.OrgRole,
 	)
 	return i, err
 }

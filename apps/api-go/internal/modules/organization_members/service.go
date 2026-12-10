@@ -46,7 +46,41 @@ func tsToTime(t pgtype.Timestamp) time.Time {
 	return t.Time
 }
 
+func validateTenantRole(role sqlc.Role) error {
+	switch role {
+	case sqlc.RoleOWNER, sqlc.RoleMANAGER, sqlc.RoleMEMBER, sqlc.RoleVIEWER:
+		return nil
+	default:
+		return apperror.BadRequest("Invalid organization member role")
+	}
+}
+
+func (s *service) requireOrgAccess(ctx context.Context, orgID, currentUserID uuid.UUID) error {
+	globalRole, _ := s.repo.GetUserGlobalRole(ctx, currentUserID)
+	if globalRole == sqlc.RoleSUPERADMIN {
+		return nil
+	}
+	requester, err := s.repo.GetByUserAndOrg(ctx, currentUserID, orgID)
+	if err != nil {
+		return err
+	}
+	if requester != nil {
+		return nil
+	}
+	meta, mErr := s.repo.GetOrganizationMetaByID(ctx, orgID)
+	if mErr != nil {
+		return mErr
+	}
+	if meta != nil && meta.OwnerID == currentUserID {
+		return nil
+	}
+	return apperror.Forbidden("You are not a member of this organization")
+}
+
 func (s *service) AddMember(ctx context.Context, req AddMemberRequest, currentUserID uuid.UUID) (*OrganizationMemberResponse, error) {
+	if err := validateTenantRole(req.Role); err != nil {
+		return nil, err
+	}
 	existing, err := s.repo.GetByUserAndOrg(ctx, req.UserID, req.OrganizationID)
 	if err != nil {
 		return nil, err
@@ -85,9 +119,12 @@ func (s *service) AddMember(ctx context.Context, req AddMemberRequest, currentUs
 	return s.FindOne(ctx, m.ID, currentUserID)
 }
 
-func (s *service) FindAll(ctx context.Context, orgID *uuid.UUID, search string, _ uuid.UUID) ([]OrganizationMemberResponse, error) {
+func (s *service) FindAll(ctx context.Context, orgID *uuid.UUID, search string, currentUserID uuid.UUID) ([]OrganizationMemberResponse, error) {
 	if orgID == nil || *orgID == uuid.Nil {
 		return []OrganizationMemberResponse{}, nil
+	}
+	if err := s.requireOrgAccess(ctx, *orgID, currentUserID); err != nil {
+		return nil, err
 	}
 
 	rows, err := s.repo.List(ctx, *orgID, search)
@@ -126,7 +163,18 @@ func (s *service) FindAll(ctx context.Context, orgID *uuid.UUID, search string, 
 	return res, nil
 }
 
-func (s *service) FindAllBySlug(ctx context.Context, slug string, page, limit int, search string, _ uuid.UUID) (*PaginatedMembersResponse, error) {
+func (s *service) FindAllBySlug(ctx context.Context, slug string, page, limit int, search string, currentUserID uuid.UUID) (*PaginatedMembersResponse, error) {
+	orgMeta, err := s.repo.GetOrganizationMetaBySlug(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if orgMeta == nil || orgMeta.Archive {
+		return nil, apperror.NotFound("Organization not found")
+	}
+	if err := s.requireOrgAccess(ctx, orgMeta.ID, currentUserID); err != nil {
+		return nil, err
+	}
+
 	var p int32 = 1
 	if page > 1 && page <= 1000000 {
 		p = int32(page)
@@ -175,23 +223,26 @@ func (s *service) FindAllBySlug(ctx context.Context, slug string, page, limit in
 		})
 	}
 
-	totalPages := int((total + int64(limit) - 1) / int64(limit))
+	totalPages := int((total + int64(l) - 1) / int64(l))
 	return &PaginatedMembersResponse{
 		Items:      items,
 		TotalItems: total,
-		Page:       page,
-		Limit:      limit,
+		Page:       int(p),
+		Limit:      int(l),
 		TotalPages: totalPages,
 	}, nil
 }
 
-func (s *service) FindOne(ctx context.Context, id, _ uuid.UUID) (*OrganizationMemberResponse, error) {
+func (s *service) FindOne(ctx context.Context, id, currentUserID uuid.UUID) (*OrganizationMemberResponse, error) {
 	r, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	if r == nil {
 		return nil, apperror.NotFound("Organization member not found")
+	}
+	if err := s.requireOrgAccess(ctx, r.OrganizationID, currentUserID); err != nil {
+		return nil, err
 	}
 
 	return &OrganizationMemberResponse{
@@ -220,7 +271,10 @@ func (s *service) FindOne(ctx context.Context, id, _ uuid.UUID) (*OrganizationMe
 	}, nil
 }
 
-func (s *service) FindByUserAndOrg(ctx context.Context, userID, orgID, _ uuid.UUID) (*OrganizationMemberResponse, error) {
+func (s *service) FindByUserAndOrg(ctx context.Context, userID, orgID, currentUserID uuid.UUID) (*OrganizationMemberResponse, error) {
+	if err := s.requireOrgAccess(ctx, orgID, currentUserID); err != nil {
+		return nil, err
+	}
 	r, err := s.repo.GetByUserAndOrg(ctx, userID, orgID)
 	if err != nil {
 		return nil, err
@@ -256,6 +310,9 @@ func (s *service) FindByUserAndOrg(ctx context.Context, userID, orgID, _ uuid.UU
 }
 
 func (s *service) UpdateRole(ctx context.Context, id uuid.UUID, newRole sqlc.Role, currentUserID uuid.UUID) (*OrganizationMemberResponse, error) {
+	if err := validateTenantRole(newRole); err != nil {
+		return nil, err
+	}
 	member, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -278,8 +335,8 @@ func (s *service) UpdateRole(ctx context.Context, id uuid.UUID, newRole sqlc.Rol
 			return nil, apperror.Forbidden("Only organization owners and admins can update member roles")
 		}
 
-		if newRole == sqlc.RoleOWNER && !isOwner && requester.Role != sqlc.RoleOWNER {
-			return nil, apperror.Forbidden("Only organization owners can assign the OWNER role")
+		if (newRole == sqlc.RoleOWNER || member.Role == sqlc.RoleOWNER) && !isOwner && requester.Role != sqlc.RoleOWNER {
+			return nil, apperror.Forbidden("Only organization owners can modify OWNER roles")
 		}
 	}
 
@@ -321,6 +378,9 @@ func (s *service) Remove(ctx context.Context, id, currentUserID uuid.UUID) error
 
 		if !isSelf && !isOwner && !isAdmin {
 			return apperror.Forbidden("You can only remove yourself or you must be an admin/owner")
+		}
+		if !isSelf && member.Role == sqlc.RoleOWNER && !isOwner && requester.Role != sqlc.RoleOWNER {
+			return apperror.Forbidden("Only organization owners can remove an OWNER")
 		}
 	}
 

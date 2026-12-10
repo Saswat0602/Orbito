@@ -222,6 +222,88 @@ func (q *Queries) GetActiveTaskStatusFullByID(ctx context.Context, id uuid.UUID)
 	return i, err
 }
 
+const getOrgAuthForStatusQuery = `-- name: GetOrgAuthForStatusQuery :one
+SELECT o.id, o.owner_id, om.role AS member_role
+FROM "organizations" o
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = $2
+WHERE o.id = $1
+`
+
+type GetOrgAuthForStatusQueryParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+type GetOrgAuthForStatusQueryRow struct {
+	ID         uuid.UUID `json:"id"`
+	OwnerID    uuid.UUID `json:"owner_id"`
+	MemberRole NullRole  `json:"member_role"`
+}
+
+func (q *Queries) GetOrgAuthForStatusQuery(ctx context.Context, arg GetOrgAuthForStatusQueryParams) (GetOrgAuthForStatusQueryRow, error) {
+	row := q.db.QueryRow(ctx, getOrgAuthForStatusQuery, arg.ID, arg.UserID)
+	var i GetOrgAuthForStatusQueryRow
+	err := row.Scan(&i.ID, &i.OwnerID, &i.MemberRole)
+	return i, err
+}
+
+const getProjectAccessForStatuses = `-- name: GetProjectAccessForStatuses :one
+SELECT
+    p.id AS project_id,
+    p.workflow_id,
+    p.visibility,
+    p.archive AS project_archived,
+    w.archive AS workspace_archived,
+    o.archive AS org_archived,
+    o.owner_id AS org_owner_id,
+    pm.role AS project_role,
+    wm.role AS ws_role,
+    om.role AS org_role
+FROM "projects" p
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+LEFT JOIN "project_members" pm ON pm.project_id = p.id AND pm.user_id = $2
+LEFT JOIN "workspace_members" wm ON wm.workspace_id = p.workspace_id AND wm.user_id = $2
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = $2
+WHERE p.id = $1
+`
+
+type GetProjectAccessForStatusesParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+type GetProjectAccessForStatusesRow struct {
+	ProjectID         uuid.UUID         `json:"project_id"`
+	WorkflowID        uuid.UUID         `json:"workflow_id"`
+	Visibility        ProjectVisibility `json:"visibility"`
+	ProjectArchived   bool              `json:"project_archived"`
+	WorkspaceArchived bool              `json:"workspace_archived"`
+	OrgArchived       bool              `json:"org_archived"`
+	OrgOwnerID        uuid.UUID         `json:"org_owner_id"`
+	ProjectRole       NullRole          `json:"project_role"`
+	WsRole            NullRole          `json:"ws_role"`
+	OrgRole           NullRole          `json:"org_role"`
+}
+
+func (q *Queries) GetProjectAccessForStatuses(ctx context.Context, arg GetProjectAccessForStatusesParams) (GetProjectAccessForStatusesRow, error) {
+	row := q.db.QueryRow(ctx, getProjectAccessForStatuses, arg.ID, arg.UserID)
+	var i GetProjectAccessForStatusesRow
+	err := row.Scan(
+		&i.ProjectID,
+		&i.WorkflowID,
+		&i.Visibility,
+		&i.ProjectArchived,
+		&i.WorkspaceArchived,
+		&i.OrgArchived,
+		&i.OrgOwnerID,
+		&i.ProjectRole,
+		&i.WsRole,
+		&i.OrgRole,
+	)
+	return i, err
+}
+
 const getProjectWorkflowForStatusCreate = `-- name: GetProjectWorkflowForStatusCreate :one
 SELECT p.id AS project_id, p.workflow_id
 FROM "projects" p
