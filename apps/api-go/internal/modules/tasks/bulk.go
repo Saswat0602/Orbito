@@ -3,7 +3,6 @@ package tasks
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -267,11 +266,6 @@ func (s *service) BulkUpdateTasksStatus(ctx context.Context, req BulkUpdateTasks
 			ProjectID:   taskRow.ProjectID,
 			StatusID:    pgtype.UUID{Bytes: appliedStatus.ID, Valid: true},
 			UpdatedByID: pgtype.UUID{Bytes: userID, Valid: true},
-		}
-		if appliedStatus.Category == sqlc.StatusCategoryDONE {
-			params.CompletedAt = pgtype.Timestamp{Time: time.Now().UTC(), Valid: true}
-		} else {
-			params.ClearCompletedAt = true
 		}
 		if uErr := s.repo.UpdateTaskTx(ctx, params, nil, nil); uErr != nil {
 			failed = append(failed, FailedTaskItem{ID: tid.String(), Reason: uErr.Error()})

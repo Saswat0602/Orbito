@@ -228,7 +228,6 @@ func (s *service) parseCreateInput(ctx context.Context, req CreateTaskRequest, u
 		RemainingEstimate: re,
 		CustomFields:      customBytes,
 		ProjectID:         projectID,
-		WorkflowID:        meta.WorkflowID,
 		WorkspaceID:       meta.WorkspaceID,
 		OrganizationID:    meta.OrganizationID,
 		StatusID:          statusPtr,
@@ -551,18 +550,16 @@ func (s *service) Update(ctx context.Context, idOrSlug string, req UpdateTaskReq
 		if oldSt, oldErr := s.repo.GetStatusByID(ctx, taskRow.StatusID); oldErr == nil {
 			oldStatusName = oldSt.Name
 		}
-		sid := uuid.MustParse(*req.StatusID)
-		st, stErr := s.repo.GetStatusByID(ctx, sid)
+		sid, parseErr := uuid.Parse(*req.StatusID)
+		if parseErr != nil {
+			return nil, apperror.BadRequest("statusId must be a UUID")
+		}
+		st, stErr := s.repo.GetStatusForProject(ctx, taskRow.ProjectID, sid)
 		if stErr != nil {
-			return nil, apperror.NotFound("Task status not found")
+			return nil, stErr
 		}
 		newStatusName = st.Name
 		params.StatusID = pgtype.UUID{Bytes: sid, Valid: true}
-		if st.Category == sqlc.StatusCategoryDONE {
-			params.CompletedAt = pgtype.Timestamp{Time: time.Now().UTC(), Valid: true}
-		} else {
-			params.ClearCompletedAt = true
-		}
 	} else if req.ClearCompletedAt {
 		params.ClearCompletedAt = true
 	} else if req.CompletedAt != nil && *req.CompletedAt != "" {

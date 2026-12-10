@@ -40,7 +40,6 @@ type CreateTxInput struct {
 	RemainingEstimate pgtype.Int4
 	CustomFields      []byte
 	ProjectID         uuid.UUID
-	WorkflowID        uuid.UUID
 	WorkspaceID       uuid.UUID
 	OrganizationID    uuid.UUID
 	StatusID          *uuid.UUID
@@ -99,6 +98,7 @@ type Repository interface {
 	ListChildTasks(ctx context.Context, parentID uuid.UUID) ([]sqlc.ListTaskChildrenForDetailRow, error)
 	GetProjectInbox(ctx context.Context, projectID uuid.UUID) (*sqlc.GetProjectInboxForTaskDetailRow, error)
 	GetStatusByID(ctx context.Context, id uuid.UUID) (*sqlc.GetTaskStatusBasicByIDRow, error)
+	GetStatusForProject(ctx context.Context, projectID, statusID uuid.UUID) (sqlc.GetTaskStatusForProjectRow, error)
 	ResolveTaskIDBySlug(ctx context.Context, slug string) (uuid.UUID, error)
 	CheckUsersExist(ctx context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error)
 	UpdateTaskTx(ctx context.Context, params sqlc.UpdateTaskCoreByIDParams, assigneeIDs, reporterIDs *[]uuid.UUID) error
@@ -186,6 +186,17 @@ func lockSprintForTaskAssignment(ctx context.Context, q *sqlc.Queries, projectID
 	return err
 }
 
+func getTaskStatusForProject(ctx context.Context, q *sqlc.Queries, projectID, statusID uuid.UUID) (sqlc.GetTaskStatusForProjectRow, error) {
+	status, err := q.GetTaskStatusForProject(ctx, sqlc.GetTaskStatusForProjectParams{
+		ProjectID: projectID,
+		StatusID:  statusID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return status, apperror.BadRequest("Status must be active in the project's workflow")
+	}
+	return status, err
+}
+
 func (r *pgRepository) CreateTaskTx(ctx context.Context, in CreateTxInput) (uuid.UUID, error) {
 	var createdID uuid.UUID
 	err := r.db.WithTx(ctx, func(q *sqlc.Queries) error {
@@ -207,17 +218,9 @@ func (r *pgRepository) CreateTaskTx(ctx context.Context, in CreateTxInput) (uuid
 		taskNum := maxNum + 1
 		slug := fmt.Sprintf("%s-%d", prefix, taskNum)
 
-		var statusID uuid.UUID
-		if in.StatusID != nil {
-			statusID = *in.StatusID
-		} else {
-			statusID, err = q.GetFirstStatusInWorkflow(ctx, in.WorkflowID)
-			if err != nil {
-				statusID, err = q.GetAnyFirstStatus(ctx)
-				if err != nil {
-					return apperror.BadRequest("No task status available for project workflow")
-				}
-			}
+		statusID, err := resolveCreateTaskStatus(ctx, q, in.ProjectID, lockInfo.WorkflowID, in.StatusID)
+		if err != nil {
+			return err
 		}
 
 		var parentUUID pgtype.UUID
@@ -299,6 +302,9 @@ func (r *pgRepository) BulkCreateTasksTx(ctx context.Context, projectID, statusI
 			return apperror.NotFound("Project not found")
 		}
 		if err := lockSprintForTaskAssignment(ctx, q, projectID, sprintID); err != nil {
+			return err
+		}
+		if _, err := getTaskStatusForProject(ctx, q, projectID, statusID); err != nil {
 			return err
 		}
 		prefix := lockInfo.Slug
@@ -445,6 +451,25 @@ func (r *pgRepository) GetStatusByID(ctx context.Context, id uuid.UUID) (*sqlc.G
 	return &row, nil
 }
 
+func (r *pgRepository) GetStatusForProject(ctx context.Context, projectID, statusID uuid.UUID) (sqlc.GetTaskStatusForProjectRow, error) {
+	return getTaskStatusForProject(ctx, r.queries, projectID, statusID)
+}
+
+func resolveCreateTaskStatus(ctx context.Context, q *sqlc.Queries, projectID, workflowID uuid.UUID, requestedStatus *uuid.UUID) (uuid.UUID, error) {
+	if requestedStatus == nil {
+		defaultStatusID, err := q.GetFirstStatusInWorkflow(ctx, workflowID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return uuid.Nil, apperror.BadRequest("No active task status available for the project's workflow")
+		}
+		if err != nil {
+			return uuid.Nil, err
+		}
+		requestedStatus = &defaultStatusID
+	}
+	status, err := getTaskStatusForProject(ctx, q, projectID, *requestedStatus)
+	return status.ID, err
+}
+
 func (r *pgRepository) ResolveTaskIDBySlug(ctx context.Context, slug string) (uuid.UUID, error) {
 	return r.queries.ResolveTaskIDBySlug(ctx, slug)
 }
@@ -455,6 +480,14 @@ func (r *pgRepository) CheckUsersExist(ctx context.Context, userIDs []uuid.UUID)
 
 func (r *pgRepository) UpdateTaskTx(ctx context.Context, params sqlc.UpdateTaskCoreByIDParams, assigneeIDs, reporterIDs *[]uuid.UUID) error {
 	return r.db.WithTx(ctx, func(q *sqlc.Queries) error {
+		if params.StatusID.Valid {
+			status, err := getTaskStatusForProject(ctx, q, params.ProjectID, uuid.UUID(params.StatusID.Bytes))
+			if err != nil {
+				return err
+			}
+			params.ClearCompletedAt = status.Category != sqlc.StatusCategoryDONE
+			params.CompletedAt = pgtype.Timestamp{Time: time.Now().UTC(), Valid: !params.ClearCompletedAt}
+		}
 		if err := lockSprintForTaskAssignment(ctx, q, params.ProjectID, params.SprintID); err != nil {
 			return err
 		}
@@ -1276,10 +1309,13 @@ func (r *pgRepository) FindStatusInWorkflowByIDOrName(ctx context.Context, proje
 		SELECT ts.id, ts.name, ts.color, ts.category, ts.workflow_id
 		FROM "projects" p
 		JOIN "task_statuses" ts ON ts.workflow_id = p.workflow_id
-		WHERE p.id = $1 AND ts.id = $2
+		WHERE p.id = $1 AND ts.id = $2 AND ts.deleted_at IS NULL
 		LIMIT 1`, projectID, *statusID).Scan(&row.ID, &row.Name, &row.Color, &row.Category, &row.WorkflowID)
 	if err == nil {
 		return &row, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
 	}
 
 	target, tErr := r.GetStatusByID(ctx, *statusID)

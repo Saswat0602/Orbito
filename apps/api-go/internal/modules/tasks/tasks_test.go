@@ -88,6 +88,9 @@ func (s *stubRepo) GetProjectInbox(_ context.Context, _ uuid.UUID) (*sqlc.GetPro
 func (s *stubRepo) GetStatusByID(_ context.Context, id uuid.UUID) (*sqlc.GetTaskStatusBasicByIDRow, error) {
 	return &sqlc.GetTaskStatusBasicByIDRow{ID: id, Category: sqlc.StatusCategoryINPROGRESS}, nil
 }
+func (s *stubRepo) GetStatusForProject(_ context.Context, _, id uuid.UUID) (sqlc.GetTaskStatusForProjectRow, error) {
+	return sqlc.GetTaskStatusForProjectRow{ID: id, Category: sqlc.StatusCategoryINPROGRESS}, nil
+}
 func (s *stubRepo) ResolveTaskIDBySlug(_ context.Context, _ string) (uuid.UUID, error) {
 	return uuid.Nil, pgx.ErrNoRows
 }

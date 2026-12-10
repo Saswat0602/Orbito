@@ -390,20 +390,6 @@ func (q *Queries) DeleteTaskReportersByTaskID(ctx context.Context, taskID uuid.U
 	return err
 }
 
-const getAnyFirstStatus = `-- name: GetAnyFirstStatus :one
-SELECT id
-FROM "task_statuses"
-ORDER BY position ASC
-LIMIT 1
-`
-
-func (q *Queries) GetAnyFirstStatus(ctx context.Context) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, getAnyFirstStatus)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
-}
-
 const getCommentAuthorBrief = `-- name: GetCommentAuthorBrief :one
 SELECT id, first_name, last_name, avatar FROM "users" WHERE id = $1
 `
@@ -444,7 +430,7 @@ func (q *Queries) GetDefaultSprintForProject(ctx context.Context, projectID uuid
 const getFirstStatusInWorkflow = `-- name: GetFirstStatusInWorkflow :one
 SELECT id
 FROM "task_statuses"
-WHERE workflow_id = $1
+WHERE workflow_id = $1 AND deleted_at IS NULL
 ORDER BY position ASC
 LIMIT 1
 `
@@ -866,6 +852,32 @@ func (q *Queries) GetTaskStatusBasicByID(ctx context.Context, id uuid.UUID) (Get
 		&i.Category,
 		&i.WorkflowID,
 	)
+	return i, err
+}
+
+const getTaskStatusForProject = `-- name: GetTaskStatusForProject :one
+SELECT ts.id, ts.name, ts.category
+FROM "projects" p
+JOIN "task_statuses" ts ON ts.workflow_id = p.workflow_id
+WHERE p.id = $1 AND ts.id = $2 AND ts.deleted_at IS NULL
+FOR SHARE OF p, ts
+`
+
+type GetTaskStatusForProjectParams struct {
+	ProjectID uuid.UUID `json:"project_id"`
+	StatusID  uuid.UUID `json:"status_id"`
+}
+
+type GetTaskStatusForProjectRow struct {
+	ID       uuid.UUID      `json:"id"`
+	Name     string         `json:"name"`
+	Category StatusCategory `json:"category"`
+}
+
+func (q *Queries) GetTaskStatusForProject(ctx context.Context, arg GetTaskStatusForProjectParams) (GetTaskStatusForProjectRow, error) {
+	row := q.db.QueryRow(ctx, getTaskStatusForProject, arg.ProjectID, arg.StatusID)
+	var i GetTaskStatusForProjectRow
+	err := row.Scan(&i.ID, &i.Name, &i.Category)
 	return i, err
 }
 
@@ -1458,7 +1470,7 @@ func (q *Queries) ListTaskWatchersByTaskID(ctx context.Context, taskID uuid.UUID
 }
 
 const lockProjectRowForTaskNumber = `-- name: LockProjectRowForTaskNumber :one
-SELECT slug, task_prefix
+SELECT slug, task_prefix, workflow_id
 FROM "projects"
 WHERE id = $1
 FOR UPDATE
@@ -1467,12 +1479,13 @@ FOR UPDATE
 type LockProjectRowForTaskNumberRow struct {
 	Slug       string      `json:"slug"`
 	TaskPrefix pgtype.Text `json:"task_prefix"`
+	WorkflowID uuid.UUID   `json:"workflow_id"`
 }
 
 func (q *Queries) LockProjectRowForTaskNumber(ctx context.Context, id uuid.UUID) (LockProjectRowForTaskNumberRow, error) {
 	row := q.db.QueryRow(ctx, lockProjectRowForTaskNumber, id)
 	var i LockProjectRowForTaskNumberRow
-	err := row.Scan(&i.Slug, &i.TaskPrefix)
+	err := row.Scan(&i.Slug, &i.TaskPrefix, &i.WorkflowID)
 	return i, err
 }
 

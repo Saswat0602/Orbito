@@ -8,7 +8,7 @@ JOIN "organizations" o ON w.organization_id = o.id
 WHERE p.id = $1;
 
 -- name: LockProjectRowForTaskNumber :one
-SELECT slug, task_prefix
+SELECT slug, task_prefix, workflow_id
 FROM "projects"
 WHERE id = $1
 FOR UPDATE;
@@ -33,13 +33,7 @@ FOR KEY SHARE;
 -- name: GetFirstStatusInWorkflow :one
 SELECT id
 FROM "task_statuses"
-WHERE workflow_id = $1
-ORDER BY position ASC
-LIMIT 1;
-
--- name: GetAnyFirstStatus :one
-SELECT id
-FROM "task_statuses"
+WHERE workflow_id = $1 AND deleted_at IS NULL
 ORDER BY position ASC
 LIMIT 1;
 
@@ -197,6 +191,13 @@ LIMIT 1;
 SELECT id, name, color, category, workflow_id
 FROM "task_statuses"
 WHERE id = $1;
+
+-- name: GetTaskStatusForProject :one
+SELECT ts.id, ts.name, ts.category
+FROM "projects" p
+JOIN "task_statuses" ts ON ts.workflow_id = p.workflow_id
+WHERE p.id = sqlc.arg(project_id) AND ts.id = sqlc.arg(status_id) AND ts.deleted_at IS NULL
+FOR SHARE OF p, ts;
 
 -- name: UpdateTaskCoreByID :one
 UPDATE "tasks"
