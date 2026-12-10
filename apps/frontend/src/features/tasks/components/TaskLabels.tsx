@@ -28,12 +28,15 @@ const PRESET_COLORS = [
   '#71717a', // Zinc
 ];
 
-export const TaskLabels = React.memo(function TaskLabels({ taskId, canEdit }: TaskLabelsProps) {
+export const TaskLabels = React.memo(function TaskLabels({ taskId, projectId, canEdit }: TaskLabelsProps) {
   const { data: taskLabels = [], isLoading: isTaskLabelsLoading } = useGetTaskLabelsQuery(taskId, {
     skip: !taskId,
   });
 
-  const { data: allLabels = [] } = useGetAllLabelsQuery();
+  const { data: allLabels = [] } = useGetAllLabelsQuery(
+    projectId ? { projectId } : undefined,
+    { skip: !projectId }
+  );
 
   const [assignLabel] = useAssignTaskLabelMutation();
   const [removeLabel] = useRemoveTaskLabelMutation();
@@ -47,6 +50,7 @@ export const TaskLabels = React.memo(function TaskLabels({ taskId, canEdit }: Ta
   const unassignedLabels = allLabels.filter((l) => !assignedLabelIds.has(l.id));
 
   const handleAssign = async (labelId: string) => {
+    if (!canEdit) return;
     try {
       await assignLabel({ taskId, labelId }).unwrap();
       toast.success('Label added');
@@ -67,12 +71,13 @@ export const TaskLabels = React.memo(function TaskLabels({ taskId, canEdit }: Ta
 
   const handleCreateAndAssign = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newLabelName.trim()) return;
+    if (!canEdit || !projectId || !newLabelName.trim()) return;
 
     try {
       const created = await createLabel({
         name: newLabelName.trim(),
         color: newLabelColor,
+        projectId,
       }).unwrap();
 
       await assignLabel({ taskId, labelId: created.id }).unwrap();

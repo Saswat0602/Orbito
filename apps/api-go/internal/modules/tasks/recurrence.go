@@ -291,14 +291,20 @@ func (s *service) CompleteOccurrenceAndGenerateNext(ctx context.Context, taskIDO
 	nextOcc := CalculateNextOccurrence(baseDate, cfg)
 	nextDueStr := nextOcc.Format("2006-01-02T15:04:05.000Z")
 
-	assigneeIDs := make([]string, 0, len(completed.Assignees))
+	rawAssignees := make([]uuid.UUID, 0, len(completed.Assignees))
 	for _, a := range completed.Assignees {
-		assigneeIDs = append(assigneeIDs, a.ID)
+		if id, err := uuid.Parse(a.ID); err == nil {
+			rawAssignees = append(rawAssignees, id)
+		}
 	}
-	reporterIDs := make([]string, 0, len(completed.Reporters))
+	rawReporters := make([]uuid.UUID, 0, len(completed.Reporters))
 	for _, rep := range completed.Reporters {
-		reporterIDs = append(reporterIDs, rep.ID)
+		if id, err := uuid.Parse(rep.ID); err == nil {
+			rawReporters = append(rawReporters, id)
+		}
 	}
+	assigneeIDs := filterEligibleUUIDStrings(ctx, s.repo, taskRow.ProjectID, rawAssignees)
+	reporterIDs := filterEligibleUUIDStrings(ctx, s.repo, taskRow.ProjectID, rawReporters)
 	isFalse := false
 	nextTask, err := s.Create(ctx, CreateTaskRequest{
 		Title:       completed.Title,
@@ -410,4 +416,23 @@ func (s *service) GetRecurringTasks(ctx context.Context, projectID, userID uuid.
 		})
 	}
 	return out, nil
+}
+
+func filterEligibleUUIDStrings(ctx context.Context, repo Repository, projectID uuid.UUID, ids []uuid.UUID) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	eligible, err := repo.FilterEligibleParticipants(ctx, projectID, ids)
+	if err != nil {
+		out := make([]string, 0, len(ids))
+		for _, id := range ids {
+			out = append(out, id.String())
+		}
+		return out
+	}
+	out := make([]string, 0, len(eligible))
+	for _, id := range eligible {
+		out = append(out, id.String())
+	}
+	return out
 }

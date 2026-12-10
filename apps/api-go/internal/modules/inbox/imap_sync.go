@@ -96,6 +96,9 @@ func (s *service) SyncProjectInbox(ctx context.Context, projectID uuid.UUID) (in
 	if details == nil {
 		return 0, fmt.Errorf("email account not configured for project %s", projectID)
 	}
+	if !details.InboxEnabled || !details.SyncEnabled {
+		return 0, fmt.Errorf("inbox sync is disabled for project %s", projectID)
+	}
 	return s.syncAccount(ctx, accountSyncTarget{
 		account: &sqlc.EmailAccount{
 			ID: details.ID, ProjectInboxID: details.ProjectInboxID, EmailAddress: details.EmailAddress,

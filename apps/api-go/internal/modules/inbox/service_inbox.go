@@ -37,7 +37,7 @@ type Service interface {
 
 	GetRules(ctx context.Context, projectID uuid.UUID) ([]RuleResponse, error)
 	CreateRule(ctx context.Context, projectID uuid.UUID, req CreateRuleRequest) (*RuleResponse, error)
-	UpdateRule(ctx context.Context, ruleID uuid.UUID, req CreateRuleRequest) (*RuleResponse, error)
+	UpdateRule(ctx context.Context, projectID, ruleID uuid.UUID, req CreateRuleRequest) (*RuleResponse, error)
 	DeleteRule(ctx context.Context, ruleID uuid.UUID) error
 
 	SendCommentAsEmail(ctx context.Context, commentID uuid.UUID) (map[string]any, error)
@@ -96,9 +96,21 @@ func (s *service) CreateInbox(ctx context.Context, projectID uuid.UUID, req Crea
 	if err != nil {
 		return nil, apperror.BadRequest("defaultStatusId must be a valid UUID")
 	}
+	if validStatus, sErr := s.repo.ValidateProjectStatus(ctx, projectID, statusID); sErr != nil {
+		return nil, fmt.Errorf("validate defaultStatusId: %w", sErr)
+	} else if !validStatus {
+		return nil, apperror.BadRequest("defaultStatusId must belong to the project's active workflow")
+	}
 	assigneeUUID, err := parseOptUUID(req.DefaultAssigneeID, "defaultAssigneeId")
 	if err != nil {
 		return nil, err
+	}
+	if assigneeUUID.Valid {
+		if validUser, uErr := s.repo.ValidateProjectParticipant(ctx, projectID, uuid.UUID(assigneeUUID.Bytes)); uErr != nil {
+			return nil, fmt.Errorf("validate defaultAssigneeId: %w", uErr)
+		} else if !validUser {
+			return nil, apperror.BadRequest("defaultAssigneeId must be an active member of the project's organization or workspace")
+		}
 	}
 
 	syncInt := int32(5)
@@ -207,11 +219,21 @@ func (s *service) UpdateInbox(ctx context.Context, projectID uuid.UUID, req Upda
 	if st, sErr := parseOptUUID(req.DefaultStatusID, "defaultStatusId"); sErr != nil {
 		return nil, sErr
 	} else if st.Valid {
+		if validStatus, vErr := s.repo.ValidateProjectStatus(ctx, projectID, uuid.UUID(st.Bytes)); vErr != nil {
+			return nil, fmt.Errorf("validate defaultStatusId: %w", vErr)
+		} else if !validStatus {
+			return nil, apperror.BadRequest("defaultStatusId must belong to the project's active workflow")
+		}
 		params.DefaultStatusID = st
 	}
 	if asg, aErr := parseOptUUID(req.DefaultAssigneeID, "defaultAssigneeId"); aErr != nil {
 		return nil, aErr
 	} else if asg.Valid {
+		if validUser, vErr := s.repo.ValidateProjectParticipant(ctx, projectID, uuid.UUID(asg.Bytes)); vErr != nil {
+			return nil, fmt.Errorf("validate defaultAssigneeId: %w", vErr)
+		} else if !validUser {
+			return nil, apperror.BadRequest("defaultAssigneeId must be an active member of the project's organization or workspace")
+		}
 		params.DefaultAssigneeID = asg
 	}
 

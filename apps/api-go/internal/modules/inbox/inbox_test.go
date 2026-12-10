@@ -21,13 +21,15 @@ import (
 )
 
 type stubRepo struct {
-	projID    uuid.UUID
-	inbox     *sqlc.GetProjectInboxByProjectIDRow
-	acct      *sqlc.EmailAccount
-	messages  map[uuid.UUID]sqlc.GetInboxMessageDetailByIDRow
-	inserted  []sqlc.InsertInboxMessageRecordParams
-	rules     []sqlc.InboxRule
-	converted bool
+	projID          uuid.UUID
+	inbox           *sqlc.GetProjectInboxByProjectIDRow
+	acct            *sqlc.EmailAccount
+	messages        map[uuid.UUID]sqlc.GetInboxMessageDetailByIDRow
+	inserted        []sqlc.InsertInboxMessageRecordParams
+	rules           []sqlc.InboxRule
+	converted       bool
+	invalidStatuses map[uuid.UUID]bool
+	invalidUsers    map[uuid.UUID]bool
 }
 
 type stubProjectInboxAccess struct {
@@ -48,6 +50,12 @@ func (stubProjectInboxAccess) ReplyTarget(context.Context, sqlc.GetInboxReplyTar
 
 func (s *stubRepo) GetProjectByID(_ context.Context, id uuid.UUID) (*sqlc.GetProjectByIDForInboxRow, error) {
 	return &sqlc.GetProjectByIDForInboxRow{ID: id, Slug: "ORB", Name: "Orbito"}, nil
+}
+func (s *stubRepo) ValidateProjectStatus(_ context.Context, _ uuid.UUID, statusID uuid.UUID) (bool, error) {
+	return !s.invalidStatuses[statusID], nil
+}
+func (s *stubRepo) ValidateProjectParticipant(_ context.Context, _ uuid.UUID, userID uuid.UUID) (bool, error) {
+	return !s.invalidUsers[userID], nil
 }
 func (s *stubRepo) GetInboxByProjectID(_ context.Context, _ uuid.UUID) (*sqlc.GetProjectInboxByProjectIDRow, error) {
 	return s.inbox, nil
@@ -92,7 +100,7 @@ func (s *stubRepo) GetAccountSyncDetailsByProjectID(_ context.Context, projectID
 	return &sqlc.GetEmailAccountSyncDetailsByProjectIDRow{
 		ID: s.acct.ID, ProjectInboxID: s.acct.ProjectInboxID, EmailAddress: s.acct.EmailAddress,
 		ImapHost: s.acct.ImapHost, ImapUsername: s.acct.ImapUsername, ImapPassword: s.acct.ImapPassword,
-		ImapFolder: "INBOX", ProjectID: projectID,
+		ImapFolder: "INBOX", ProjectID: projectID, InboxEnabled: true, SyncEnabled: true,
 	}, nil
 }
 func (s *stubRepo) UpdateEmailAccountSyncState(_ context.Context, _ uuid.UUID, _ time.Time, _ *string, _ *int32, _ *string) error {
@@ -207,6 +215,21 @@ func TestInboxEncryptionRulesSyncAndConvert(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "support@orbito.io", acctResp.EmailAddress)
 	assert.NotEqual(t, "secret-imap-password", repo.acct.ImapPassword.String, "IMAP password must be encrypted in DB")
+
+	// Reject cross-workflow default status and cross-tenant default assignee
+	badStatusID := uuid.New()
+	badAssigneeID := uuid.New()
+	repo.invalidStatuses = map[uuid.UUID]bool{badStatusID: true}
+	repo.invalidUsers = map[uuid.UUID]bool{badAssigneeID: true}
+	_, err = svc.UpdateInbox(context.Background(), projID, UpdateInboxRequest{
+		DefaultStatusID: func() *string { s := badStatusID.String(); return &s }(),
+	})
+	require.Error(t, err)
+	_, err = svc.CreateRule(context.Background(), projID, CreateRuleRequest{
+		Name:    "Invalid assignee escalation",
+		Actions: map[string]any{"setAssigneeId": badAssigneeID.String()},
+	})
+	require.Error(t, err)
 
 	_, err = svc.CreateRule(context.Background(), projID, CreateRuleRequest{
 		Name:       "VIP Escalation",

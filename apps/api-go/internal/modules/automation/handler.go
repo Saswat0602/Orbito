@@ -5,6 +5,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/shared/apperror"
 	"github.com/orbito/api-go/internal/shared/ctxhelper"
 	"github.com/orbito/api-go/internal/shared/httpx"
@@ -20,11 +21,20 @@ func NewHandler(svc Service) *Handler {
 	return &Handler{service: svc}
 }
 
-// Create handles POST /api/automation/rules.
-func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
+func callerIdentity(r *http.Request) (uuid.UUID, bool, error) {
 	userID, err := uuid.Parse(ctxhelper.GetUserID(r.Context()))
 	if err != nil {
-		httpx.RespondError(w, r, apperror.Unauthorized("Authentication required"))
+		return uuid.Nil, false, apperror.Unauthorized("Authentication required")
+	}
+	isSuperAdmin := ctxhelper.GetUserRole(r.Context()) == string(middleware.RoleSuperAdmin)
+	return userID, isSuperAdmin, nil
+}
+
+// Create handles POST /api/automation/rules.
+func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
+	userID, isSuperAdmin, err := callerIdentity(r)
+	if err != nil {
+		httpx.RespondError(w, r, err)
 		return
 	}
 	var req CreateRuleRequest
@@ -32,7 +42,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondError(w, r, bErr)
 		return
 	}
-	res, err := h.service.Create(r.Context(), req, userID)
+	res, err := h.service.Create(r.Context(), req, userID, isSuperAdmin)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return
@@ -42,11 +52,16 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 
 // FindAll handles GET /api/automation/rules.
 func (h *Handler) FindAll(w http.ResponseWriter, r *http.Request) {
+	userID, isSuperAdmin, err := callerIdentity(r)
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
 	orgID := httpx.QueryParam(r, "organizationId", "")
 	wsID := httpx.QueryParam(r, "workspaceId", "")
 	projID := httpx.QueryParam(r, "projectId", "")
 
-	res, err := h.service.FindAll(r.Context(), orgID, wsID, projID)
+	res, err := h.service.FindAll(r.Context(), orgID, wsID, projID, userID, isSuperAdmin)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return
@@ -56,12 +71,17 @@ func (h *Handler) FindAll(w http.ResponseWriter, r *http.Request) {
 
 // FindOne handles GET /api/automation/rules/{id}.
 func (h *Handler) FindOne(w http.ResponseWriter, r *http.Request) {
+	userID, isSuperAdmin, err := callerIdentity(r)
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
 	id, err := httpx.URLParamUUID(r, "id")
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return
 	}
-	res, err := h.service.FindOne(r.Context(), id)
+	res, err := h.service.FindOne(r.Context(), id, userID, isSuperAdmin)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return
@@ -71,6 +91,11 @@ func (h *Handler) FindOne(w http.ResponseWriter, r *http.Request) {
 
 // Update handles PATCH /api/automation/rules/{id}.
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
+	userID, isSuperAdmin, err := callerIdentity(r)
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
 	id, err := httpx.URLParamUUID(r, "id")
 	if err != nil {
 		httpx.RespondError(w, r, err)
@@ -81,7 +106,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondError(w, r, bErr)
 		return
 	}
-	res, err := h.service.Update(r.Context(), id, req)
+	res, err := h.service.Update(r.Context(), id, req, userID, isSuperAdmin)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return
@@ -91,12 +116,17 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 
 // ToggleStatus handles PATCH /api/automation/rules/{id}/toggle.
 func (h *Handler) ToggleStatus(w http.ResponseWriter, r *http.Request) {
+	userID, isSuperAdmin, err := callerIdentity(r)
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
 	id, err := httpx.URLParamUUID(r, "id")
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return
 	}
-	res, err := h.service.ToggleStatus(r.Context(), id)
+	res, err := h.service.ToggleStatus(r.Context(), id, userID, isSuperAdmin)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return
@@ -106,12 +136,17 @@ func (h *Handler) ToggleStatus(w http.ResponseWriter, r *http.Request) {
 
 // Remove handles DELETE /api/automation/rules/{id}.
 func (h *Handler) Remove(w http.ResponseWriter, r *http.Request) {
+	userID, isSuperAdmin, err := callerIdentity(r)
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
 	id, err := httpx.URLParamUUID(r, "id")
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return
 	}
-	if err := h.service.Remove(r.Context(), id); err != nil {
+	if err := h.service.Remove(r.Context(), id, userID, isSuperAdmin); err != nil {
 		httpx.RespondError(w, r, err)
 		return
 	}
@@ -120,12 +155,17 @@ func (h *Handler) Remove(w http.ResponseWriter, r *http.Request) {
 
 // GetStats handles GET /api/automation/rules/{id}/stats.
 func (h *Handler) GetStats(w http.ResponseWriter, r *http.Request) {
+	userID, isSuperAdmin, err := callerIdentity(r)
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
 	id, err := httpx.URLParamUUID(r, "id")
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return
 	}
-	res, err := h.service.GetExecutionStats(r.Context(), id)
+	res, err := h.service.GetExecutionStats(r.Context(), id, userID, isSuperAdmin)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return

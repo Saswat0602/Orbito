@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/shared/ctxhelper"
 	"github.com/stretchr/testify/assert"
@@ -46,10 +47,10 @@ func (m *mockRepo) GetLabelWorkspace(_ context.Context, labelID, _ uuid.UUID) (*
 	return nil, nil
 }
 
-func (m *mockRepo) FindLabelsInWorkspace(_ context.Context, labelIDs []uuid.UUID, workspaceID uuid.UUID) ([]uuid.UUID, error) {
+func (m *mockRepo) FindLabelsInWorkspace(_ context.Context, labelIDs []uuid.UUID, workspaceID, orgID uuid.UUID) ([]uuid.UUID, error) {
 	var out []uuid.UUID
 	for _, id := range labelIDs {
-		if l, ok := m.labels[id]; ok && (l.ProjectWorkspaceID == workspaceID || l.InTargetWs) {
+		if l, ok := m.labels[id]; ok && l.LabelOrganizationID == orgID && (l.ProjectWorkspaceID == workspaceID || l.InTargetWs) {
 			out = append(out, id)
 		}
 	}
@@ -118,13 +119,17 @@ func (m *mockRepo) DeletePair(_ context.Context, taskID, labelID uuid.UUID) (int
 
 func TestTaskLabels_Workflow(t *testing.T) {
 	repo := newMockRepo()
-	taskID, projID, wsID, lbl1, lbl2, userID := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	taskID, projID, wsID, orgID, lbl1, lbl2, userID := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	viewerTaskID := uuid.New()
 	repo.projIDs = []uuid.UUID{projID}
 	repo.tasks[taskID.String()] = sqlc.FindTaskForTaskLabelRow{
-		TaskID: taskID, TaskSlug: "OR-10", ProjectID: projID, WorkspaceID: wsID, IsWsMember: true,
+		TaskID: taskID, TaskSlug: "OR-10", ProjectID: projID, WorkspaceID: wsID, OrganizationID: orgID, EffectiveRole: string(middleware.RoleMember),
 	}
-	repo.labels[lbl1] = sqlc.GetLabelWorkspaceForTaskLabelRow{ID: lbl1, Name: "bug", Color: "#f00", ProjectWorkspaceID: wsID}
-	repo.labels[lbl2] = sqlc.GetLabelWorkspaceForTaskLabelRow{ID: lbl2, Name: "feat", Color: "#0f0", InTargetWs: true}
+	repo.tasks[viewerTaskID.String()] = sqlc.FindTaskForTaskLabelRow{
+		TaskID: viewerTaskID, TaskSlug: "OR-11", ProjectID: projID, WorkspaceID: wsID, OrganizationID: orgID, EffectiveRole: string(middleware.RoleViewer),
+	}
+	repo.labels[lbl1] = sqlc.GetLabelWorkspaceForTaskLabelRow{ID: lbl1, Name: "bug", Color: "#f00", ProjectWorkspaceID: wsID, LabelOrganizationID: orgID}
+	repo.labels[lbl2] = sqlc.GetLabelWorkspaceForTaskLabelRow{ID: lbl2, Name: "feat", Color: "#0f0", LabelOrganizationID: orgID, InTargetWs: true}
 
 	h := NewHandler(NewService(repo))
 	router := Routes(h, func(next http.Handler) http.Handler {
@@ -133,6 +138,13 @@ func TestTaskLabels_Workflow(t *testing.T) {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	})
+
+	// Viewer cannot assign label -> 403
+	bViewer, _ := json.Marshal(AssignRequest{TaskID: viewerTaskID.String(), LabelID: lbl1.String()})
+	reqViewer := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(bViewer))
+	rrViewer := httptest.NewRecorder()
+	router.ServeHTTP(rrViewer, reqViewer)
+	assert.Equal(t, http.StatusForbidden, rrViewer.Code)
 
 	// Single assign -> 201
 	b1, _ := json.Marshal(AssignRequest{TaskID: taskID.String(), LabelID: lbl1.String()})

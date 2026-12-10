@@ -74,13 +74,10 @@ func (s *stubRepo) ListTaskAssigneeUserIDs(_ context.Context, _ uuid.UUID) ([]uu
 func (s *stubRepo) ListTaskReporterUserIDs(_ context.Context, _ uuid.UUID) ([]uuid.UUID, error) {
 	return nil, nil
 }
-func (s *stubRepo) CreateRecurringOccurrenceTx(_ context.Context, _ sqlc.ListActiveRecurringTasksForCronRow, _, _ []uuid.UUID) (uuid.UUID, error) {
+func (s *stubRepo) CreateRecurringOccurrenceTx(_ context.Context, _ sqlc.ListActiveRecurringTasksForCronRow, _, _ []uuid.UUID, _ time.Time) (uuid.UUID, bool, error) {
 	s.createdOccurrences++
-	return uuid.New(), nil
-}
-func (s *stubRepo) AdvanceRecurringTaskSchedule(_ context.Context, _ uuid.UUID, _ time.Time) error {
 	s.advancedSchedules++
-	return nil
+	return uuid.New(), true, nil
 }
 
 type stubNotifier struct{ taskIDs []uuid.UUID }

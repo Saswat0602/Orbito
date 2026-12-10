@@ -72,9 +72,9 @@ func (s *Scheduler) processRecurringItem(ctx context.Context, row *sqlc.ListActi
 		return
 	}
 
-	created := false
+	nextSchedule := computeNextSchedule(row, nextDue)
 	for attempt := 0; attempt < 3; attempt++ {
-		if _, cErr := s.repo.CreateRecurringOccurrenceTx(ctx, *row, assignees, reporters); cErr != nil {
+		if _, _, cErr := s.repo.CreateRecurringOccurrenceTx(ctx, *row, assignees, reporters, nextSchedule); cErr != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(cErr, &pgErr) && pgErr.Code == "23505" && attempt < 2 {
 				time.Sleep(100 * time.Millisecond)
@@ -83,16 +83,7 @@ func (s *Scheduler) processRecurringItem(ctx context.Context, row *sqlc.ListActi
 			s.log.Warn("Failed inserting recurring task occurrence", slog.String("recurrenceId", row.ID.String()), slog.String("error", cErr.Error()))
 			return
 		}
-		created = true
 		break
-	}
-	if !created {
-		return
-	}
-
-	nextSchedule := computeNextSchedule(row, nextDue)
-	if aErr := s.repo.AdvanceRecurringTaskSchedule(ctx, row.ID, nextSchedule); aErr != nil {
-		s.log.Warn("Failed advancing recurring schedule", slog.String("recurrenceId", row.ID.String()), slog.String("error", aErr.Error()))
 	}
 }
 

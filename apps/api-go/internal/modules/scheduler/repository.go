@@ -32,8 +32,7 @@ type Repository interface {
 	FindExistingOccurrenceTask(ctx context.Context, projectID uuid.UUID, title string, dueDate time.Time) (bool, error)
 	ListTaskAssigneeUserIDs(ctx context.Context, taskID uuid.UUID) ([]uuid.UUID, error)
 	ListTaskReporterUserIDs(ctx context.Context, taskID uuid.UUID) ([]uuid.UUID, error)
-	CreateRecurringOccurrenceTx(ctx context.Context, row sqlc.ListActiveRecurringTasksForCronRow, assignees, reporters []uuid.UUID) (uuid.UUID, error)
-	AdvanceRecurringTaskSchedule(ctx context.Context, recurringID uuid.UUID, nextOcc time.Time) error
+	CreateRecurringOccurrenceTx(ctx context.Context, row sqlc.ListActiveRecurringTasksForCronRow, assignees, reporters []uuid.UUID, nextOcc time.Time) (uuid.UUID, bool, error)
 }
 
 type pgRepository struct {
@@ -131,13 +130,85 @@ func (r *pgRepository) ListTaskReporterUserIDs(ctx context.Context, taskID uuid.
 	return r.queries.ListTaskReporterUserIDsForCron(ctx, taskID)
 }
 
+func filterParticipantSet(allowed []uuid.UUID) map[uuid.UUID]struct{} {
+	set := make(map[uuid.UUID]struct{}, len(allowed))
+	for _, id := range allowed {
+		set[id] = struct{}{}
+	}
+	return set
+}
+
 func (r *pgRepository) CreateRecurringOccurrenceTx(
 	ctx context.Context,
 	row sqlc.ListActiveRecurringTasksForCronRow,
 	assignees, reporters []uuid.UUID,
-) (uuid.UUID, error) {
+	nextOcc time.Time,
+) (uuid.UUID, bool, error) {
 	var createdID uuid.UUID
+	var created bool
 	err := r.db.WithTx(ctx, func(q *sqlc.Queries) error {
+		if _, lErr := q.LockRecurringTaskForCron(ctx, row.ID); lErr != nil {
+			if errors.Is(lErr, pgx.ErrNoRows) {
+				return nil
+			}
+			return lErr
+		}
+		if _, pErr := q.LockProjectForTaskWrite(ctx, row.ProjectID); pErr != nil {
+			if errors.Is(pErr, pgx.ErrNoRows) {
+				return nil
+			}
+			return pErr
+		}
+
+		// Re-check idempotently under row lock so concurrent workers cannot double-create.
+		if _, exErr := q.FindExistingOccurrenceTaskForCron(ctx, sqlc.FindExistingOccurrenceTaskForCronParams{
+			ProjectID: row.ProjectID,
+			Title:     row.Title,
+			DueDate:   row.NextOccurrence,
+		}); exErr == nil {
+			return q.AdvanceRecurringTaskScheduleForCron(ctx, sqlc.AdvanceRecurringTaskScheduleForCronParams{
+				ID:             row.ID,
+				NextOccurrence: pgtype.Timestamp{Time: nextOcc.UTC(), Valid: true},
+			})
+		} else if !errors.Is(exErr, pgx.ErrNoRows) {
+			return exErr
+		}
+
+		sprintID := row.SprintID
+		if sprintID.Valid {
+			if _, spErr := q.LockSprintForTaskAssignment(ctx, sqlc.LockSprintForTaskAssignmentParams{
+				SprintID:  uuid.UUID(sprintID.Bytes),
+				ProjectID: row.ProjectID,
+			}); spErr != nil {
+				sprintID = pgtype.UUID{}
+			}
+		}
+
+		statusID := row.StatusID
+		if _, stErr := q.GetTaskStatusForProject(ctx, sqlc.GetTaskStatusForProjectParams{
+			ProjectID: row.ProjectID,
+			StatusID:  statusID,
+		}); stErr != nil {
+			fallbackID, fbErr := q.GetFirstActiveStatusForProjectInbox(ctx, row.ProjectID)
+			if fbErr != nil {
+				return fbErr
+			}
+			statusID = fallbackID
+		}
+
+		combined := append(append([]uuid.UUID(nil), assignees...), reporters...)
+		var allowedSet map[uuid.UUID]struct{}
+		if len(combined) > 0 {
+			allowed, alErr := q.ListEligibleTaskParticipantsForCron(ctx, sqlc.ListEligibleTaskParticipantsForCronParams{
+				ProjectID: row.ProjectID,
+				UserIds:   combined,
+			})
+			if alErr != nil {
+				return alErr
+			}
+			allowedSet = filterParticipantSet(allowed)
+		}
+
 		lastNum, numErr := q.GetLastTaskNumberInProjectForCron(ctx, row.ProjectID)
 		if numErr != nil {
 			return numErr
@@ -152,8 +223,8 @@ func (r *pgRepository) CreateRecurringOccurrenceTx(
 			Type:        row.Type,
 			Priority:    row.Priority,
 			ProjectID:   row.ProjectID,
-			StatusID:    row.StatusID,
-			SprintID:    row.SprintID,
+			StatusID:    statusID,
+			SprintID:    sprintID,
 			DueDate:     row.NextOccurrence,
 			TaskNumber:  nextNum,
 			Slug:        slug,
@@ -163,25 +234,31 @@ func (r *pgRepository) CreateRecurringOccurrenceTx(
 			return insErr
 		}
 		createdID = id
+		created = true
 
 		for _, uid := range assignees {
+			if _, ok := allowedSet[uid]; !ok {
+				continue
+			}
 			if aErr := q.InsertTaskAssignee(ctx, sqlc.InsertTaskAssigneeParams{TaskID: id, UserID: uid}); aErr != nil {
 				return aErr
 			}
 		}
 		for _, uid := range reporters {
+			if _, ok := allowedSet[uid]; !ok {
+				continue
+			}
 			if rErr := q.InsertTaskReporter(ctx, sqlc.InsertTaskReporterParams{TaskID: id, UserID: uid}); rErr != nil {
 				return rErr
 			}
 		}
-		return task_ranks.SeedForTasksBatchWithQueries(ctx, q, []uuid.UUID{id}, row.ProjectID, row.WorkspaceID, row.OrganizationID)
+		if rkErr := task_ranks.SeedForTasksBatchWithQueries(ctx, q, []uuid.UUID{id}, row.ProjectID, row.WorkspaceID, row.OrganizationID); rkErr != nil {
+			return rkErr
+		}
+		return q.AdvanceRecurringTaskScheduleForCron(ctx, sqlc.AdvanceRecurringTaskScheduleForCronParams{
+			ID:             row.ID,
+			NextOccurrence: pgtype.Timestamp{Time: nextOcc.UTC(), Valid: true},
+		})
 	})
-	return createdID, err
-}
-
-func (r *pgRepository) AdvanceRecurringTaskSchedule(ctx context.Context, recurringID uuid.UUID, nextOcc time.Time) error {
-	return r.queries.AdvanceRecurringTaskScheduleForCron(ctx, sqlc.AdvanceRecurringTaskScheduleForCronParams{
-		ID:             recurringID,
-		NextOccurrence: pgtype.Timestamp{Time: nextOcc.UTC(), Valid: true},
-	})
+	return createdID, created, err
 }

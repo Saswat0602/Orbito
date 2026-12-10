@@ -15,7 +15,7 @@ import (
 type Repository interface {
 	FindTask(ctx context.Context, identifier string, userID uuid.UUID) (*sqlc.FindTaskForTaskLabelRow, error)
 	GetLabelWorkspace(ctx context.Context, labelID, workspaceID uuid.UUID) (*sqlc.GetLabelWorkspaceForTaskLabelRow, error)
-	FindLabelsInWorkspace(ctx context.Context, labelIDs []uuid.UUID, workspaceID uuid.UUID) ([]uuid.UUID, error)
+	FindLabelsInWorkspace(ctx context.Context, labelIDs []uuid.UUID, workspaceID, orgID uuid.UUID) ([]uuid.UUID, error)
 	CheckAssignmentExists(ctx context.Context, taskID, labelID uuid.UUID) (bool, error)
 	AssignSingleTx(ctx context.Context, taskID, labelID, workspaceID, userID uuid.UUID) (*sqlc.GetTaskLabelPairDetailsRow, error)
 	ReplaceMultipleTx(ctx context.Context, taskID uuid.UUID, labelIDs []uuid.UUID, workspaceID, userID uuid.UUID) ([]sqlc.GetTaskLabelPairDetailsRow, error)
@@ -68,10 +68,11 @@ func (r *pgRepository) GetLabelWorkspace(ctx context.Context, labelID, workspace
 	return &row, nil
 }
 
-func (r *pgRepository) FindLabelsInWorkspace(ctx context.Context, labelIDs []uuid.UUID, workspaceID uuid.UUID) ([]uuid.UUID, error) {
+func (r *pgRepository) FindLabelsInWorkspace(ctx context.Context, labelIDs []uuid.UUID, workspaceID, orgID uuid.UUID) ([]uuid.UUID, error) {
 	return r.queries.FindLabelsInWorkspaceByIDs(ctx, sqlc.FindLabelsInWorkspaceByIDsParams{
 		Column1: labelIDs,
 		Column2: workspaceID,
+		Column3: orgID,
 	})
 }
 

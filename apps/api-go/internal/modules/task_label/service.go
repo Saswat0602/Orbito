@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/shared/apperror"
 )
@@ -25,6 +26,13 @@ func NewService(repo Repository) Service {
 	return &service{repo: repo}
 }
 
+func requireTaskLabelWriteRole(role string) error {
+	if middleware.RoleRank[middleware.Role(role)] < middleware.RoleRank[middleware.RoleMember] {
+		return apperror.Forbidden("You do not have permission to modify labels in this project")
+	}
+	return nil
+}
+
 func (s *service) AssignLabel(ctx context.Context, req AssignRequest, userID uuid.UUID) (*AssignmentResponse, error) {
 	labelID, err := uuid.Parse(req.LabelID)
 	if err != nil {
@@ -38,8 +46,8 @@ func (s *service) AssignLabel(ctx context.Context, req AssignRequest, userID uui
 	if task == nil {
 		return nil, apperror.NotFound("Task not found")
 	}
-	if !task.IsWsMember {
-		return nil, apperror.Forbidden("You do not have permission to modify labels in this project")
+	if rErr := requireTaskLabelWriteRole(task.EffectiveRole); rErr != nil {
+		return nil, rErr
 	}
 	if task.ProjectArchived {
 		return nil, apperror.BadRequest("Cannot assign label to task in archived project")
@@ -52,8 +60,8 @@ func (s *service) AssignLabel(ctx context.Context, req AssignRequest, userID uui
 	if lbl == nil {
 		return nil, apperror.NotFound("Label not found")
 	}
-	if lbl.ProjectWorkspaceID != task.WorkspaceID && !lbl.InTargetWs {
-		return nil, apperror.BadRequest("Label does not belong to the same workspace as the task")
+	if lbl.LabelOrganizationID != task.OrganizationID || (lbl.ProjectWorkspaceID != task.WorkspaceID && !lbl.InTargetWs) {
+		return nil, apperror.BadRequest("Label does not belong to the same organization and workspace as the task")
 	}
 
 	exists, err := s.repo.CheckAssignmentExists(ctx, task.TaskID, labelID)
@@ -96,14 +104,14 @@ func (s *service) AssignMultiple(ctx context.Context, req AssignMultipleRequest,
 	if task == nil {
 		return nil, apperror.NotFound("Task not found")
 	}
-	if !task.IsWsMember {
-		return nil, apperror.Forbidden("You do not have permission to modify labels in this project")
+	if rErr := requireTaskLabelWriteRole(task.EffectiveRole); rErr != nil {
+		return nil, rErr
 	}
 	if task.ProjectArchived {
 		return nil, apperror.BadRequest("Cannot assign labels to task in archived project")
 	}
 
-	validIDs, err := s.repo.FindLabelsInWorkspace(ctx, labelUUIDs, task.WorkspaceID)
+	validIDs, err := s.repo.FindLabelsInWorkspace(ctx, labelUUIDs, task.WorkspaceID, task.OrganizationID)
 	if err != nil {
 		return nil, apperror.Internal("Failed to verify workspace labels")
 	}
@@ -150,6 +158,12 @@ func (s *service) Remove(ctx context.Context, taskIdentifier string, labelID, us
 	if task == nil {
 		return nil, apperror.NotFound("Task label assignment not found")
 	}
+	if rErr := requireTaskLabelWriteRole(task.EffectiveRole); rErr != nil {
+		return nil, rErr
+	}
+	if task.ProjectArchived {
+		return nil, apperror.BadRequest("Cannot remove label from task in archived project")
+	}
 
 	pair, err := s.repo.GetPairDetails(ctx, task.TaskID, labelID)
 	if err != nil {
@@ -157,12 +171,6 @@ func (s *service) Remove(ctx context.Context, taskIdentifier string, labelID, us
 	}
 	if pair == nil {
 		return nil, apperror.NotFound("Task label assignment not found")
-	}
-	if !task.IsWsMember {
-		return nil, apperror.Forbidden("You do not have permission to modify labels in this project")
-	}
-	if task.ProjectArchived {
-		return nil, apperror.BadRequest("Cannot remove label from task in archived project")
 	}
 
 	affected, err := s.repo.DeletePair(ctx, task.TaskID, labelID)

@@ -80,14 +80,44 @@ SELECT
 SELECT
     rt.id, rt.task_id, rt.recurrence_type, rt.interval, rt.days_of_week, rt.day_of_month, rt.month_of_year,
     rt.end_type, rt.end_date, rt.occurrence_count, rt.current_occurrence, rt.is_active, rt.next_occurrence,
-    t.title, t.description, t.type, t.priority, t.project_id, t.status_id, sp.id AS sprint_id, t.created_by_id,
+    t.title, t.description, t.type, t.priority, t.project_id,
+    COALESCE(ts.id, (
+        SELECT ts2.id FROM "task_statuses" ts2
+        WHERE ts2.workflow_id = p.workflow_id AND ts2.deleted_at IS NULL
+        ORDER BY ts2.position ASC LIMIT 1
+    )) AS status_id,
+    sp.id AS sprint_id, t.created_by_id,
     p.slug AS project_slug, p.workspace_id, w.organization_id
 FROM "recurring_tasks" rt
 JOIN "tasks" t ON rt.task_id = t.id
-LEFT JOIN "sprints" sp ON t.sprint_id = sp.id AND t.project_id = sp.project_id
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
-WHERE rt.is_active = true;
+JOIN "organizations" o ON w.organization_id = o.id
+LEFT JOIN "task_statuses" ts ON t.status_id = ts.id AND ts.workflow_id = p.workflow_id AND ts.deleted_at IS NULL
+LEFT JOIN "sprints" sp ON t.sprint_id = sp.id AND t.project_id = sp.project_id AND NOT sp.archive AND sp.status IN ('PLANNING', 'ACTIVE')
+WHERE rt.is_active = true
+  AND NOT t.is_archived AND NOT p.archive AND NOT w.archive AND NOT o.archive;
+
+-- name: LockRecurringTaskForCron :one
+SELECT id FROM "recurring_tasks"
+WHERE id = $1 AND is_active = true
+FOR UPDATE;
+
+-- name: ListEligibleTaskParticipantsForCron :many
+SELECT u.id
+FROM "projects" p
+JOIN "workspaces" w ON w.id = p.workspace_id
+JOIN "organizations" o ON o.id = w.organization_id
+JOIN "users" u ON u.id = ANY(sqlc.arg(user_ids)::uuid[])
+WHERE p.id = sqlc.arg(project_id)::uuid
+  AND NOT p.archive AND NOT w.archive AND NOT o.archive
+  AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
+  AND (
+      o.owner_id = u.id
+      OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = u.id)
+      OR EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = u.id)
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = u.id)
+  );
 
 -- name: DeactivateRecurringTaskForCron :exec
 UPDATE "recurring_tasks"

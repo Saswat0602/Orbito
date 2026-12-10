@@ -132,6 +132,64 @@ func (q *Queries) DeleteTaskAssigneesForAutomation(ctx context.Context, taskID u
 	return err
 }
 
+const getAutomationOrgRoleForUser = `-- name: GetAutomationOrgRoleForUser :one
+SELECT CASE
+    WHEN u.role = 'SUPER_ADMIN' OR o.owner_id = u.id THEN 'OWNER'
+    WHEN om.role IS NOT NULL THEN om.role::text
+    ELSE ''
+END::text AS role
+FROM "organizations" o
+JOIN "users" u ON u.id = $2
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = u.id
+WHERE o.id = $1 AND NOT o.archive
+  AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
+LIMIT 1
+`
+
+type GetAutomationOrgRoleForUserParams struct {
+	ID   uuid.UUID `json:"id"`
+	ID_2 uuid.UUID `json:"id_2"`
+}
+
+func (q *Queries) GetAutomationOrgRoleForUser(ctx context.Context, arg GetAutomationOrgRoleForUserParams) (string, error) {
+	row := q.db.QueryRow(ctx, getAutomationOrgRoleForUser, arg.ID, arg.ID_2)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
+const getAutomationProjectRoleForUser = `-- name: GetAutomationProjectRoleForUser :one
+SELECT CASE
+    WHEN u.role = 'SUPER_ADMIN' OR o.owner_id = u.id THEN 'OWNER'
+    WHEN pm.role IS NOT NULL THEN pm.role::text
+    WHEN p.visibility = 'INTERNAL' OR wm.role IN ('OWNER', 'MANAGER') THEN COALESCE(wm.role::text, '')
+    WHEN p.visibility = 'PUBLIC' AND (wm.role IS NOT NULL OR om.role IS NOT NULL) THEN 'VIEWER'
+    ELSE ''
+END::text AS role
+FROM "projects" p
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+JOIN "users" u ON u.id = $2
+LEFT JOIN "project_members" pm ON pm.project_id = p.id AND pm.user_id = u.id
+LEFT JOIN "workspace_members" wm ON wm.workspace_id = w.id AND wm.user_id = u.id
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = u.id
+WHERE p.id = $1 AND NOT p.archive AND NOT w.archive AND NOT o.archive
+  AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
+LIMIT 1
+`
+
+type GetAutomationProjectRoleForUserParams struct {
+	ID   uuid.UUID `json:"id"`
+	ID_2 uuid.UUID `json:"id_2"`
+}
+
+func (q *Queries) GetAutomationProjectRoleForUser(ctx context.Context, arg GetAutomationProjectRoleForUserParams) (string, error) {
+	row := q.db.QueryRow(ctx, getAutomationProjectRoleForUser, arg.ID, arg.ID_2)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
 const getAutomationRuleDetailByID = `-- name: GetAutomationRuleDetailByID :one
 SELECT
     ar.id, ar.name, ar.description, ar.status, ar.trigger_type, ar.trigger_config,
@@ -233,14 +291,65 @@ func (q *Queries) GetAutomationRuleStatsRow(ctx context.Context, ruleID uuid.UUI
 	return i, err
 }
 
+const getAutomationWorkspaceRoleForUser = `-- name: GetAutomationWorkspaceRoleForUser :one
+SELECT CASE
+    WHEN u.role = 'SUPER_ADMIN' OR o.owner_id = u.id THEN 'OWNER'
+    WHEN wm.role IS NOT NULL THEN wm.role::text
+    ELSE ''
+END::text AS role
+FROM "workspaces" w
+JOIN "organizations" o ON w.organization_id = o.id
+JOIN "users" u ON u.id = $2
+LEFT JOIN "workspace_members" wm ON wm.workspace_id = w.id AND wm.user_id = u.id
+WHERE w.id = $1 AND NOT w.archive AND NOT o.archive
+  AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
+LIMIT 1
+`
+
+type GetAutomationWorkspaceRoleForUserParams struct {
+	ID   uuid.UUID `json:"id"`
+	ID_2 uuid.UUID `json:"id_2"`
+}
+
+func (q *Queries) GetAutomationWorkspaceRoleForUser(ctx context.Context, arg GetAutomationWorkspaceRoleForUserParams) (string, error) {
+	row := q.db.QueryRow(ctx, getAutomationWorkspaceRoleForUser, arg.ID, arg.ID_2)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
+const getProjectHierarchyForAutomation = `-- name: GetProjectHierarchyForAutomation :one
+SELECT p.id, p.workspace_id, w.organization_id
+FROM "projects" p
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE p.id = $1 AND NOT p.archive AND NOT w.archive AND NOT o.archive
+LIMIT 1
+`
+
+type GetProjectHierarchyForAutomationRow struct {
+	ID             uuid.UUID `json:"id"`
+	WorkspaceID    uuid.UUID `json:"workspace_id"`
+	OrganizationID uuid.UUID `json:"organization_id"`
+}
+
+func (q *Queries) GetProjectHierarchyForAutomation(ctx context.Context, id uuid.UUID) (GetProjectHierarchyForAutomationRow, error) {
+	row := q.db.QueryRow(ctx, getProjectHierarchyForAutomation, id)
+	var i GetProjectHierarchyForAutomationRow
+	err := row.Scan(&i.ID, &i.WorkspaceID, &i.OrganizationID)
+	return i, err
+}
+
 const getTaskForAutomationAction = `-- name: GetTaskForAutomationAction :one
 SELECT
     t.id, t.title, t.project_id, t.priority, t.status_id,
-    p.workspace_id, w.organization_id
+    p.workspace_id, p.workflow_id, w.organization_id
 FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
 WHERE t.id = $1
+  AND NOT t.is_archived AND NOT p.archive AND NOT w.archive AND NOT o.archive
 LIMIT 1
 `
 
@@ -251,6 +360,7 @@ type GetTaskForAutomationActionRow struct {
 	Priority       TaskPriority `json:"priority"`
 	StatusID       uuid.UUID    `json:"status_id"`
 	WorkspaceID    uuid.UUID    `json:"workspace_id"`
+	WorkflowID     uuid.UUID    `json:"workflow_id"`
 	OrganizationID uuid.UUID    `json:"organization_id"`
 }
 
@@ -264,28 +374,55 @@ func (q *Queries) GetTaskForAutomationAction(ctx context.Context, id uuid.UUID) 
 		&i.Priority,
 		&i.StatusID,
 		&i.WorkspaceID,
+		&i.WorkflowID,
 		&i.OrganizationID,
 	)
 	return i, err
 }
 
 const getTaskStatusSummaryForAutomation = `-- name: GetTaskStatusSummaryForAutomation :one
-SELECT id, name, color
-FROM "task_statuses"
-WHERE id = $1
+SELECT ts.id, ts.name, ts.color, ts.category
+FROM "task_statuses" ts
+WHERE ts.id = $1 AND ts.deleted_at IS NULL
 LIMIT 1
 `
 
 type GetTaskStatusSummaryForAutomationRow struct {
-	ID    uuid.UUID `json:"id"`
-	Name  string    `json:"name"`
-	Color string    `json:"color"`
+	ID       uuid.UUID      `json:"id"`
+	Name     string         `json:"name"`
+	Color    string         `json:"color"`
+	Category StatusCategory `json:"category"`
 }
 
 func (q *Queries) GetTaskStatusSummaryForAutomation(ctx context.Context, id uuid.UUID) (GetTaskStatusSummaryForAutomationRow, error) {
 	row := q.db.QueryRow(ctx, getTaskStatusSummaryForAutomation, id)
 	var i GetTaskStatusSummaryForAutomationRow
-	err := row.Scan(&i.ID, &i.Name, &i.Color)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Color,
+		&i.Category,
+	)
+	return i, err
+}
+
+const getWorkspaceHierarchyForAutomation = `-- name: GetWorkspaceHierarchyForAutomation :one
+SELECT w.id, w.organization_id
+FROM "workspaces" w
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE w.id = $1 AND NOT w.archive AND NOT o.archive
+LIMIT 1
+`
+
+type GetWorkspaceHierarchyForAutomationRow struct {
+	ID             uuid.UUID `json:"id"`
+	OrganizationID uuid.UUID `json:"organization_id"`
+}
+
+func (q *Queries) GetWorkspaceHierarchyForAutomation(ctx context.Context, id uuid.UUID) (GetWorkspaceHierarchyForAutomationRow, error) {
+	row := q.db.QueryRow(ctx, getWorkspaceHierarchyForAutomation, id)
+	var i GetWorkspaceHierarchyForAutomationRow
+	err := row.Scan(&i.ID, &i.OrganizationID)
 	return i, err
 }
 
@@ -375,6 +512,164 @@ func (q *Queries) InsertTaskLabelForAutomation(ctx context.Context, arg InsertTa
 	return err
 }
 
+const isUserActiveMemberInProjectScope = `-- name: IsUserActiveMemberInProjectScope :one
+SELECT EXISTS (
+    SELECT 1
+    FROM "projects" p
+    JOIN "workspaces" w ON w.id = p.workspace_id
+    JOIN "organizations" o ON o.id = w.organization_id
+    JOIN "users" u ON u.id = $2
+    WHERE p.id = $1
+      AND NOT p.archive AND NOT w.archive AND NOT o.archive
+      AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
+      AND (
+          u.role = 'SUPER_ADMIN'
+          OR o.owner_id = u.id
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = u.id)
+          OR EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = u.id)
+          OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = u.id)
+      )
+)
+`
+
+type IsUserActiveMemberInProjectScopeParams struct {
+	ID   uuid.UUID `json:"id"`
+	ID_2 uuid.UUID `json:"id_2"`
+}
+
+func (q *Queries) IsUserActiveMemberInProjectScope(ctx context.Context, arg IsUserActiveMemberInProjectScopeParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isUserActiveMemberInProjectScope, arg.ID, arg.ID_2)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const listAccessibleAutomationRulesForUser = `-- name: ListAccessibleAutomationRulesForUser :many
+SELECT
+    ar.id, ar.name, ar.description, ar.status, ar.trigger_type, ar.trigger_config,
+    ar.action_type, ar.action_config, ar.organization_id, ar.workspace_id, ar.project_id,
+    ar.execution_count, ar.last_executed, ar.created_by_id, ar.updated_by_id, ar.created_at, ar.updated_at,
+    u.id AS creator_id, u.first_name AS creator_first_name, u.last_name AS creator_last_name, u.email AS creator_email,
+    o.name AS org_name,
+    w.name AS workspace_name,
+    p.name AS project_name, p.slug AS project_slug
+FROM "automation_rules" ar
+JOIN "users" actor ON actor.id = $1
+LEFT JOIN "users" u ON ar.created_by_id = u.id
+LEFT JOIN "organizations" o ON ar.organization_id = o.id
+LEFT JOIN "workspaces" w ON ar.workspace_id = w.id
+LEFT JOIN "projects" p ON ar.project_id = p.id
+WHERE actor.status = 'ACTIVE' AND actor.deleted_at IS NULL
+  AND (
+      actor.role = 'SUPER_ADMIN'
+      OR (ar.project_id IS NOT NULL AND EXISTS (
+          SELECT 1 FROM "projects" p2
+          JOIN "workspaces" w2 ON p2.workspace_id = w2.id
+          JOIN "organizations" o2 ON w2.organization_id = o2.id
+          WHERE p2.id = ar.project_id AND NOT p2.archive AND NOT w2.archive AND NOT o2.archive
+            AND (
+                o2.owner_id = actor.id
+                OR EXISTS (SELECT 1 FROM "project_members" pm WHERE pm.project_id = p2.id AND pm.user_id = actor.id)
+                OR (p2.visibility = 'INTERNAL' AND EXISTS (SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w2.id AND wm.user_id = actor.id))
+                OR EXISTS (SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w2.id AND wm.user_id = actor.id AND wm.role IN ('OWNER', 'MANAGER'))
+                OR (p2.visibility = 'PUBLIC' AND EXISTS (SELECT 1 FROM "organization_members" om WHERE om.organization_id = o2.id AND om.user_id = actor.id))
+            )
+      ))
+      OR (ar.project_id IS NULL AND ar.workspace_id IS NOT NULL AND EXISTS (
+          SELECT 1 FROM "workspaces" w2
+          JOIN "organizations" o2 ON w2.organization_id = o2.id
+          WHERE w2.id = ar.workspace_id AND NOT w2.archive AND NOT o2.archive
+            AND (
+                o2.owner_id = actor.id
+                OR EXISTS (SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w2.id AND wm.user_id = actor.id)
+            )
+      ))
+      OR (ar.project_id IS NULL AND ar.workspace_id IS NULL AND ar.organization_id IS NOT NULL AND EXISTS (
+          SELECT 1 FROM "organizations" o2
+          WHERE o2.id = ar.organization_id AND NOT o2.archive
+            AND (
+                o2.owner_id = actor.id
+                OR EXISTS (SELECT 1 FROM "organization_members" om WHERE om.organization_id = o2.id AND om.user_id = actor.id)
+            )
+      ))
+  )
+ORDER BY ar.created_at DESC
+`
+
+type ListAccessibleAutomationRulesForUserRow struct {
+	ID               uuid.UUID        `json:"id"`
+	Name             string           `json:"name"`
+	Description      pgtype.Text      `json:"description"`
+	Status           RuleStatus       `json:"status"`
+	TriggerType      TriggerType      `json:"trigger_type"`
+	TriggerConfig    []byte           `json:"trigger_config"`
+	ActionType       ActionType       `json:"action_type"`
+	ActionConfig     []byte           `json:"action_config"`
+	OrganizationID   pgtype.UUID      `json:"organization_id"`
+	WorkspaceID      pgtype.UUID      `json:"workspace_id"`
+	ProjectID        pgtype.UUID      `json:"project_id"`
+	ExecutionCount   int32            `json:"execution_count"`
+	LastExecuted     pgtype.Timestamp `json:"last_executed"`
+	CreatedByID      pgtype.UUID      `json:"created_by_id"`
+	UpdatedByID      pgtype.UUID      `json:"updated_by_id"`
+	CreatedAt        pgtype.Timestamp `json:"created_at"`
+	UpdatedAt        pgtype.Timestamp `json:"updated_at"`
+	CreatorID        pgtype.UUID      `json:"creator_id"`
+	CreatorFirstName pgtype.Text      `json:"creator_first_name"`
+	CreatorLastName  pgtype.Text      `json:"creator_last_name"`
+	CreatorEmail     pgtype.Text      `json:"creator_email"`
+	OrgName          pgtype.Text      `json:"org_name"`
+	WorkspaceName    pgtype.Text      `json:"workspace_name"`
+	ProjectName      pgtype.Text      `json:"project_name"`
+	ProjectSlug      pgtype.Text      `json:"project_slug"`
+}
+
+func (q *Queries) ListAccessibleAutomationRulesForUser(ctx context.Context, id uuid.UUID) ([]ListAccessibleAutomationRulesForUserRow, error) {
+	rows, err := q.db.Query(ctx, listAccessibleAutomationRulesForUser, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAccessibleAutomationRulesForUserRow{}
+	for rows.Next() {
+		var i ListAccessibleAutomationRulesForUserRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.Status,
+			&i.TriggerType,
+			&i.TriggerConfig,
+			&i.ActionType,
+			&i.ActionConfig,
+			&i.OrganizationID,
+			&i.WorkspaceID,
+			&i.ProjectID,
+			&i.ExecutionCount,
+			&i.LastExecuted,
+			&i.CreatedByID,
+			&i.UpdatedByID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CreatorID,
+			&i.CreatorFirstName,
+			&i.CreatorLastName,
+			&i.CreatorEmail,
+			&i.OrgName,
+			&i.WorkspaceName,
+			&i.ProjectName,
+			&i.ProjectSlug,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveAutomationRulesByTrigger = `-- name: ListActiveAutomationRulesByTrigger :many
 SELECT id, name, description, status, trigger_type, trigger_config, action_type, action_config, organization_id, workspace_id, project_id, execution_count, last_executed, created_by_id, updated_by_id, created_at, updated_at
 FROM "automation_rules"
@@ -382,9 +677,8 @@ WHERE status = 'ACTIVE'
   AND trigger_type = $1::"TriggerType"
   AND (
     ($2::uuid IS NOT NULL AND project_id = $2::uuid)
-    OR ($3::uuid IS NOT NULL AND workspace_id = $3::uuid)
-    OR ($4::uuid IS NOT NULL AND organization_id = $4::uuid)
-    OR (project_id IS NULL AND workspace_id IS NULL AND organization_id IS NULL)
+    OR ($3::uuid IS NOT NULL AND project_id IS NULL AND workspace_id = $3::uuid)
+    OR ($4::uuid IS NOT NULL AND project_id IS NULL AND workspace_id IS NULL AND organization_id = $4::uuid)
   )
 `
 
@@ -612,6 +906,43 @@ func (q *Queries) ListRuleExecutionsByRuleID(ctx context.Context, arg ListRuleEx
 	return items, nil
 }
 
+const moveTaskToSprintForAutomation = `-- name: MoveTaskToSprintForAutomation :execrows
+UPDATE "tasks"
+SET sprint_id = $2, updated_at = CURRENT_TIMESTAMP
+WHERE id = $1
+`
+
+type MoveTaskToSprintForAutomationParams struct {
+	ID       uuid.UUID   `json:"id"`
+	SprintID pgtype.UUID `json:"sprint_id"`
+}
+
+func (q *Queries) MoveTaskToSprintForAutomation(ctx context.Context, arg MoveTaskToSprintForAutomationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, moveTaskToSprintForAutomation, arg.ID, arg.SprintID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const removeTaskLabelForAutomation = `-- name: RemoveTaskLabelForAutomation :execrows
+DELETE FROM "task_labels"
+WHERE task_id = $1 AND label_id = $2
+`
+
+type RemoveTaskLabelForAutomationParams struct {
+	TaskID  uuid.UUID `json:"task_id"`
+	LabelID uuid.UUID `json:"label_id"`
+}
+
+func (q *Queries) RemoveTaskLabelForAutomation(ctx context.Context, arg RemoveTaskLabelForAutomationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeTaskLabelForAutomation, arg.TaskID, arg.LabelID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const toggleAutomationRuleStatus = `-- name: ToggleAutomationRuleStatus :one
 UPDATE "automation_rules"
 SET status = CASE WHEN status = 'ACTIVE' THEN 'INACTIVE'::"RuleStatus" ELSE 'ACTIVE'::"RuleStatus" END,
@@ -727,7 +1058,9 @@ func (q *Queries) UpdateTaskPriorityForAutomation(ctx context.Context, arg Updat
 
 const updateTaskStatusForAutomation = `-- name: UpdateTaskStatusForAutomation :one
 UPDATE "tasks"
-SET status_id = $2, updated_at = CURRENT_TIMESTAMP
+SET status_id = $2,
+    completed_at = CASE WHEN $3::boolean THEN COALESCE(completed_at, CURRENT_TIMESTAMP) ELSE NULL END,
+    updated_at = CURRENT_TIMESTAMP
 WHERE id = $1
 RETURNING id, project_id, status_id
 `
@@ -735,6 +1068,7 @@ RETURNING id, project_id, status_id
 type UpdateTaskStatusForAutomationParams struct {
 	ID       uuid.UUID `json:"id"`
 	StatusID uuid.UUID `json:"status_id"`
+	Column3  bool      `json:"column_3"`
 }
 
 type UpdateTaskStatusForAutomationRow struct {
@@ -744,8 +1078,105 @@ type UpdateTaskStatusForAutomationRow struct {
 }
 
 func (q *Queries) UpdateTaskStatusForAutomation(ctx context.Context, arg UpdateTaskStatusForAutomationParams) (UpdateTaskStatusForAutomationRow, error) {
-	row := q.db.QueryRow(ctx, updateTaskStatusForAutomation, arg.ID, arg.StatusID)
+	row := q.db.QueryRow(ctx, updateTaskStatusForAutomation, arg.ID, arg.StatusID, arg.Column3)
 	var i UpdateTaskStatusForAutomationRow
 	err := row.Scan(&i.ID, &i.ProjectID, &i.StatusID)
+	return i, err
+}
+
+const validateSprintForAutomation = `-- name: ValidateSprintForAutomation :one
+SELECT s.id, s.name
+FROM "tasks" t
+JOIN "sprints" s ON s.project_id = t.project_id
+WHERE t.id = $1 AND s.id = $2 AND NOT s.archive
+LIMIT 1
+`
+
+type ValidateSprintForAutomationParams struct {
+	ID   uuid.UUID `json:"id"`
+	ID_2 uuid.UUID `json:"id_2"`
+}
+
+type ValidateSprintForAutomationRow struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+}
+
+func (q *Queries) ValidateSprintForAutomation(ctx context.Context, arg ValidateSprintForAutomationParams) (ValidateSprintForAutomationRow, error) {
+	row := q.db.QueryRow(ctx, validateSprintForAutomation, arg.ID, arg.ID_2)
+	var i ValidateSprintForAutomationRow
+	err := row.Scan(&i.ID, &i.Name)
+	return i, err
+}
+
+const validateTaskLabelForAutomation = `-- name: ValidateTaskLabelForAutomation :one
+SELECT l.id, p.workspace_id AS label_workspace_id
+FROM "labels" l
+JOIN "projects" p ON l.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+JOIN "tasks" t ON t.id = $1
+JOIN "projects" tp ON t.project_id = tp.id
+JOIN "workspaces" tw ON tp.workspace_id = tw.id
+WHERE l.id = $2
+  AND w.organization_id = tw.organization_id
+  AND NOT p.archive AND NOT w.archive AND NOT o.archive
+  AND (
+      p.workspace_id = tw.id
+      OR EXISTS(
+          SELECT 1 FROM "workspace_labels" wl
+          WHERE wl.label_id = l.id AND wl.workspace_id = tw.id
+      )
+  )
+LIMIT 1
+`
+
+type ValidateTaskLabelForAutomationParams struct {
+	ID   uuid.UUID `json:"id"`
+	ID_2 uuid.UUID `json:"id_2"`
+}
+
+type ValidateTaskLabelForAutomationRow struct {
+	ID               uuid.UUID `json:"id"`
+	LabelWorkspaceID uuid.UUID `json:"label_workspace_id"`
+}
+
+func (q *Queries) ValidateTaskLabelForAutomation(ctx context.Context, arg ValidateTaskLabelForAutomationParams) (ValidateTaskLabelForAutomationRow, error) {
+	row := q.db.QueryRow(ctx, validateTaskLabelForAutomation, arg.ID, arg.ID_2)
+	var i ValidateTaskLabelForAutomationRow
+	err := row.Scan(&i.ID, &i.LabelWorkspaceID)
+	return i, err
+}
+
+const validateTaskStatusForAutomation = `-- name: ValidateTaskStatusForAutomation :one
+SELECT ts.id, ts.name, ts.color, ts.category
+FROM "tasks" t
+JOIN "projects" p ON t.project_id = p.id
+JOIN "task_statuses" ts ON ts.workflow_id = p.workflow_id
+WHERE t.id = $1 AND ts.id = $2 AND ts.deleted_at IS NULL
+LIMIT 1
+`
+
+type ValidateTaskStatusForAutomationParams struct {
+	ID   uuid.UUID `json:"id"`
+	ID_2 uuid.UUID `json:"id_2"`
+}
+
+type ValidateTaskStatusForAutomationRow struct {
+	ID       uuid.UUID      `json:"id"`
+	Name     string         `json:"name"`
+	Color    string         `json:"color"`
+	Category StatusCategory `json:"category"`
+}
+
+func (q *Queries) ValidateTaskStatusForAutomation(ctx context.Context, arg ValidateTaskStatusForAutomationParams) (ValidateTaskStatusForAutomationRow, error) {
+	row := q.db.QueryRow(ctx, validateTaskStatusForAutomation, arg.ID, arg.ID_2)
+	var i ValidateTaskStatusForAutomationRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Color,
+		&i.Category,
+	)
 	return i, err
 }

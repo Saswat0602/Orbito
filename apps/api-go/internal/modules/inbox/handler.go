@@ -243,6 +243,11 @@ func (h *Handler) CreateRule(w http.ResponseWriter, r *http.Request) {
 
 // UpdateRule handles PUT /api/projects/{projectId}/inbox/rules/{ruleId}.
 func (h *Handler) UpdateRule(w http.ResponseWriter, r *http.Request) {
+	projectID, err := httpx.URLParamUUID(r, "projectId")
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
 	ruleID, err := httpx.URLParamUUID(r, "ruleId")
 	if err != nil {
 		httpx.RespondError(w, r, err)
@@ -253,7 +258,7 @@ func (h *Handler) UpdateRule(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondError(w, r, bErr)
 		return
 	}
-	res, err := h.service.UpdateRule(r.Context(), ruleID, req)
+	res, err := h.service.UpdateRule(r.Context(), projectID, ruleID, req)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return

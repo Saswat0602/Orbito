@@ -63,7 +63,11 @@ const findLabelsInWorkspaceByIDs = `-- name: FindLabelsInWorkspaceByIDs :many
 SELECT l.id
 FROM "labels" l
 JOIN "projects" p ON l.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
 WHERE l.id = ANY($1::uuid[])
+  AND w.organization_id = $3::uuid
+  AND NOT p.archive AND NOT w.archive AND NOT o.archive
   AND (
       p.workspace_id = $2::uuid
       OR EXISTS(
@@ -76,10 +80,11 @@ WHERE l.id = ANY($1::uuid[])
 type FindLabelsInWorkspaceByIDsParams struct {
 	Column1 []uuid.UUID `json:"column_1"`
 	Column2 uuid.UUID   `json:"column_2"`
+	Column3 uuid.UUID   `json:"column_3"`
 }
 
 func (q *Queries) FindLabelsInWorkspaceByIDs(ctx context.Context, arg FindLabelsInWorkspaceByIDsParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, findLabelsInWorkspaceByIDs, arg.Column1, arg.Column2)
+	rows, err := q.db.Query(ctx, findLabelsInWorkspaceByIDs, arg.Column1, arg.Column2, arg.Column3)
 	if err != nil {
 		return nil, err
 	}
@@ -105,15 +110,29 @@ SELECT
     t.slug AS task_slug,
     p.id AS project_id,
     p.workspace_id,
+    w.organization_id,
     p.archive AS project_archived,
-    EXISTS(
-        SELECT 1 FROM "workspace_members" wm
-        WHERE wm.workspace_id = p.workspace_id AND wm.user_id = $1::uuid
-    ) AS is_ws_member
+    CASE
+        WHEN u.role = 'SUPER_ADMIN' OR o.owner_id = u.id THEN 'OWNER'
+        WHEN pm.role IS NOT NULL THEN pm.role::text
+        WHEN p.visibility = 'INTERNAL' OR wm.role IN ('OWNER', 'MANAGER') THEN COALESCE(wm.role::text, '')
+        WHEN p.visibility = 'PUBLIC' AND (wm.role IS NOT NULL OR om.role IS NOT NULL) THEN 'VIEWER'
+        ELSE ''
+    END::text AS effective_role
 FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
-WHERE ($2::boolean = true AND t.id = $3::uuid)
-   OR ($2::boolean = false AND t.slug = $4::text)
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+JOIN "users" u ON u.id = $1::uuid
+LEFT JOIN "project_members" pm ON pm.project_id = p.id AND pm.user_id = u.id
+LEFT JOIN "workspace_members" wm ON wm.workspace_id = w.id AND wm.user_id = u.id
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = u.id
+WHERE (
+    ($2::boolean = true AND t.id = $3::uuid)
+    OR ($2::boolean = false AND t.slug = $4::text)
+)
+  AND NOT t.is_archived AND NOT p.archive AND NOT w.archive AND NOT o.archive
+  AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
 LIMIT 1
 `
 
@@ -130,8 +149,9 @@ type FindTaskForTaskLabelRow struct {
 	TaskSlug        string    `json:"task_slug"`
 	ProjectID       uuid.UUID `json:"project_id"`
 	WorkspaceID     uuid.UUID `json:"workspace_id"`
+	OrganizationID  uuid.UUID `json:"organization_id"`
 	ProjectArchived bool      `json:"project_archived"`
-	IsWsMember      bool      `json:"is_ws_member"`
+	EffectiveRole   string    `json:"effective_role"`
 }
 
 func (q *Queries) FindTaskForTaskLabel(ctx context.Context, arg FindTaskForTaskLabelParams) (FindTaskForTaskLabelRow, error) {
@@ -148,8 +168,9 @@ func (q *Queries) FindTaskForTaskLabel(ctx context.Context, arg FindTaskForTaskL
 		&i.TaskSlug,
 		&i.ProjectID,
 		&i.WorkspaceID,
+		&i.OrganizationID,
 		&i.ProjectArchived,
-		&i.IsWsMember,
+		&i.EffectiveRole,
 	)
 	return i, err
 }
@@ -158,13 +179,17 @@ const getLabelWorkspaceForTaskLabel = `-- name: GetLabelWorkspaceForTaskLabel :o
 SELECT
     l.id, l.name, l.color, l.description,
     p.workspace_id AS project_workspace_id,
+    w.organization_id AS label_organization_id,
     EXISTS(
         SELECT 1 FROM "workspace_labels" wl
         WHERE wl.label_id = l.id AND wl.workspace_id = $2
     ) AS in_target_ws
 FROM "labels" l
 JOIN "projects" p ON l.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
 WHERE l.id = $1
+  AND NOT p.archive AND NOT w.archive AND NOT o.archive
 `
 
 type GetLabelWorkspaceForTaskLabelParams struct {
@@ -173,12 +198,13 @@ type GetLabelWorkspaceForTaskLabelParams struct {
 }
 
 type GetLabelWorkspaceForTaskLabelRow struct {
-	ID                 uuid.UUID   `json:"id"`
-	Name               string      `json:"name"`
-	Color              string      `json:"color"`
-	Description        pgtype.Text `json:"description"`
-	ProjectWorkspaceID uuid.UUID   `json:"project_workspace_id"`
-	InTargetWs         bool        `json:"in_target_ws"`
+	ID                  uuid.UUID   `json:"id"`
+	Name                string      `json:"name"`
+	Color               string      `json:"color"`
+	Description         pgtype.Text `json:"description"`
+	ProjectWorkspaceID  uuid.UUID   `json:"project_workspace_id"`
+	LabelOrganizationID uuid.UUID   `json:"label_organization_id"`
+	InTargetWs          bool        `json:"in_target_ws"`
 }
 
 func (q *Queries) GetLabelWorkspaceForTaskLabel(ctx context.Context, arg GetLabelWorkspaceForTaskLabelParams) (GetLabelWorkspaceForTaskLabelRow, error) {
@@ -190,6 +216,7 @@ func (q *Queries) GetLabelWorkspaceForTaskLabel(ctx context.Context, arg GetLabe
 		&i.Color,
 		&i.Description,
 		&i.ProjectWorkspaceID,
+		&i.LabelOrganizationID,
 		&i.InTargetWs,
 	)
 	return i, err
@@ -263,12 +290,26 @@ func (q *Queries) InsertTaskLabelWithAudit(ctx context.Context, arg InsertTaskLa
 const listAccessibleProjectIDsForTaskLabels = `-- name: ListAccessibleProjectIDsForTaskLabels :many
 SELECT p.id
 FROM "projects" p
-JOIN "workspace_members" wm ON p.workspace_id = wm.workspace_id
-WHERE wm.user_id = $1
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+JOIN "users" u ON u.id = $1
+LEFT JOIN "project_members" pm ON pm.project_id = p.id AND pm.user_id = u.id
+LEFT JOIN "workspace_members" wm ON wm.workspace_id = w.id AND wm.user_id = u.id
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = u.id
+WHERE NOT p.archive AND NOT w.archive AND NOT o.archive
+  AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
+  AND (
+      u.role = 'SUPER_ADMIN'
+      OR o.owner_id = u.id
+      OR pm.user_id IS NOT NULL
+      OR (p.visibility = 'INTERNAL' AND wm.user_id IS NOT NULL)
+      OR (wm.role IN ('OWNER', 'MANAGER'))
+      OR (p.visibility = 'PUBLIC' AND (wm.user_id IS NOT NULL OR om.user_id IS NOT NULL))
+  )
 `
 
-func (q *Queries) ListAccessibleProjectIDsForTaskLabels(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listAccessibleProjectIDsForTaskLabels, userID)
+func (q *Queries) ListAccessibleProjectIDsForTaskLabels(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listAccessibleProjectIDsForTaskLabels, id)
 	if err != nil {
 		return nil, err
 	}

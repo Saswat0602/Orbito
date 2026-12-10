@@ -19,20 +19,32 @@ type Repository interface {
 	CreateRule(ctx context.Context, params sqlc.CreateAutomationRuleParams) (uuid.UUID, error)
 	GetRuleDetailByID(ctx context.Context, id uuid.UUID) (*sqlc.GetAutomationRuleDetailByIDRow, error)
 	ListRules(ctx context.Context, projectID, workspaceID, orgID pgtype.UUID) ([]sqlc.ListAutomationRulesFilteredRow, error)
+	ListAccessibleRules(ctx context.Context, userID uuid.UUID) ([]sqlc.ListAccessibleAutomationRulesForUserRow, error)
 	ListRuleExecutions(ctx context.Context, ruleID uuid.UUID, limit int32) ([]sqlc.ListRuleExecutionsByRuleIDRow, error)
 	UpdateRule(ctx context.Context, params sqlc.UpdateAutomationRuleByIDParams) (int64, error)
 	ToggleRuleStatus(ctx context.Context, id uuid.UUID) (*sqlc.AutomationRule, error)
 	DeleteRule(ctx context.Context, id uuid.UUID) (int64, error)
 	GetRuleStats(ctx context.Context, ruleID uuid.UUID) (*sqlc.GetAutomationRuleStatsRowRow, error)
 
+	GetProjectHierarchy(ctx context.Context, projectID uuid.UUID) (*sqlc.GetProjectHierarchyForAutomationRow, error)
+	GetWorkspaceHierarchy(ctx context.Context, wsID uuid.UUID) (*sqlc.GetWorkspaceHierarchyForAutomationRow, error)
+	ResolveScopeRole(ctx context.Context, projectID, workspaceID, orgID *uuid.UUID, userID uuid.UUID) (string, error)
+
 	ListActiveRulesByTrigger(ctx context.Context, trigger sqlc.TriggerType, projectID, workspaceID, orgID pgtype.UUID) ([]sqlc.AutomationRule, error)
 	IncrementRuleExecution(ctx context.Context, id uuid.UUID) error
 	CreateExecutionRecord(ctx context.Context, params sqlc.CreateRuleExecutionRecordParams) error
 
 	GetTaskScope(ctx context.Context, taskID uuid.UUID) (*sqlc.GetTaskForAutomationActionRow, error)
+	ValidateTaskParticipants(ctx context.Context, projectID uuid.UUID, userIDs []uuid.UUID) (bool, error)
+	ValidateTaskStatus(ctx context.Context, taskID, statusID uuid.UUID) (*sqlc.ValidateTaskStatusForAutomationRow, error)
+	ValidateTaskLabel(ctx context.Context, taskID, labelID uuid.UUID) (bool, error)
+	ValidateSprint(ctx context.Context, taskID, sprintID uuid.UUID) (bool, error)
+	IsUserActiveMemberInProject(ctx context.Context, projectID, userID uuid.UUID) (bool, error)
 	ReplaceTaskAssignees(ctx context.Context, taskID uuid.UUID, assigneeIDs []uuid.UUID) error
-	UpdateTaskStatus(ctx context.Context, taskID, statusID uuid.UUID) (*sqlc.UpdateTaskStatusForAutomationRow, *sqlc.GetTaskStatusSummaryForAutomationRow, error)
+	UpdateTaskStatus(ctx context.Context, taskID, statusID uuid.UUID, isDone bool) (*sqlc.UpdateTaskStatusForAutomationRow, *sqlc.GetTaskStatusSummaryForAutomationRow, error)
 	AddTaskLabel(ctx context.Context, taskID, labelID uuid.UUID) error
+	RemoveTaskLabel(ctx context.Context, taskID, labelID uuid.UUID) error
+	MoveTaskToSprint(ctx context.Context, taskID, sprintID uuid.UUID) error
 	AddTaskComment(ctx context.Context, taskID, authorID uuid.UUID, content string) (*sqlc.InsertTaskCommentForAutomationRow, error)
 	UpdateTaskPriority(ctx context.Context, taskID uuid.UUID, priority sqlc.TaskPriority) error
 	UpdateTaskDueDate(ctx context.Context, taskID uuid.UUID, dueDate time.Time) error
@@ -76,6 +88,63 @@ func (r *pgRepository) ListRules(ctx context.Context, projectID, workspaceID, or
 		WorkspaceID:    workspaceID,
 		OrganizationID: orgID,
 	})
+}
+
+func (r *pgRepository) ListAccessibleRules(ctx context.Context, userID uuid.UUID) ([]sqlc.ListAccessibleAutomationRulesForUserRow, error) {
+	return r.queries.ListAccessibleAutomationRulesForUser(ctx, userID)
+}
+
+func (r *pgRepository) GetProjectHierarchy(ctx context.Context, projectID uuid.UUID) (*sqlc.GetProjectHierarchyForAutomationRow, error) {
+	row, err := r.queries.GetProjectHierarchyForAutomation(ctx, projectID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (r *pgRepository) GetWorkspaceHierarchy(ctx context.Context, wsID uuid.UUID) (*sqlc.GetWorkspaceHierarchyForAutomationRow, error) {
+	row, err := r.queries.GetWorkspaceHierarchyForAutomation(ctx, wsID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (r *pgRepository) ResolveScopeRole(ctx context.Context, projectID, workspaceID, orgID *uuid.UUID, userID uuid.UUID) (string, error) {
+	var role string
+	var err error
+	switch {
+	case projectID != nil && *projectID != uuid.Nil:
+		role, err = r.queries.GetAutomationProjectRoleForUser(ctx, sqlc.GetAutomationProjectRoleForUserParams{
+			ID:   *projectID,
+			ID_2: userID,
+		})
+	case workspaceID != nil && *workspaceID != uuid.Nil:
+		role, err = r.queries.GetAutomationWorkspaceRoleForUser(ctx, sqlc.GetAutomationWorkspaceRoleForUserParams{
+			ID:   *workspaceID,
+			ID_2: userID,
+		})
+	case orgID != nil && *orgID != uuid.Nil:
+		role, err = r.queries.GetAutomationOrgRoleForUser(ctx, sqlc.GetAutomationOrgRoleForUserParams{
+			ID:   *orgID,
+			ID_2: userID,
+		})
+	default:
+		return "", nil
+	}
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", nil
+		}
+		return "", err
+	}
+	return role, nil
 }
 
 func (r *pgRepository) ListRuleExecutions(ctx context.Context, ruleID uuid.UUID, limit int32) ([]sqlc.ListRuleExecutionsByRuleIDRow, error) {
@@ -158,10 +227,70 @@ func (r *pgRepository) ReplaceTaskAssignees(ctx context.Context, taskID uuid.UUI
 	})
 }
 
-func (r *pgRepository) UpdateTaskStatus(ctx context.Context, taskID, statusID uuid.UUID) (*sqlc.UpdateTaskStatusForAutomationRow, *sqlc.GetTaskStatusSummaryForAutomationRow, error) {
+func (r *pgRepository) ValidateTaskParticipants(ctx context.Context, projectID uuid.UUID, userIDs []uuid.UUID) (bool, error) {
+	if len(userIDs) == 0 {
+		return false, nil
+	}
+	return r.queries.HasIneligibleTaskParticipants(ctx, sqlc.HasIneligibleTaskParticipantsParams{
+		ProjectIds: []uuid.UUID{projectID},
+		UserIds:    userIDs,
+	})
+}
+
+func (r *pgRepository) ValidateTaskStatus(ctx context.Context, taskID, statusID uuid.UUID) (*sqlc.ValidateTaskStatusForAutomationRow, error) {
+	row, err := r.queries.ValidateTaskStatusForAutomation(ctx, sqlc.ValidateTaskStatusForAutomationParams{
+		ID:   taskID,
+		ID_2: statusID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (r *pgRepository) ValidateTaskLabel(ctx context.Context, taskID, labelID uuid.UUID) (bool, error) {
+	_, err := r.queries.ValidateTaskLabelForAutomation(ctx, sqlc.ValidateTaskLabelForAutomationParams{
+		ID:   taskID,
+		ID_2: labelID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func (r *pgRepository) ValidateSprint(ctx context.Context, taskID, sprintID uuid.UUID) (bool, error) {
+	_, err := r.queries.ValidateSprintForAutomation(ctx, sqlc.ValidateSprintForAutomationParams{
+		ID:   taskID,
+		ID_2: sprintID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func (r *pgRepository) IsUserActiveMemberInProject(ctx context.Context, projectID, userID uuid.UUID) (bool, error) {
+	return r.queries.IsUserActiveMemberInProjectScope(ctx, sqlc.IsUserActiveMemberInProjectScopeParams{
+		ID:   projectID,
+		ID_2: userID,
+	})
+}
+
+func (r *pgRepository) UpdateTaskStatus(ctx context.Context, taskID, statusID uuid.UUID, isDone bool) (*sqlc.UpdateTaskStatusForAutomationRow, *sqlc.GetTaskStatusSummaryForAutomationRow, error) {
 	updated, err := r.queries.UpdateTaskStatusForAutomation(ctx, sqlc.UpdateTaskStatusForAutomationParams{
 		ID:       taskID,
 		StatusID: statusID,
+		Column3:  isDone,
 	})
 	if err != nil {
 		return nil, nil, apperror.Map(err)
@@ -178,6 +307,22 @@ func (r *pgRepository) AddTaskLabel(ctx context.Context, taskID, labelID uuid.UU
 		TaskID:  taskID,
 		LabelID: labelID,
 	})
+}
+
+func (r *pgRepository) RemoveTaskLabel(ctx context.Context, taskID, labelID uuid.UUID) error {
+	_, err := r.queries.RemoveTaskLabelForAutomation(ctx, sqlc.RemoveTaskLabelForAutomationParams{
+		TaskID:  taskID,
+		LabelID: labelID,
+	})
+	return err
+}
+
+func (r *pgRepository) MoveTaskToSprint(ctx context.Context, taskID, sprintID uuid.UUID) error {
+	_, err := r.queries.MoveTaskToSprintForAutomation(ctx, sqlc.MoveTaskToSprintForAutomationParams{
+		ID:       taskID,
+		SprintID: pgtype.UUID{Bytes: sprintID, Valid: true},
+	})
+	return err
 }
 
 func (r *pgRepository) AddTaskComment(ctx context.Context, taskID, authorID uuid.UUID, content string) (*sqlc.InsertTaskCommentForAutomationRow, error) {

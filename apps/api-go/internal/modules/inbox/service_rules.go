@@ -32,6 +32,50 @@ func (s *service) GetRules(ctx context.Context, projectID uuid.UUID) ([]RuleResp
 	return out, nil
 }
 
+func (s *service) validateRuleActions(ctx context.Context, projectID uuid.UUID, actions map[string]any) error {
+	if actions == nil {
+		return nil
+	}
+	if p, ok := actions["setPriority"].(string); ok && strings.TrimSpace(p) != "" {
+		switch sqlc.TaskPriority(strings.ToUpper(strings.TrimSpace(p))) {
+		case sqlc.TaskPriorityLOWEST, sqlc.TaskPriorityLOW, sqlc.TaskPriorityMEDIUM, sqlc.TaskPriorityHIGH, sqlc.TaskPriorityHIGHEST:
+		default:
+			return apperror.BadRequest("Rule setPriority is invalid")
+		}
+	}
+	for _, statusKey := range []string{"setStatusId", "statusId"} {
+		if raw, ok := actions[statusKey].(string); ok && strings.TrimSpace(raw) != "" {
+			sid, err := uuid.Parse(strings.TrimSpace(raw))
+			if err != nil {
+				return apperror.BadRequest(statusKey + " must be a valid UUID")
+			}
+			valid, vErr := s.repo.ValidateProjectStatus(ctx, projectID, sid)
+			if vErr != nil {
+				return fmt.Errorf("validate rule status: %w", vErr)
+			}
+			if !valid {
+				return apperror.BadRequest(statusKey + " must belong to the project's active workflow")
+			}
+		}
+	}
+	for _, assigneeKey := range []string{"setAssigneeId", "assignTo"} {
+		if raw, ok := actions[assigneeKey].(string); ok && strings.TrimSpace(raw) != "" {
+			uid, err := uuid.Parse(strings.TrimSpace(raw))
+			if err != nil {
+				return apperror.BadRequest(assigneeKey + " must be a valid UUID")
+			}
+			valid, vErr := s.repo.ValidateProjectParticipant(ctx, projectID, uid)
+			if vErr != nil {
+				return fmt.Errorf("validate rule assignee: %w", vErr)
+			}
+			if !valid {
+				return apperror.BadRequest(assigneeKey + " must be an active member of the project's organization or workspace")
+			}
+		}
+	}
+	return nil
+}
+
 func (s *service) CreateRule(ctx context.Context, projectID uuid.UUID, req CreateRuleRequest) (*RuleResponse, error) {
 	inbox, err := s.repo.GetInboxByProjectID(ctx, projectID)
 	if err != nil {
@@ -39,6 +83,9 @@ func (s *service) CreateRule(ctx context.Context, projectID uuid.UUID, req Creat
 	}
 	if inbox == nil {
 		return nil, apperror.NotFound("Inbox not found for this project")
+	}
+	if vErr := s.validateRuleActions(ctx, projectID, req.Actions); vErr != nil {
+		return nil, vErr
 	}
 
 	condJSON, err := encodeJSONMap(req.Conditions)
@@ -77,7 +124,10 @@ func (s *service) CreateRule(ctx context.Context, projectID uuid.UUID, req Creat
 	return &res, nil
 }
 
-func (s *service) UpdateRule(ctx context.Context, ruleID uuid.UUID, req CreateRuleRequest) (*RuleResponse, error) {
+func (s *service) UpdateRule(ctx context.Context, projectID, ruleID uuid.UUID, req CreateRuleRequest) (*RuleResponse, error) {
+	if vErr := s.validateRuleActions(ctx, projectID, req.Actions); vErr != nil {
+		return nil, vErr
+	}
 	params := sqlc.UpdateInboxRuleByIDParams{
 		ID:          ruleID,
 		Description: toPgText(req.Description),

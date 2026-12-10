@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/shared/apperror"
 )
@@ -40,14 +41,21 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
+func requireLabelRole(effectiveRole string, minRole middleware.Role, msg string) error {
+	if middleware.RoleRank[middleware.Role(effectiveRole)] < middleware.RoleRank[minRole] {
+		return apperror.Forbidden(msg)
+	}
+	return nil
+}
+
 func (s *service) Create(ctx context.Context, req CreateLabelRequest, userID uuid.UUID) (*LabelResponse, error) {
 	projectID := uuid.MustParse(req.ProjectID)
 	proj, err := s.repo.GetProjectWorkspace(ctx, projectID, userID)
 	if err != nil {
 		return nil, apperror.NotFound("Project not found")
 	}
-	if !proj.IsWsMember {
-		return nil, apperror.Forbidden("You do not have permission to create labels in this project")
+	if rErr := requireLabelRole(proj.EffectiveRole, middleware.RoleMember, "You do not have permission to create labels in this project"); rErr != nil {
+		return nil, rErr
 	}
 
 	var desc pgtype.Text
@@ -85,8 +93,8 @@ func (s *service) FindAll(ctx context.Context, projectID *uuid.UUID, userID uuid
 		if err != nil {
 			return nil, apperror.NotFound("Project not found")
 		}
-		if !proj.IsWsMember {
-			return nil, apperror.Forbidden("You do not have permission to view labels in this project")
+		if rErr := requireLabelRole(proj.EffectiveRole, middleware.RoleViewer, "You do not have permission to view labels in this project"); rErr != nil {
+			return nil, rErr
 		}
 		rows, err := s.repo.ListByWorkspaceID(ctx, proj.WorkspaceID)
 		if err != nil {
@@ -157,11 +165,11 @@ func (s *service) FindOne(ctx context.Context, id, userID uuid.UUID) (*LabelResp
 	if err != nil {
 		return nil, apperror.NotFound("Label not found")
 	}
-	if !details.IsWsMember {
-		return nil, apperror.Forbidden("You do not have permission to view this label")
+	if rErr := requireLabelRole(details.EffectiveRole, middleware.RoleViewer, "You do not have permission to view this label"); rErr != nil {
+		return nil, rErr
 	}
 
-	entries, err := s.repo.ListTaskLabelEntries(ctx, id)
+	entries, err := s.repo.ListTaskLabelEntries(ctx, id, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list label tasks: %w", err)
 	}
@@ -224,8 +232,8 @@ func (s *service) Update(ctx context.Context, id uuid.UUID, req UpdateLabelReque
 	if err != nil {
 		return nil, apperror.NotFound("Label not found")
 	}
-	if !details.IsWsMember {
-		return nil, apperror.Forbidden("You do not have permission to update labels in this project")
+	if rErr := requireLabelRole(details.EffectiveRole, middleware.RoleMember, "You do not have permission to update labels in this project"); rErr != nil {
+		return nil, rErr
 	}
 
 	params := sqlc.UpdateLabelByIDParams{
@@ -265,8 +273,8 @@ func (s *service) Remove(ctx context.Context, id, userID uuid.UUID) error {
 	if err != nil {
 		return apperror.NotFound("Label not found")
 	}
-	if !details.IsWsMember {
-		return apperror.Forbidden("You do not have permission to delete labels in this project")
+	if rErr := requireLabelRole(details.EffectiveRole, middleware.RoleMember, "You do not have permission to delete labels in this project"); rErr != nil {
+		return rErr
 	}
 
 	affected, err := s.repo.DeleteByID(ctx, id)
@@ -279,21 +287,24 @@ func (s *service) Remove(ctx context.Context, id, userID uuid.UUID) error {
 	return nil
 }
 
-func (s *service) resolveTaskAccess(ctx context.Context, taskIDOrSlug string, userID uuid.UUID, forbidMsg string) (*sqlc.FindTaskWorkspaceAccessByIDOrSlugRow, error) {
+func (s *service) resolveTaskAccess(ctx context.Context, taskIDOrSlug string, userID uuid.UUID, minRole middleware.Role, forbidMsg string) (*sqlc.FindTaskWorkspaceAccessByIDOrSlugRow, error) {
 	task, err := s.repo.FindTaskWorkspaceAccess(ctx, taskIDOrSlug, userID)
 	if err != nil {
 		return nil, apperror.NotFound("Task not found")
 	}
-	if !task.IsWsMember {
-		return nil, apperror.Forbidden(forbidMsg)
+	if rErr := requireLabelRole(task.EffectiveRole, minRole, forbidMsg); rErr != nil {
+		return nil, rErr
 	}
 	return task, nil
 }
 
 func (s *service) AssignLabelToTask(ctx context.Context, req AssignLabelRequest, userID uuid.UUID) error {
-	task, err := s.resolveTaskAccess(ctx, req.TaskID, userID, "You do not have permission to modify labels in this project")
+	task, err := s.resolveTaskAccess(ctx, req.TaskID, userID, middleware.RoleMember, "You do not have permission to modify labels in this project")
 	if err != nil {
 		return err
+	}
+	if task.ProjectArchived {
+		return apperror.BadRequest("Cannot assign label to task in archived project")
 	}
 
 	labelID := uuid.MustParse(req.LabelID)
@@ -301,8 +312,8 @@ func (s *service) AssignLabelToTask(ctx context.Context, req AssignLabelRequest,
 	if err != nil {
 		return apperror.NotFound("Label not found")
 	}
-	if task.WorkspaceID != lbl.ProjectWorkspaceID && !lbl.InTargetWorkspace {
-		return apperror.Conflict("Task and label must belong to the same workspace or be inherited")
+	if lbl.LabelOrganizationID != task.OrganizationID || (task.WorkspaceID != lbl.ProjectWorkspaceID && !lbl.InTargetWorkspace) {
+		return apperror.Conflict("Task and label must belong to the same organization and workspace or be inherited")
 	}
 
 	if err := s.repo.AssignSingleTx(ctx, task.TaskID, labelID, task.WorkspaceID); err != nil {
@@ -315,7 +326,7 @@ func (s *service) AssignLabelToTask(ctx context.Context, req AssignLabelRequest,
 }
 
 func (s *service) RemoveLabelFromTask(ctx context.Context, taskIDOrSlug string, labelID, userID uuid.UUID) error {
-	task, err := s.resolveTaskAccess(ctx, taskIDOrSlug, userID, "You do not have permission to modify labels in this project")
+	task, err := s.resolveTaskAccess(ctx, taskIDOrSlug, userID, middleware.RoleMember, "You do not have permission to modify labels in this project")
 	if err != nil {
 		return err
 	}
@@ -334,9 +345,12 @@ func (s *service) AssignMultipleLabelsToTask(ctx context.Context, req AssignMult
 		return apperror.BadRequest("labelIds array cannot be empty")
 	}
 
-	task, err := s.resolveTaskAccess(ctx, req.TaskID, userID, "You do not have permission to modify labels in this project")
+	task, err := s.resolveTaskAccess(ctx, req.TaskID, userID, middleware.RoleMember, "You do not have permission to modify labels in this project")
 	if err != nil {
 		return err
+	}
+	if task.ProjectArchived {
+		return apperror.BadRequest("Cannot assign labels to task in archived project")
 	}
 
 	uniqueIDs := make([]uuid.UUID, 0, len(req.LabelIDs))
@@ -349,7 +363,7 @@ func (s *service) AssignMultipleLabelsToTask(ctx context.Context, req AssignMult
 		}
 	}
 
-	validIDs, err := s.repo.ListWorkspaceValidLabelIDs(ctx, uniqueIDs, task.WorkspaceID)
+	validIDs, err := s.repo.ListWorkspaceValidLabelIDs(ctx, uniqueIDs, task.WorkspaceID, task.OrganizationID)
 	if err != nil {
 		return fmt.Errorf("verify label workspace membership: %w", err)
 	}
@@ -364,7 +378,7 @@ func (s *service) AssignMultipleLabelsToTask(ctx context.Context, req AssignMult
 }
 
 func (s *service) GetTaskLabels(ctx context.Context, taskIDOrSlug string, userID uuid.UUID) ([]LabelResponse, error) {
-	task, err := s.resolveTaskAccess(ctx, taskIDOrSlug, userID, "You do not have permission to view labels in this project")
+	task, err := s.resolveTaskAccess(ctx, taskIDOrSlug, userID, middleware.RoleViewer, "You do not have permission to view labels in this project")
 	if err != nil {
 		return nil, err
 	}

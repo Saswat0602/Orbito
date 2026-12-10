@@ -1,5 +1,25 @@
 -- name: GetProjectByIDForInbox :one
-SELECT id, slug, name, workspace_id FROM "projects" WHERE id = $1 LIMIT 1;
+SELECT p.id, p.slug, p.name, p.workspace_id, p.workflow_id, w.organization_id
+FROM "projects" p
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE p.id = $1 AND NOT p.archive AND NOT w.archive AND NOT o.archive
+LIMIT 1;
+
+-- name: ValidateStatusBelongsToProjectForInbox :one
+SELECT ts.id
+FROM "projects" p
+JOIN "task_statuses" ts ON ts.workflow_id = p.workflow_id
+WHERE p.id = $1 AND ts.id = $2 AND ts.deleted_at IS NULL AND NOT p.archive
+LIMIT 1;
+
+-- name: GetFirstActiveStatusForProjectInbox :one
+SELECT ts.id
+FROM "projects" p
+JOIN "task_statuses" ts ON ts.workflow_id = p.workflow_id
+WHERE p.id = $1 AND ts.deleted_at IS NULL AND NOT p.archive
+ORDER BY ts.position ASC
+LIMIT 1;
 
 -- name: GetInboxProjectAccess :one
 SELECT CASE
@@ -151,8 +171,10 @@ FROM "email_accounts" ea
 JOIN "project_inboxes" pi ON ea.project_inbox_id = pi.id
 JOIN "projects" p ON pi.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
 WHERE ea.sync_enabled = true
-  AND pi.enabled = true;
+  AND pi.enabled = true
+  AND NOT p.archive AND NOT w.archive AND NOT o.archive;
 
 -- name: GetEmailAccountSyncDetailsByProjectID :one
 SELECT
@@ -165,7 +187,9 @@ FROM "email_accounts" ea
 JOIN "project_inboxes" pi ON ea.project_inbox_id = pi.id
 JOIN "projects" p ON pi.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
 WHERE pi.project_id = $1
+  AND NOT p.archive AND NOT w.archive AND NOT o.archive
 LIMIT 1;
 
 -- name: UpdateEmailAccountSyncState :exec
@@ -216,9 +240,11 @@ FROM "inbox_messages" im
 JOIN "project_inboxes" pi ON im.project_inbox_id = pi.id
 JOIN "projects" p ON pi.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
 LEFT JOIN "tasks" t ON t.inbox_message_id = im.id AND t.project_id = pi.project_id
 LEFT JOIN "users" u ON im.converted_by = u.id
 WHERE im.id = $1
+  AND NOT p.archive AND NOT w.archive AND NOT o.archive
 LIMIT 1;
 
 -- name: FindInboxMessageByMessageID :one

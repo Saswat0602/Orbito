@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/shared/ctxhelper"
 	"github.com/stretchr/testify/assert"
@@ -54,7 +55,7 @@ func (m *mockRepo) CreateWithWorkspaceTx(_ context.Context, arg sqlc.CreateLabel
 		CreatedAt:     now,
 		UpdatedAt:     now,
 		WorkspaceID:   workspaceID,
-		IsWsMember:    true,
+		EffectiveRole: string(middleware.RoleMember),
 		ProjectName:   "Demo",
 		ProjectSlug:   "demo",
 		WorkspaceName: "WS",
@@ -85,7 +86,7 @@ func (m *mockRepo) ListAccessibleForUser(_ context.Context, _ uuid.UUID) ([]sqlc
 	return []sqlc.ListAccessibleLabelsForUserRow{}, nil
 }
 
-func (m *mockRepo) ListTaskLabelEntries(_ context.Context, _ uuid.UUID) ([]sqlc.ListTaskLabelEntriesByLabelIDRow, error) {
+func (m *mockRepo) ListTaskLabelEntries(_ context.Context, _, _ uuid.UUID) ([]sqlc.ListTaskLabelEntriesByLabelIDRow, error) {
 	return nil, nil
 }
 
@@ -140,10 +141,10 @@ func (m *mockRepo) RemoveTaskLabel(_ context.Context, taskID, labelID uuid.UUID)
 	return 0, nil
 }
 
-func (m *mockRepo) ListWorkspaceValidLabelIDs(_ context.Context, labelIDs []uuid.UUID, workspaceID uuid.UUID) ([]uuid.UUID, error) {
+func (m *mockRepo) ListWorkspaceValidLabelIDs(_ context.Context, labelIDs []uuid.UUID, workspaceID, orgID uuid.UUID) ([]uuid.UUID, error) {
 	valid := make([]uuid.UUID, 0, len(labelIDs))
 	for _, id := range labelIDs {
-		if lc, ok := m.labelCheck[id]; ok && (lc.ProjectWorkspaceID == workspaceID || lc.InTargetWorkspace) {
+		if lc, ok := m.labelCheck[id]; ok && lc.LabelOrganizationID == orgID && (lc.ProjectWorkspaceID == workspaceID || lc.InTargetWorkspace) {
 			valid = append(valid, id)
 		}
 	}
@@ -166,34 +167,64 @@ func TestLabelsService_CRUDAndTaskAssignment(t *testing.T) {
 
 	userID := uuid.New()
 	wsID := uuid.New()
+	orgID := uuid.New()
 	projID := uuid.New()
 	taskID := uuid.New()
 
 	repo.projWS[projID] = &sqlc.GetProjectWorkspaceForLabelRow{
-		ID:          projID,
-		WorkspaceID: wsID,
-		IsWsMember:  false,
+		ID:             projID,
+		WorkspaceID:    wsID,
+		OrganizationID: orgID,
+		EffectiveRole:  "",
 	}
 
 	_, err := svc.Create(ctx, CreateLabelRequest{Name: "Bug", Color: "#FF5733", ProjectID: projID.String()}, userID)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "permission")
 
-	repo.projWS[projID].IsWsMember = true
+	// VIEWER must not create labels
+	repo.projWS[projID].EffectiveRole = string(middleware.RoleViewer)
+	_, err = svc.Create(ctx, CreateLabelRequest{Name: "Bug", Color: "#FF5733", ProjectID: projID.String()}, userID)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "permission")
+
+	repo.projWS[projID].EffectiveRole = string(middleware.RoleMember)
 	created, err := svc.Create(ctx, CreateLabelRequest{Name: "Bug", Color: "#FF5733", ProjectID: projID.String()}, userID)
 	require.NoError(t, err)
 	assert.Equal(t, "Bug", created.Name)
+	repo.labelCheck[uuid.MustParse(created.ID)].LabelOrganizationID = orgID
 
 	repo.tasks["ORB-1"] = &sqlc.FindTaskWorkspaceAccessByIDOrSlugRow{
-		TaskID:      taskID,
-		ProjectID:   projID,
-		WorkspaceID: wsID,
-		IsWsMember:  true,
+		TaskID:         taskID,
+		ProjectID:      projID,
+		WorkspaceID:    wsID,
+		OrganizationID: orgID,
+		EffectiveRole:  string(middleware.RoleMember),
 	}
 
 	err = svc.AssignLabelToTask(ctx, AssignLabelRequest{TaskID: "ORB-1", LabelID: created.ID}, userID)
 	require.NoError(t, err)
 	assert.True(t, repo.assigned[taskID.String()+":"+created.ID])
+
+	// VIEWER must be blocked from assigning or removing labels
+	repo.tasks["ORB-1"].EffectiveRole = string(middleware.RoleViewer)
+	err = svc.AssignLabelToTask(ctx, AssignLabelRequest{TaskID: "ORB-1", LabelID: created.ID}, userID)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "permission")
+	_, err = svc.GetTaskLabels(ctx, "ORB-1", userID)
+	require.NoError(t, err)
+
+	// Cross-organization label must be rejected for MEMBER
+	repo.tasks["ORB-1"].EffectiveRole = string(middleware.RoleMember)
+	foreignLbl := uuid.New()
+	repo.labelCheck[foreignLbl] = &sqlc.GetLabelWorkspaceCheckRow{
+		ID:                  foreignLbl,
+		ProjectWorkspaceID:  wsID,
+		LabelOrganizationID: uuid.New(),
+		InTargetWorkspace:   true,
+	}
+	err = svc.AssignLabelToTask(ctx, AssignLabelRequest{TaskID: "ORB-1", LabelID: foreignLbl.String()}, userID)
+	require.Error(t, err)
 
 	err = svc.AssignMultipleLabelsToTask(ctx, AssignMultipleLabelsRequest{TaskID: "ORB-1", LabelIDs: []string{created.ID}}, userID)
 	require.NoError(t, err)

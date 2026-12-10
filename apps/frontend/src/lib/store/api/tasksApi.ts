@@ -307,7 +307,7 @@ export const tasksApi = apiSlice.injectEndpoints({
       providesTags: (_res, _err, taskId) => [{ type: 'Label', id: taskId }],
     }),
 
-    getAllLabels: builder.query<Label[], { organizationId?: string } | void>({
+    getAllLabels: builder.query<Label[], { projectId?: string; organizationId?: string } | void>({
       query: (params) => ({
         url: ENDPOINTS.labels.list,
         params: params || {},
@@ -315,7 +315,7 @@ export const tasksApi = apiSlice.injectEndpoints({
       providesTags: ['Label'],
     }),
 
-    createLabel: builder.mutation<Label, { name: string; color: string; organizationId?: string }>({
+    createLabel: builder.mutation<Label, { name: string; color: string; projectId?: string; organizationId?: string }>({
       query: (body) => ({
         url: ENDPOINTS.labels.create,
         method: 'POST',

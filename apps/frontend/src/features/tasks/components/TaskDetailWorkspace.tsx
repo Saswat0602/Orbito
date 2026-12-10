@@ -1433,7 +1433,7 @@ export function TaskDetailWorkspace({
 
             {/* Labels */}
             <div className="pt-2 border-t border-zinc-850">
-              <TaskLabels taskId={task.id} canEdit={canEdit} />
+              <TaskLabels taskId={task.id} projectId={task.projectId} canEdit={canEdit} />
             </div>
           </div>
         </div>

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/platform/queue"
 )
@@ -82,102 +83,213 @@ func (s *service) ExecuteJob(ctx context.Context, payload ExecutionJobPayload) e
 	return nil
 }
 
+func validateRuleGovernsTask(rule *sqlc.GetAutomationRuleDetailByIDRow, taskScope *sqlc.GetTaskForAutomationActionRow) error {
+	if !rule.ProjectID.Valid && !rule.WorkspaceID.Valid && !rule.OrganizationID.Valid {
+		return fmt.Errorf("automation rule has no valid tenant scope")
+	}
+	if rule.ProjectID.Valid && uuid.UUID(rule.ProjectID.Bytes) != taskScope.ProjectID {
+		return fmt.Errorf("rule project scope mismatch")
+	}
+	if rule.WorkspaceID.Valid && uuid.UUID(rule.WorkspaceID.Bytes) != taskScope.WorkspaceID {
+		return fmt.Errorf("rule workspace scope mismatch")
+	}
+	if rule.OrganizationID.Valid && uuid.UUID(rule.OrganizationID.Bytes) != taskScope.OrganizationID {
+		return fmt.Errorf("rule organization scope mismatch")
+	}
+	return nil
+}
+
+func (s *service) verifyRuleCreatorAccess(ctx context.Context, rule *sqlc.GetAutomationRuleDetailByIDRow) error {
+	if !rule.CreatedByID.Valid {
+		return nil
+	}
+	creatorID := uuid.UUID(rule.CreatedByID.Bytes)
+	roleStr, err := s.repo.ResolveScopeRole(ctx, pgUUIDPtrVal(rule.ProjectID), pgUUIDPtrVal(rule.WorkspaceID), pgUUIDPtrVal(rule.OrganizationID), creatorID)
+	if err != nil {
+		return fmt.Errorf("verify rule creator role: %w", err)
+	}
+	if middleware.RoleRank[middleware.Role(roleStr)] < middleware.RoleRank[middleware.RoleMember] {
+		return fmt.Errorf("rule creator no longer holds write permissions in rule scope")
+	}
+	return nil
+}
+
 func (s *service) performAction(ctx context.Context, rule *sqlc.GetAutomationRuleDetailByIDRow, triggerData map[string]any) (map[string]any, error) {
 	actionCfg := decodeJSONMap(rule.ActionConfig)
 	if len(actionCfg) == 0 {
 		return nil, fmt.Errorf("action configuration is required")
 	}
+	taskID, err := extractTaskUUID(triggerData)
+	if err != nil {
+		return nil, err
+	}
+	taskScope, err := s.repo.GetTaskScope(ctx, taskID)
+	if err != nil {
+		return nil, fmt.Errorf("load task scope: %w", err)
+	}
+	if taskScope == nil {
+		return nil, fmt.Errorf("task %s not found or project archived", taskID)
+	}
+	if err := validateRuleGovernsTask(rule, taskScope); err != nil {
+		return nil, err
+	}
+	if err := s.verifyRuleCreatorAccess(ctx, rule); err != nil {
+		return nil, err
+	}
 
 	switch rule.ActionType {
 	case sqlc.ActionTypeASSIGNTASK:
-		return s.execAssignTask(ctx, triggerData, actionCfg)
+		return s.execAssignTask(ctx, taskScope, actionCfg)
 	case sqlc.ActionTypeCHANGESTATUS:
-		return s.execChangeStatus(ctx, triggerData, actionCfg)
+		return s.execChangeStatus(ctx, taskScope, actionCfg)
 	case sqlc.ActionTypeADDLABEL:
-		return s.execAddLabel(ctx, triggerData, actionCfg)
+		return s.execAddLabel(ctx, taskScope, actionCfg)
+	case sqlc.ActionTypeREMOVELABEL:
+		return s.execRemoveLabel(ctx, taskScope, actionCfg)
+	case sqlc.ActionTypeMOVETOSPRINT:
+		return s.execMoveToSprint(ctx, taskScope, actionCfg)
 	case sqlc.ActionTypeSENDNOTIFICATION:
-		return s.execSendNotification(ctx, triggerData, actionCfg)
+		return s.execSendNotification(ctx, taskScope, triggerData, actionCfg)
 	case sqlc.ActionTypeADDCOMMENT:
-		return s.execAddComment(ctx, rule, triggerData, actionCfg)
+		return s.execAddComment(ctx, rule, taskScope, actionCfg)
 	case sqlc.ActionTypeCHANGEPRIORITY:
-		return s.execChangePriority(ctx, triggerData, actionCfg)
+		return s.execChangePriority(ctx, taskScope, actionCfg)
 	case sqlc.ActionTypeSETDUEDATE:
-		return s.execSetDueDate(ctx, triggerData, actionCfg)
+		return s.execSetDueDate(ctx, taskScope, actionCfg)
 	default:
 		return nil, fmt.Errorf("unsupported action type: %s", rule.ActionType)
 	}
 }
 
-func (s *service) execAssignTask(ctx context.Context, triggerData, cfg map[string]any) (map[string]any, error) {
-	taskID, err := extractTaskUUID(triggerData)
-	if err != nil {
-		return nil, err
-	}
+func (s *service) execAssignTask(ctx context.Context, taskScope *sqlc.GetTaskForAutomationActionRow, cfg map[string]any) (map[string]any, error) {
 	assigneeIDs := extractUUIDSlice(cfg, "assigneeId")
 	if len(assigneeIDs) == 0 {
 		assigneeIDs = extractUUIDSlice(cfg, "assigneeIds")
 	}
-	if err := s.repo.ReplaceTaskAssignees(ctx, taskID, assigneeIDs); err != nil {
-		return nil, err
-	}
-	taskScope, _ := s.repo.GetTaskScope(ctx, taskID)
-	if s.emitter != nil && taskScope != nil {
-		for _, aid := range assigneeIDs {
-			s.emitter.EmitTaskAssigned(taskScope.ProjectID.String(), taskID.String(), map[string]any{"assigneeId": aid.String()})
+	if len(assigneeIDs) > 0 {
+		ineligible, err := s.repo.ValidateTaskParticipants(ctx, taskScope.ProjectID, assigneeIDs)
+		if err != nil {
+			return nil, fmt.Errorf("validate automation assignees: %w", err)
+		}
+		if ineligible {
+			return nil, fmt.Errorf("automation assignee must be an active member of the project's organization, workspace, or project")
 		}
 	}
-	return map[string]any{"success": true, "taskId": taskID.String(), "assigneeIds": uuidsToStrings(assigneeIDs)}, nil
-}
-
-func (s *service) execChangeStatus(ctx context.Context, triggerData, cfg map[string]any) (map[string]any, error) {
-	taskID, err := extractTaskUUID(triggerData)
-	if err != nil {
+	if err := s.repo.ReplaceTaskAssignees(ctx, taskScope.ID, assigneeIDs); err != nil {
 		return nil, err
 	}
+	if s.emitter != nil {
+		for _, aid := range assigneeIDs {
+			s.emitter.EmitTaskAssigned(taskScope.ProjectID.String(), taskScope.ID.String(), map[string]any{"assigneeId": aid.String()})
+		}
+	}
+	return map[string]any{"success": true, "taskId": taskScope.ID.String(), "assigneeIds": uuidsToStrings(assigneeIDs)}, nil
+}
+
+func (s *service) execChangeStatus(ctx context.Context, taskScope *sqlc.GetTaskForAutomationActionRow, cfg map[string]any) (map[string]any, error) {
 	statusID, err := extractConfigUUID(cfg, "statusId")
 	if err != nil {
 		return nil, err
 	}
-	updated, statusRow, err := s.repo.UpdateTaskStatus(ctx, taskID, statusID)
+	validStatus, err := s.repo.ValidateTaskStatus(ctx, taskScope.ID, statusID)
+	if err != nil {
+		return nil, fmt.Errorf("validate automation status: %w", err)
+	}
+	if validStatus == nil {
+		return nil, fmt.Errorf("status %s does not belong to task project workflow", statusID)
+	}
+	isDone := validStatus.Category == sqlc.StatusCategoryDONE
+	updated, statusRow, err := s.repo.UpdateTaskStatus(ctx, taskScope.ID, statusID, isDone)
 	if err != nil {
 		return nil, err
 	}
 	if s.emitter != nil && updated != nil {
-		s.emitter.EmitTaskStatusChanged(updated.ProjectID.String(), taskID.String(), map[string]any{
+		s.emitter.EmitTaskStatusChanged(updated.ProjectID.String(), taskScope.ID.String(), map[string]any{
 			"statusId": statusID.String(),
 			"status":   statusRow,
 		})
 	}
-	res := map[string]any{"success": true, "taskId": taskID.String(), "statusId": statusID.String()}
+	res := map[string]any{"success": true, "taskId": taskScope.ID.String(), "statusId": statusID.String()}
 	if statusRow != nil {
 		res["statusName"] = statusRow.Name
 	}
 	return res, nil
 }
 
-func (s *service) execAddLabel(ctx context.Context, triggerData, cfg map[string]any) (map[string]any, error) {
-	taskID, err := extractTaskUUID(triggerData)
-	if err != nil {
-		return nil, err
-	}
+func (s *service) execAddLabel(ctx context.Context, taskScope *sqlc.GetTaskForAutomationActionRow, cfg map[string]any) (map[string]any, error) {
 	labelID, err := extractConfigUUID(cfg, "labelId")
 	if err != nil {
 		return nil, err
 	}
-	if err := s.repo.AddTaskLabel(ctx, taskID, labelID); err != nil {
+	valid, err := s.repo.ValidateTaskLabel(ctx, taskScope.ID, labelID)
+	if err != nil {
+		return nil, fmt.Errorf("validate automation label: %w", err)
+	}
+	if !valid {
+		return nil, fmt.Errorf("label %s does not belong to task workspace or organization", labelID)
+	}
+	if err := s.repo.AddTaskLabel(ctx, taskScope.ID, labelID); err != nil {
 		return nil, err
 	}
-	taskScope, _ := s.repo.GetTaskScope(ctx, taskID)
-	if s.emitter != nil && taskScope != nil {
-		s.emitter.EmitTaskUpdated(taskScope.ProjectID.String(), taskID.String(), map[string]any{"labelAdded": labelID.String()})
+	if s.emitter != nil {
+		s.emitter.EmitTaskUpdated(taskScope.ProjectID.String(), taskScope.ID.String(), map[string]any{"labelAdded": labelID.String()})
 	}
-	return map[string]any{"success": true, "taskId": taskID.String(), "labelId": labelID.String()}, nil
+	return map[string]any{"success": true, "taskId": taskScope.ID.String(), "labelId": labelID.String()}, nil
 }
 
-func (s *service) execSendNotification(ctx context.Context, triggerData, cfg map[string]any) (map[string]any, error) {
+func (s *service) execRemoveLabel(ctx context.Context, taskScope *sqlc.GetTaskForAutomationActionRow, cfg map[string]any) (map[string]any, error) {
+	labelID, err := extractConfigUUID(cfg, "labelId")
+	if err != nil {
+		return nil, err
+	}
+	valid, err := s.repo.ValidateTaskLabel(ctx, taskScope.ID, labelID)
+	if err != nil {
+		return nil, fmt.Errorf("validate automation label removal: %w", err)
+	}
+	if !valid {
+		return nil, fmt.Errorf("label %s does not belong to task workspace or organization", labelID)
+	}
+	if err := s.repo.RemoveTaskLabel(ctx, taskScope.ID, labelID); err != nil {
+		return nil, err
+	}
+	if s.emitter != nil {
+		s.emitter.EmitTaskUpdated(taskScope.ProjectID.String(), taskScope.ID.String(), map[string]any{"labelRemoved": labelID.String()})
+	}
+	return map[string]any{"success": true, "taskId": taskScope.ID.String(), "labelRemoved": labelID.String()}, nil
+}
+
+func (s *service) execMoveToSprint(ctx context.Context, taskScope *sqlc.GetTaskForAutomationActionRow, cfg map[string]any) (map[string]any, error) {
+	sprintID, err := extractConfigUUID(cfg, "sprintId")
+	if err != nil {
+		return nil, err
+	}
+	valid, err := s.repo.ValidateSprint(ctx, taskScope.ID, sprintID)
+	if err != nil {
+		return nil, fmt.Errorf("validate automation sprint: %w", err)
+	}
+	if !valid {
+		return nil, fmt.Errorf("sprint %s does not belong to task project or is archived", sprintID)
+	}
+	if err := s.repo.MoveTaskToSprint(ctx, taskScope.ID, sprintID); err != nil {
+		return nil, err
+	}
+	if s.emitter != nil {
+		s.emitter.EmitTaskUpdated(taskScope.ProjectID.String(), taskScope.ID.String(), map[string]any{"sprintId": sprintID.String()})
+	}
+	return map[string]any{"success": true, "taskId": taskScope.ID.String(), "sprintId": sprintID.String()}, nil
+}
+
+func (s *service) execSendNotification(ctx context.Context, taskScope *sqlc.GetTaskForAutomationActionRow, triggerData, cfg map[string]any) (map[string]any, error) {
 	userID, err := extractConfigUUID(cfg, "userId")
 	if err != nil {
 		return nil, err
+	}
+	eligible, err := s.repo.IsUserActiveMemberInProject(ctx, taskScope.ProjectID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("validate automation notification recipient: %w", err)
+	}
+	if !eligible {
+		return nil, fmt.Errorf("notification recipient %s does not belong to project tenant", userID)
 	}
 	msg, _ := cfg["message"].(string)
 	if msg == "" {
@@ -198,11 +310,7 @@ func (s *service) execSendNotification(ctx context.Context, triggerData, cfg map
 	return map[string]any{"success": true, "userId": userID.String(), "message": msg}, nil
 }
 
-func (s *service) execAddComment(ctx context.Context, rule *sqlc.GetAutomationRuleDetailByIDRow, triggerData, cfg map[string]any) (map[string]any, error) {
-	taskID, err := extractTaskUUID(triggerData)
-	if err != nil {
-		return nil, err
-	}
+func (s *service) execAddComment(ctx context.Context, rule *sqlc.GetAutomationRuleDetailByIDRow, taskScope *sqlc.GetTaskForAutomationActionRow, cfg map[string]any) (map[string]any, error) {
 	content, _ := cfg["content"].(string)
 	if strings.TrimSpace(content) == "" {
 		return nil, fmt.Errorf("comment content is required")
@@ -211,25 +319,20 @@ func (s *service) execAddComment(ctx context.Context, rule *sqlc.GetAutomationRu
 		return nil, fmt.Errorf("rule creator is required to post automation comment")
 	}
 	authorID := uuid.UUID(rule.CreatedByID.Bytes)
-	comment, err := s.repo.AddTaskComment(ctx, taskID, authorID, content)
+	comment, err := s.repo.AddTaskComment(ctx, taskScope.ID, authorID, content)
 	if err != nil {
 		return nil, err
 	}
-	taskScope, _ := s.repo.GetTaskScope(ctx, taskID)
-	if s.emitter != nil && taskScope != nil {
-		s.emitter.EmitCommentAdded(taskScope.ProjectID.String(), taskID.String(), map[string]any{
+	if s.emitter != nil {
+		s.emitter.EmitCommentAdded(taskScope.ProjectID.String(), taskScope.ID.String(), map[string]any{
 			"commentId": comment.ID.String(),
 			"content":   comment.Content,
 		})
 	}
-	return map[string]any{"success": true, "taskId": taskID.String(), "commentId": comment.ID.String()}, nil
+	return map[string]any{"success": true, "taskId": taskScope.ID.String(), "commentId": comment.ID.String()}, nil
 }
 
-func (s *service) execChangePriority(ctx context.Context, triggerData, cfg map[string]any) (map[string]any, error) {
-	taskID, err := extractTaskUUID(triggerData)
-	if err != nil {
-		return nil, err
-	}
+func (s *service) execChangePriority(ctx context.Context, taskScope *sqlc.GetTaskForAutomationActionRow, cfg map[string]any) (map[string]any, error) {
 	prioRaw, _ := cfg["priority"].(string)
 	prio := sqlc.TaskPriority(strings.ToUpper(strings.TrimSpace(prioRaw)))
 	switch prio {
@@ -237,21 +340,16 @@ func (s *service) execChangePriority(ctx context.Context, triggerData, cfg map[s
 	default:
 		return nil, fmt.Errorf("invalid priority %q", prioRaw)
 	}
-	if err := s.repo.UpdateTaskPriority(ctx, taskID, prio); err != nil {
+	if err := s.repo.UpdateTaskPriority(ctx, taskScope.ID, prio); err != nil {
 		return nil, err
 	}
-	taskScope, _ := s.repo.GetTaskScope(ctx, taskID)
-	if s.emitter != nil && taskScope != nil {
-		s.emitter.EmitTaskUpdated(taskScope.ProjectID.String(), taskID.String(), map[string]any{"priority": string(prio)})
+	if s.emitter != nil {
+		s.emitter.EmitTaskUpdated(taskScope.ProjectID.String(), taskScope.ID.String(), map[string]any{"priority": string(prio)})
 	}
-	return map[string]any{"success": true, "taskId": taskID.String(), "priority": string(prio)}, nil
+	return map[string]any{"success": true, "taskId": taskScope.ID.String(), "priority": string(prio)}, nil
 }
 
-func (s *service) execSetDueDate(ctx context.Context, triggerData, cfg map[string]any) (map[string]any, error) {
-	taskID, err := extractTaskUUID(triggerData)
-	if err != nil {
-		return nil, err
-	}
+func (s *service) execSetDueDate(ctx context.Context, taskScope *sqlc.GetTaskForAutomationActionRow, cfg map[string]any) (map[string]any, error) {
 	rawDate, _ := cfg["dueDate"].(string)
 	parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(rawDate))
 	if err != nil {
@@ -260,14 +358,13 @@ func (s *service) execSetDueDate(ctx context.Context, triggerData, cfg map[strin
 			return nil, fmt.Errorf("invalid dueDate %q", rawDate)
 		}
 	}
-	if err := s.repo.UpdateTaskDueDate(ctx, taskID, parsed); err != nil {
+	if err := s.repo.UpdateTaskDueDate(ctx, taskScope.ID, parsed); err != nil {
 		return nil, err
 	}
-	taskScope, _ := s.repo.GetTaskScope(ctx, taskID)
-	if s.emitter != nil && taskScope != nil {
-		s.emitter.EmitTaskUpdated(taskScope.ProjectID.String(), taskID.String(), map[string]any{"dueDate": parsed.UTC()})
+	if s.emitter != nil {
+		s.emitter.EmitTaskUpdated(taskScope.ProjectID.String(), taskScope.ID.String(), map[string]any{"dueDate": parsed.UTC()})
 	}
-	return map[string]any{"success": true, "taskId": taskID.String(), "dueDate": parsed.UTC()}, nil
+	return map[string]any{"success": true, "taskId": taskScope.ID.String(), "dueDate": parsed.UTC()}, nil
 }
 
 func checkTriggerConfig(rule *sqlc.AutomationRule, data map[string]any) bool {

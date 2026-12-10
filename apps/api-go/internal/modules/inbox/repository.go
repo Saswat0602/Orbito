@@ -19,6 +19,8 @@ import (
 // Repository defines persistence operations for project inboxes, accounts, messages, and rules.
 type Repository interface {
 	GetProjectByID(ctx context.Context, projectID uuid.UUID) (*sqlc.GetProjectByIDForInboxRow, error)
+	ValidateProjectStatus(ctx context.Context, projectID, statusID uuid.UUID) (bool, error)
+	ValidateProjectParticipant(ctx context.Context, projectID, userID uuid.UUID) (bool, error)
 	GetInboxByProjectID(ctx context.Context, projectID uuid.UUID) (*sqlc.GetProjectInboxByProjectIDRow, error)
 	FindInboxByEmail(ctx context.Context, email string) (*sqlc.GetProjectInboxByEmailAddressRow, error)
 	CreateInbox(ctx context.Context, arg sqlc.CreateProjectInboxRecordParams) (sqlc.ProjectInbox, error)
@@ -75,6 +77,31 @@ func (r *pgRepository) GetProjectByID(ctx context.Context, projectID uuid.UUID) 
 		return nil, err
 	}
 	return &row, nil
+}
+
+func (r *pgRepository) ValidateProjectStatus(ctx context.Context, projectID, statusID uuid.UUID) (bool, error) {
+	_, err := r.queries.ValidateStatusBelongsToProjectForInbox(ctx, sqlc.ValidateStatusBelongsToProjectForInboxParams{
+		ID:   projectID,
+		ID_2: statusID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func (r *pgRepository) ValidateProjectParticipant(ctx context.Context, projectID, userID uuid.UUID) (bool, error) {
+	ineligible, err := r.queries.HasIneligibleTaskParticipants(ctx, sqlc.HasIneligibleTaskParticipantsParams{
+		ProjectIds: []uuid.UUID{projectID},
+		UserIds:    []uuid.UUID{userID},
+	})
+	if err != nil {
+		return false, err
+	}
+	return !ineligible, nil
 }
 
 func (r *pgRepository) GetInboxByProjectID(ctx context.Context, projectID uuid.UUID) (*sqlc.GetProjectInboxByProjectIDRow, error) {
@@ -268,6 +295,27 @@ func (r *pgRepository) CreateTaskFromMessageTx(
 ) (*sqlc.InsertTaskFromInboxMessageRow, error) {
 	var created sqlc.InsertTaskFromInboxMessageRow
 	err := r.db.WithTx(ctx, func(q *sqlc.Queries) error {
+		if _, pErr := q.LockProjectForTaskWrite(ctx, msg.ProjectID); pErr != nil {
+			if errors.Is(pErr, pgx.ErrNoRows) {
+				return apperror.NotFound("Project not found or archived")
+			}
+			return pErr
+		}
+		statusID := msg.DefaultStatusID
+		if _, stErr := q.ValidateStatusBelongsToProjectForInbox(ctx, sqlc.ValidateStatusBelongsToProjectForInboxParams{
+			ID:   msg.ProjectID,
+			ID_2: statusID,
+		}); stErr != nil {
+			if !errors.Is(stErr, pgx.ErrNoRows) {
+				return stErr
+			}
+			fallbackID, fbErr := q.GetFirstActiveStatusForProjectInbox(ctx, msg.ProjectID)
+			if fbErr != nil {
+				return apperror.BadRequest("Inbox default status is no longer valid and project workflow has no active status")
+			}
+			statusID = fallbackID
+		}
+
 		lastNum, err := q.GetLastTaskNumberByProjectForInbox(ctx, msg.ProjectID)
 		if err != nil {
 			return err
@@ -286,7 +334,7 @@ func (r *pgRepository) CreateTaskFromMessageTx(
 			Description:    desc,
 			Type:           taskType,
 			Priority:       priority,
-			StatusID:       msg.DefaultStatusID,
+			StatusID:       statusID,
 			EmailThreadID:  pgtype.Text{String: msg.ThreadID, Valid: msg.ThreadID != ""},
 			InboxMessageID: pgtype.UUID{Bytes: msg.ID, Valid: true},
 			TaskNumber:     nextNum,
@@ -299,11 +347,21 @@ func (r *pgRepository) CreateTaskFromMessageTx(
 		created = taskRow
 
 		if msg.DefaultAssigneeID.Valid {
-			if aErr := q.InsertTaskAssignee(ctx, sqlc.InsertTaskAssigneeParams{
-				TaskID: taskRow.ID,
-				UserID: uuid.UUID(msg.DefaultAssigneeID.Bytes),
-			}); aErr != nil {
-				return aErr
+			assigneeID := uuid.UUID(msg.DefaultAssigneeID.Bytes)
+			ineligible, pErr := q.HasIneligibleTaskParticipants(ctx, sqlc.HasIneligibleTaskParticipantsParams{
+				ProjectIds: []uuid.UUID{msg.ProjectID},
+				UserIds:    []uuid.UUID{assigneeID},
+			})
+			if pErr != nil {
+				return pErr
+			}
+			if !ineligible {
+				if aErr := q.InsertTaskAssignee(ctx, sqlc.InsertTaskAssigneeParams{
+					TaskID: taskRow.ID,
+					UserID: assigneeID,
+				}); aErr != nil {
+					return aErr
+				}
 			}
 		}
 		if rErr := q.InsertTaskReporter(ctx, sqlc.InsertTaskReporterParams{

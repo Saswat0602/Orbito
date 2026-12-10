@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/platform/queue"
 	"github.com/orbito/api-go/internal/shared/apperror"
@@ -35,13 +36,13 @@ type Notifier interface {
 
 // Service exposes automation rule CRUD, execution stats, event dispatching, and worker execution.
 type Service interface {
-	Create(ctx context.Context, req CreateRuleRequest, callerID uuid.UUID) (*RuleResponse, error)
-	FindAll(ctx context.Context, orgID, workspaceID, projectID string) ([]RuleResponse, error)
-	FindOne(ctx context.Context, id uuid.UUID) (*RuleResponse, error)
-	Update(ctx context.Context, id uuid.UUID, req UpdateRuleRequest) (*RuleResponse, error)
-	ToggleStatus(ctx context.Context, id uuid.UUID) (*RuleResponse, error)
-	Remove(ctx context.Context, id uuid.UUID) error
-	GetExecutionStats(ctx context.Context, id uuid.UUID) (*RuleStatsResponse, error)
+	Create(ctx context.Context, req CreateRuleRequest, callerID uuid.UUID, isSuperAdmin bool) (*RuleResponse, error)
+	FindAll(ctx context.Context, orgID, workspaceID, projectID string, callerID uuid.UUID, isSuperAdmin bool) ([]RuleResponse, error)
+	FindOne(ctx context.Context, id, callerID uuid.UUID, isSuperAdmin bool) (*RuleResponse, error)
+	Update(ctx context.Context, id uuid.UUID, req UpdateRuleRequest, callerID uuid.UUID, isSuperAdmin bool) (*RuleResponse, error)
+	ToggleStatus(ctx context.Context, id, callerID uuid.UUID, isSuperAdmin bool) (*RuleResponse, error)
+	Remove(ctx context.Context, id, callerID uuid.UUID, isSuperAdmin bool) error
+	GetExecutionStats(ctx context.Context, id, callerID uuid.UUID, isSuperAdmin bool) (*RuleStatsResponse, error)
 
 	HandleTaskCreated(ctx context.Context, taskID, projectID uuid.UUID, taskData map[string]any, reporterID *uuid.UUID)
 	HandleTaskUpdated(ctx context.Context, taskID, projectID uuid.UUID, updates map[string]any, userID uuid.UUID)
@@ -74,7 +75,71 @@ func NewService(repo Repository, enqueuer QueueEnqueuer, emitter EventEmitter, n
 	}
 }
 
-func (s *service) Create(ctx context.Context, req CreateRuleRequest, callerID uuid.UUID) (*RuleResponse, error) {
+func (s *service) authorizeScope(ctx context.Context, projID, wsID, orgID *uuid.UUID, callerID uuid.UUID, isSuperAdmin bool, minRole middleware.Role, msg string) error {
+	if isSuperAdmin {
+		return nil
+	}
+	if callerID == uuid.Nil {
+		return apperror.Unauthorized("Authentication required")
+	}
+	if (projID == nil || *projID == uuid.Nil) && (wsID == nil || *wsID == uuid.Nil) && (orgID == nil || *orgID == uuid.Nil) {
+		return apperror.Forbidden(msg)
+	}
+	roleStr, err := s.repo.ResolveScopeRole(ctx, projID, wsID, orgID, callerID)
+	if err != nil {
+		return fmt.Errorf("resolve automation scope permissions: %w", err)
+	}
+	if middleware.RoleRank[middleware.Role(roleStr)] < middleware.RoleRank[minRole] {
+		return apperror.Forbidden(msg)
+	}
+	return nil
+}
+
+func pgUUIDPtrVal(v pgtype.UUID) *uuid.UUID {
+	if !v.Valid {
+		return nil
+	}
+	id := uuid.UUID(v.Bytes)
+	return &id
+}
+
+func (s *service) resolveValidatedRuleScope(ctx context.Context, rawProj, rawWS, rawOrg pgtype.UUID) (pgtype.UUID, pgtype.UUID, pgtype.UUID, error) {
+	if !rawProj.Valid && !rawWS.Valid && !rawOrg.Valid {
+		return pgtype.UUID{}, pgtype.UUID{}, pgtype.UUID{}, apperror.BadRequest("Automation rule must be scoped to a project, workspace, or organization")
+	}
+	if rawProj.Valid {
+		hier, err := s.repo.GetProjectHierarchy(ctx, uuid.UUID(rawProj.Bytes))
+		if err != nil {
+			return pgtype.UUID{}, pgtype.UUID{}, pgtype.UUID{}, fmt.Errorf("check project scope: %w", err)
+		}
+		if hier == nil {
+			return pgtype.UUID{}, pgtype.UUID{}, pgtype.UUID{}, apperror.NotFound("Project not found")
+		}
+		if rawWS.Valid && uuid.UUID(rawWS.Bytes) != hier.WorkspaceID {
+			return pgtype.UUID{}, pgtype.UUID{}, pgtype.UUID{}, apperror.BadRequest("projectId does not belong to workspaceId")
+		}
+		if rawOrg.Valid && uuid.UUID(rawOrg.Bytes) != hier.OrganizationID {
+			return pgtype.UUID{}, pgtype.UUID{}, pgtype.UUID{}, apperror.BadRequest("projectId does not belong to organizationId")
+		}
+		return rawProj, pgtype.UUID{Bytes: hier.WorkspaceID, Valid: true}, pgtype.UUID{Bytes: hier.OrganizationID, Valid: true}, nil
+	}
+	if rawWS.Valid {
+		hier, err := s.repo.GetWorkspaceHierarchy(ctx, uuid.UUID(rawWS.Bytes))
+		if err != nil {
+			return pgtype.UUID{}, pgtype.UUID{}, pgtype.UUID{}, fmt.Errorf("check workspace scope: %w", err)
+		}
+		if hier == nil {
+			return pgtype.UUID{}, pgtype.UUID{}, pgtype.UUID{}, apperror.NotFound("Workspace not found")
+		}
+		if rawOrg.Valid && uuid.UUID(rawOrg.Bytes) != hier.OrganizationID {
+			return pgtype.UUID{}, pgtype.UUID{}, pgtype.UUID{}, apperror.BadRequest("workspaceId does not belong to organizationId")
+		}
+		return pgtype.UUID{}, rawWS, pgtype.UUID{Bytes: hier.OrganizationID, Valid: true}, nil
+	}
+	return pgtype.UUID{}, pgtype.UUID{}, rawOrg, nil
+}
+
+func (s *service) Create(ctx context.Context, req CreateRuleRequest, callerID uuid.UUID, isSuperAdmin bool) (*RuleResponse, error) {
 	trig, ok := parseTriggerType(req.TriggerType)
 	if !ok {
 		return nil, apperror.BadRequest("Invalid triggerType")
@@ -92,15 +157,6 @@ func (s *service) Create(ctx context.Context, req CreateRuleRequest, callerID uu
 		status = parsedStatus
 	}
 
-	creator := callerID
-	if req.CreatedBy != nil && *req.CreatedBy != "" {
-		parsedCreator, err := uuid.Parse(*req.CreatedBy)
-		if err != nil {
-			return nil, apperror.BadRequest("createdBy must be a valid UUID")
-		}
-		creator = parsedCreator
-	}
-
 	orgUUID, err := parseOptionalPgUUID(req.OrganizationID, "organizationId")
 	if err != nil {
 		return nil, err
@@ -112,6 +168,14 @@ func (s *service) Create(ctx context.Context, req CreateRuleRequest, callerID uu
 	projUUID, err := parseOptionalPgUUID(req.ProjectID, "projectId")
 	if err != nil {
 		return nil, err
+	}
+
+	projUUID, wsUUID, orgUUID, err = s.resolveValidatedRuleScope(ctx, projUUID, wsUUID, orgUUID)
+	if err != nil {
+		return nil, err
+	}
+	if authErr := s.authorizeScope(ctx, pgUUIDPtrVal(projUUID), pgUUIDPtrVal(wsUUID), pgUUIDPtrVal(orgUUID), callerID, isSuperAdmin, middleware.RoleManager, "Insufficient permissions to create automation rules in this scope"); authErr != nil {
+		return nil, authErr
 	}
 
 	trigJSON, err := encodeJSONBytes(req.TriggerConfig)
@@ -135,15 +199,15 @@ func (s *service) Create(ctx context.Context, req CreateRuleRequest, callerID uu
 		OrganizationID: orgUUID,
 		WorkspaceID:    wsUUID,
 		ProjectID:      projUUID,
-		CreatedByID:    pgtype.UUID{Bytes: creator, Valid: creator != uuid.Nil},
+		CreatedByID:    pgtype.UUID{Bytes: callerID, Valid: callerID != uuid.Nil},
 	})
 	if err != nil {
 		return nil, err
 	}
-	return s.FindOne(ctx, id)
+	return s.FindOne(ctx, id, callerID, isSuperAdmin)
 }
 
-func (s *service) FindAll(ctx context.Context, orgID, workspaceID, projectID string) ([]RuleResponse, error) {
+func (s *service) FindAll(ctx context.Context, orgID, workspaceID, projectID string, callerID uuid.UUID, isSuperAdmin bool) ([]RuleResponse, error) {
 	var projFilter, wsFilter, orgFilter pgtype.UUID
 	switch {
 	case projectID != "":
@@ -166,6 +230,25 @@ func (s *service) FindAll(ctx context.Context, orgID, workspaceID, projectID str
 		orgFilter = pgtype.UUID{Bytes: parsed, Valid: true}
 	}
 
+	if !projFilter.Valid && !wsFilter.Valid && !orgFilter.Valid {
+		if !isSuperAdmin {
+			rows, err := s.repo.ListAccessibleRules(ctx, callerID)
+			if err != nil {
+				return nil, fmt.Errorf("list accessible automation rules: %w", err)
+			}
+			out := make([]RuleResponse, 0, len(rows))
+			for i := range rows {
+				r := sqlc.ListAutomationRulesFilteredRow(rows[i])
+				out = append(out, mapListRow(&r))
+			}
+			return out, nil
+		}
+	} else {
+		if authErr := s.authorizeScope(ctx, pgUUIDPtrVal(projFilter), pgUUIDPtrVal(wsFilter), pgUUIDPtrVal(orgFilter), callerID, isSuperAdmin, middleware.RoleViewer, "You do not have permission to view automation rules in this scope"); authErr != nil {
+			return nil, authErr
+		}
+	}
+
 	rows, err := s.repo.ListRules(ctx, projFilter, wsFilter, orgFilter)
 	if err != nil {
 		return nil, fmt.Errorf("list automation rules: %w", err)
@@ -177,13 +260,16 @@ func (s *service) FindAll(ctx context.Context, orgID, workspaceID, projectID str
 	return out, nil
 }
 
-func (s *service) FindOne(ctx context.Context, id uuid.UUID) (*RuleResponse, error) {
+func (s *service) FindOne(ctx context.Context, id, callerID uuid.UUID, isSuperAdmin bool) (*RuleResponse, error) {
 	detail, err := s.repo.GetRuleDetailByID(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("get automation rule: %w", err)
 	}
 	if detail == nil {
 		return nil, apperror.NotFound("Automation rule not found")
+	}
+	if authErr := s.authorizeScope(ctx, pgUUIDPtrVal(detail.ProjectID), pgUUIDPtrVal(detail.WorkspaceID), pgUUIDPtrVal(detail.OrganizationID), callerID, isSuperAdmin, middleware.RoleViewer, "You do not have permission to view this automation rule"); authErr != nil {
+		return nil, authErr
 	}
 
 	execRows, execErr := s.repo.ListRuleExecutions(ctx, id, 10)
@@ -194,9 +280,16 @@ func (s *service) FindOne(ctx context.Context, id uuid.UUID) (*RuleResponse, err
 	return &resp, nil
 }
 
-func (s *service) Update(ctx context.Context, id uuid.UUID, req UpdateRuleRequest) (*RuleResponse, error) {
-	if _, err := s.FindOne(ctx, id); err != nil {
-		return nil, err
+func (s *service) Update(ctx context.Context, id uuid.UUID, req UpdateRuleRequest, callerID uuid.UUID, isSuperAdmin bool) (*RuleResponse, error) {
+	detail, err := s.repo.GetRuleDetailByID(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("get automation rule: %w", err)
+	}
+	if detail == nil {
+		return nil, apperror.NotFound("Automation rule not found")
+	}
+	if authErr := s.authorizeScope(ctx, pgUUIDPtrVal(detail.ProjectID), pgUUIDPtrVal(detail.WorkspaceID), pgUUIDPtrVal(detail.OrganizationID), callerID, isSuperAdmin, middleware.RoleManager, "Insufficient permissions to update this automation rule"); authErr != nil {
+		return nil, authErr
 	}
 
 	params := sqlc.UpdateAutomationRuleByIDParams{
@@ -247,10 +340,20 @@ func (s *service) Update(ctx context.Context, id uuid.UUID, req UpdateRuleReques
 	if affected == 0 {
 		return nil, apperror.NotFound("Automation rule not found")
 	}
-	return s.FindOne(ctx, id)
+	return s.FindOne(ctx, id, callerID, isSuperAdmin)
 }
 
-func (s *service) ToggleStatus(ctx context.Context, id uuid.UUID) (*RuleResponse, error) {
+func (s *service) ToggleStatus(ctx context.Context, id, callerID uuid.UUID, isSuperAdmin bool) (*RuleResponse, error) {
+	detail, err := s.repo.GetRuleDetailByID(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("get automation rule: %w", err)
+	}
+	if detail == nil {
+		return nil, apperror.NotFound("Automation rule not found")
+	}
+	if authErr := s.authorizeScope(ctx, pgUUIDPtrVal(detail.ProjectID), pgUUIDPtrVal(detail.WorkspaceID), pgUUIDPtrVal(detail.OrganizationID), callerID, isSuperAdmin, middleware.RoleManager, "Insufficient permissions to toggle this automation rule"); authErr != nil {
+		return nil, authErr
+	}
 	toggled, err := s.repo.ToggleRuleStatus(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("toggle automation rule: %w", err)
@@ -258,10 +361,20 @@ func (s *service) ToggleStatus(ctx context.Context, id uuid.UUID) (*RuleResponse
 	if toggled == nil {
 		return nil, apperror.NotFound("Automation rule not found")
 	}
-	return s.FindOne(ctx, id)
+	return s.FindOne(ctx, id, callerID, isSuperAdmin)
 }
 
-func (s *service) Remove(ctx context.Context, id uuid.UUID) error {
+func (s *service) Remove(ctx context.Context, id, callerID uuid.UUID, isSuperAdmin bool) error {
+	detail, err := s.repo.GetRuleDetailByID(ctx, id)
+	if err != nil {
+		return fmt.Errorf("get automation rule: %w", err)
+	}
+	if detail == nil {
+		return apperror.NotFound("Automation rule not found")
+	}
+	if authErr := s.authorizeScope(ctx, pgUUIDPtrVal(detail.ProjectID), pgUUIDPtrVal(detail.WorkspaceID), pgUUIDPtrVal(detail.OrganizationID), callerID, isSuperAdmin, middleware.RoleManager, "Insufficient permissions to delete this automation rule"); authErr != nil {
+		return authErr
+	}
 	affected, err := s.repo.DeleteRule(ctx, id)
 	if err != nil {
 		return fmt.Errorf("delete automation rule: %w", err)
@@ -272,8 +385,8 @@ func (s *service) Remove(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (s *service) GetExecutionStats(ctx context.Context, id uuid.UUID) (*RuleStatsResponse, error) {
-	rule, err := s.FindOne(ctx, id)
+func (s *service) GetExecutionStats(ctx context.Context, id, callerID uuid.UUID, isSuperAdmin bool) (*RuleStatsResponse, error) {
+	rule, err := s.FindOne(ctx, id, callerID, isSuperAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -346,14 +459,17 @@ func (s *service) HandleCommentAdded(ctx context.Context, taskID, projectID uuid
 }
 
 func (s *service) dispatchTrigger(ctx context.Context, trig sqlc.TriggerType, projectID *uuid.UUID, triggerData map[string]any, actorID *uuid.UUID) {
-	if s.enqueuer == nil {
+	if s.enqueuer == nil || projectID == nil || *projectID == uuid.Nil {
 		return
 	}
-	var projFilter pgtype.UUID
-	if projectID != nil && *projectID != uuid.Nil {
-		projFilter = pgtype.UUID{Bytes: *projectID, Valid: true}
+	hier, err := s.repo.GetProjectHierarchy(ctx, *projectID)
+	if err != nil || hier == nil {
+		return
 	}
-	rules, err := s.repo.ListActiveRulesByTrigger(ctx, trig, projFilter, pgtype.UUID{}, pgtype.UUID{})
+	projFilter := pgtype.UUID{Bytes: hier.ID, Valid: true}
+	wsFilter := pgtype.UUID{Bytes: hier.WorkspaceID, Valid: true}
+	orgFilter := pgtype.UUID{Bytes: hier.OrganizationID, Valid: true}
+	rules, err := s.repo.ListActiveRulesByTrigger(ctx, trig, projFilter, wsFilter, orgFilter)
 	if err != nil {
 		s.log.Warn("Failed to query active automation rules", slog.String("trigger", string(trig)), slog.String("error", err.Error()))
 		return

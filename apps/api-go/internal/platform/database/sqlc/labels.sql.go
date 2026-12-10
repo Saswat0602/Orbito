@@ -90,14 +90,29 @@ SELECT
     t.id AS task_id,
     t.project_id,
     p.workspace_id,
-    EXISTS(
-        SELECT 1 FROM "workspace_members" wm
-        WHERE wm.workspace_id = p.workspace_id AND wm.user_id = $1::uuid
-    ) AS is_ws_member
+    w.organization_id,
+    p.archive AS project_archived,
+    CASE
+        WHEN u.role = 'SUPER_ADMIN' OR o.owner_id = u.id THEN 'OWNER'
+        WHEN pm.role IS NOT NULL THEN pm.role::text
+        WHEN p.visibility = 'INTERNAL' OR wm.role IN ('OWNER', 'MANAGER') THEN COALESCE(wm.role::text, '')
+        WHEN p.visibility = 'PUBLIC' AND (wm.role IS NOT NULL OR om.role IS NOT NULL) THEN 'VIEWER'
+        ELSE ''
+    END::text AS effective_role
 FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
-WHERE ($2::boolean = true AND t.id = $3::uuid)
-   OR ($2::boolean = false AND t.slug = $4::text)
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+JOIN "users" u ON u.id = $1::uuid
+LEFT JOIN "project_members" pm ON pm.project_id = p.id AND pm.user_id = u.id
+LEFT JOIN "workspace_members" wm ON wm.workspace_id = w.id AND wm.user_id = u.id
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = u.id
+WHERE (
+    ($2::boolean = true AND t.id = $3::uuid)
+    OR ($2::boolean = false AND t.slug = $4::text)
+)
+  AND NOT t.is_archived AND NOT p.archive AND NOT w.archive AND NOT o.archive
+  AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
 LIMIT 1
 `
 
@@ -109,10 +124,12 @@ type FindTaskWorkspaceAccessByIDOrSlugParams struct {
 }
 
 type FindTaskWorkspaceAccessByIDOrSlugRow struct {
-	TaskID      uuid.UUID `json:"task_id"`
-	ProjectID   uuid.UUID `json:"project_id"`
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	IsWsMember  bool      `json:"is_ws_member"`
+	TaskID          uuid.UUID `json:"task_id"`
+	ProjectID       uuid.UUID `json:"project_id"`
+	WorkspaceID     uuid.UUID `json:"workspace_id"`
+	OrganizationID  uuid.UUID `json:"organization_id"`
+	ProjectArchived bool      `json:"project_archived"`
+	EffectiveRole   string    `json:"effective_role"`
 }
 
 func (q *Queries) FindTaskWorkspaceAccessByIDOrSlug(ctx context.Context, arg FindTaskWorkspaceAccessByIDOrSlugParams) (FindTaskWorkspaceAccessByIDOrSlugRow, error) {
@@ -127,7 +144,9 @@ func (q *Queries) FindTaskWorkspaceAccessByIDOrSlug(ctx context.Context, arg Fin
 		&i.TaskID,
 		&i.ProjectID,
 		&i.WorkspaceID,
-		&i.IsWsMember,
+		&i.OrganizationID,
+		&i.ProjectArchived,
+		&i.EffectiveRole,
 	)
 	return i, err
 }
@@ -142,22 +161,31 @@ SELECT
     cu.id AS created_by_user_id, cu.email AS created_by_email, cu.first_name AS created_by_first_name, cu.last_name AS created_by_last_name,
     uu.id AS updated_by_user_id, uu.email AS updated_by_email, uu.first_name AS updated_by_first_name, uu.last_name AS updated_by_last_name,
     (SELECT COUNT(*) FROM "task_labels" tl WHERE tl.label_id = l.id) AS task_label_count,
-    EXISTS(
-        SELECT 1 FROM "workspace_members" wm
-        WHERE wm.workspace_id = p.workspace_id AND wm.user_id = $2
-    ) AS is_ws_member
+    CASE
+        WHEN u.role = 'SUPER_ADMIN' OR o.owner_id = u.id THEN 'OWNER'
+        WHEN pm.role IS NOT NULL THEN pm.role::text
+        WHEN p.visibility = 'INTERNAL' OR wm.role IN ('OWNER', 'MANAGER') THEN COALESCE(wm.role::text, '')
+        WHEN p.visibility = 'PUBLIC' AND (wm.role IS NOT NULL OR om.role IS NOT NULL) THEN 'VIEWER'
+        ELSE ''
+    END::text AS effective_role
 FROM "labels" l
 JOIN "projects" p ON l.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 JOIN "organizations" o ON w.organization_id = o.id
+JOIN "users" u ON u.id = $1::uuid
+LEFT JOIN "project_members" pm ON pm.project_id = p.id AND pm.user_id = u.id
+LEFT JOIN "workspace_members" wm ON wm.workspace_id = w.id AND wm.user_id = u.id
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = u.id
 LEFT JOIN "users" cu ON l.created_by_id = cu.id
 LEFT JOIN "users" uu ON l.updated_by_id = uu.id
-WHERE l.id = $1
+WHERE l.id = $2::uuid
+  AND NOT p.archive AND NOT w.archive AND NOT o.archive
+  AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
 `
 
 type GetLabelDetailsByIDParams struct {
-	ID     uuid.UUID `json:"id"`
 	UserID uuid.UUID `json:"user_id"`
+	ID     uuid.UUID `json:"id"`
 }
 
 type GetLabelDetailsByIDRow struct {
@@ -187,11 +215,11 @@ type GetLabelDetailsByIDRow struct {
 	UpdatedByFirstName pgtype.Text      `json:"updated_by_first_name"`
 	UpdatedByLastName  pgtype.Text      `json:"updated_by_last_name"`
 	TaskLabelCount     int64            `json:"task_label_count"`
-	IsWsMember         bool             `json:"is_ws_member"`
+	EffectiveRole      string           `json:"effective_role"`
 }
 
 func (q *Queries) GetLabelDetailsByID(ctx context.Context, arg GetLabelDetailsByIDParams) (GetLabelDetailsByIDRow, error) {
-	row := q.db.QueryRow(ctx, getLabelDetailsByID, arg.ID, arg.UserID)
+	row := q.db.QueryRow(ctx, getLabelDetailsByID, arg.UserID, arg.ID)
 	var i GetLabelDetailsByIDRow
 	err := row.Scan(
 		&i.ID,
@@ -220,7 +248,7 @@ func (q *Queries) GetLabelDetailsByID(ctx context.Context, arg GetLabelDetailsBy
 		&i.UpdatedByFirstName,
 		&i.UpdatedByLastName,
 		&i.TaskLabelCount,
-		&i.IsWsMember,
+		&i.EffectiveRole,
 	)
 	return i, err
 }
@@ -229,13 +257,17 @@ const getLabelWorkspaceCheck = `-- name: GetLabelWorkspaceCheck :one
 SELECT
     l.id,
     p.workspace_id AS project_workspace_id,
+    w.organization_id AS label_organization_id,
     EXISTS(
         SELECT 1 FROM "workspace_labels" wl
         WHERE wl.label_id = l.id AND wl.workspace_id = $2
     ) AS in_target_workspace
 FROM "labels" l
 JOIN "projects" p ON l.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
 WHERE l.id = $1
+  AND NOT p.archive AND NOT w.archive AND NOT o.archive
 `
 
 type GetLabelWorkspaceCheckParams struct {
@@ -244,15 +276,21 @@ type GetLabelWorkspaceCheckParams struct {
 }
 
 type GetLabelWorkspaceCheckRow struct {
-	ID                 uuid.UUID `json:"id"`
-	ProjectWorkspaceID uuid.UUID `json:"project_workspace_id"`
-	InTargetWorkspace  bool      `json:"in_target_workspace"`
+	ID                  uuid.UUID `json:"id"`
+	ProjectWorkspaceID  uuid.UUID `json:"project_workspace_id"`
+	LabelOrganizationID uuid.UUID `json:"label_organization_id"`
+	InTargetWorkspace   bool      `json:"in_target_workspace"`
 }
 
 func (q *Queries) GetLabelWorkspaceCheck(ctx context.Context, arg GetLabelWorkspaceCheckParams) (GetLabelWorkspaceCheckRow, error) {
 	row := q.db.QueryRow(ctx, getLabelWorkspaceCheck, arg.ID, arg.WorkspaceID)
 	var i GetLabelWorkspaceCheckRow
-	err := row.Scan(&i.ID, &i.ProjectWorkspaceID, &i.InTargetWorkspace)
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectWorkspaceID,
+		&i.LabelOrganizationID,
+		&i.InTargetWorkspace,
+	)
 	return i, err
 }
 
@@ -262,36 +300,50 @@ SELECT
     p.name,
     p.slug,
     p.workspace_id,
-    EXISTS(
-        SELECT 1 FROM "workspace_members" wm
-        WHERE wm.workspace_id = p.workspace_id AND wm.user_id = $2
-    ) AS is_ws_member
+    w.organization_id,
+    CASE
+        WHEN u.role = 'SUPER_ADMIN' OR o.owner_id = u.id THEN 'OWNER'
+        WHEN pm.role IS NOT NULL THEN pm.role::text
+        WHEN p.visibility = 'INTERNAL' OR wm.role IN ('OWNER', 'MANAGER') THEN COALESCE(wm.role::text, '')
+        WHEN p.visibility = 'PUBLIC' AND (wm.role IS NOT NULL OR om.role IS NOT NULL) THEN 'VIEWER'
+        ELSE ''
+    END::text AS effective_role
 FROM "projects" p
-WHERE p.id = $1
+JOIN "workspaces" w ON w.id = p.workspace_id
+JOIN "organizations" o ON o.id = w.organization_id
+JOIN "users" u ON u.id = $1::uuid
+LEFT JOIN "project_members" pm ON pm.project_id = p.id AND pm.user_id = u.id
+LEFT JOIN "workspace_members" wm ON wm.workspace_id = w.id AND wm.user_id = u.id
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = u.id
+WHERE p.id = $2::uuid
+  AND NOT p.archive AND NOT w.archive AND NOT o.archive
+  AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
 `
 
 type GetProjectWorkspaceForLabelParams struct {
-	ID     uuid.UUID `json:"id"`
 	UserID uuid.UUID `json:"user_id"`
+	ID     uuid.UUID `json:"id"`
 }
 
 type GetProjectWorkspaceForLabelRow struct {
-	ID          uuid.UUID `json:"id"`
-	Name        string    `json:"name"`
-	Slug        string    `json:"slug"`
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	IsWsMember  bool      `json:"is_ws_member"`
+	ID             uuid.UUID `json:"id"`
+	Name           string    `json:"name"`
+	Slug           string    `json:"slug"`
+	WorkspaceID    uuid.UUID `json:"workspace_id"`
+	OrganizationID uuid.UUID `json:"organization_id"`
+	EffectiveRole  string    `json:"effective_role"`
 }
 
 func (q *Queries) GetProjectWorkspaceForLabel(ctx context.Context, arg GetProjectWorkspaceForLabelParams) (GetProjectWorkspaceForLabelRow, error) {
-	row := q.db.QueryRow(ctx, getProjectWorkspaceForLabel, arg.ID, arg.UserID)
+	row := q.db.QueryRow(ctx, getProjectWorkspaceForLabel, arg.UserID, arg.ID)
 	var i GetProjectWorkspaceForLabelRow
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
 		&i.Slug,
 		&i.WorkspaceID,
-		&i.IsWsMember,
+		&i.OrganizationID,
+		&i.EffectiveRole,
 	)
 	return i, err
 }
@@ -306,10 +358,21 @@ SELECT
 FROM "labels" l
 JOIN "projects" p ON l.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
-WHERE EXISTS(
-    SELECT 1 FROM "workspace_members" wm
-    WHERE wm.workspace_id = p.workspace_id AND wm.user_id = $1
-)
+JOIN "organizations" o ON w.organization_id = o.id
+JOIN "users" u ON u.id = $1
+LEFT JOIN "project_members" pm ON pm.project_id = p.id AND pm.user_id = u.id
+LEFT JOIN "workspace_members" wm ON wm.workspace_id = w.id AND wm.user_id = u.id
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = u.id
+WHERE NOT p.archive AND NOT w.archive AND NOT o.archive
+  AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
+  AND (
+      u.role = 'SUPER_ADMIN'
+      OR o.owner_id = u.id
+      OR pm.user_id IS NOT NULL
+      OR (p.visibility = 'INTERNAL' AND wm.user_id IS NOT NULL)
+      OR (wm.role IN ('OWNER', 'MANAGER'))
+      OR (p.visibility = 'PUBLIC' AND (wm.user_id IS NOT NULL OR om.user_id IS NOT NULL))
+  )
 ORDER BY l.name ASC
 `
 
@@ -331,8 +394,8 @@ type ListAccessibleLabelsForUserRow struct {
 	TaskLabelCount int64            `json:"task_label_count"`
 }
 
-func (q *Queries) ListAccessibleLabelsForUser(ctx context.Context, userID uuid.UUID) ([]ListAccessibleLabelsForUserRow, error) {
-	rows, err := q.db.Query(ctx, listAccessibleLabelsForUser, userID)
+func (q *Queries) ListAccessibleLabelsForUser(ctx context.Context, id uuid.UUID) ([]ListAccessibleLabelsForUserRow, error) {
+	rows, err := q.db.Query(ctx, listAccessibleLabelsForUser, id)
 	if err != nil {
 		return nil, err
 	}
@@ -434,11 +497,17 @@ SELECT
 FROM "labels" l
 JOIN "projects" p ON l.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
-WHERE p.workspace_id = $1
-   OR EXISTS(
-       SELECT 1 FROM "workspace_labels" wl
-       WHERE wl.label_id = l.id AND wl.workspace_id = $1
-   )
+JOIN "organizations" o ON w.organization_id = o.id
+JOIN "workspaces" tw ON tw.id = $1
+WHERE NOT p.archive AND NOT w.archive AND NOT o.archive
+  AND w.organization_id = tw.organization_id
+  AND (
+      p.workspace_id = $1
+      OR EXISTS(
+          SELECT 1 FROM "workspace_labels" wl
+          WHERE wl.label_id = l.id AND wl.workspace_id = $1
+      )
+  )
 ORDER BY l.name ASC
 `
 
@@ -460,8 +529,8 @@ type ListLabelsByWorkspaceIDRow struct {
 	TaskLabelCount int64            `json:"task_label_count"`
 }
 
-func (q *Queries) ListLabelsByWorkspaceID(ctx context.Context, workspaceID uuid.UUID) ([]ListLabelsByWorkspaceIDRow, error) {
-	rows, err := q.db.Query(ctx, listLabelsByWorkspaceID, workspaceID)
+func (q *Queries) ListLabelsByWorkspaceID(ctx context.Context, id uuid.UUID) ([]ListLabelsByWorkspaceIDRow, error) {
+	rows, err := q.db.Query(ctx, listLabelsByWorkspaceID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -546,9 +615,31 @@ SELECT
     ts.id AS status_id, ts.name AS status_name, ts.color AS status_color, ts.category AS status_category
 FROM "task_labels" tl
 JOIN "tasks" t ON tl.task_id = t.id
+JOIN "projects" p ON t.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
 JOIN "task_statuses" ts ON t.status_id = ts.id
+JOIN "users" u ON u.id = $2
+LEFT JOIN "project_members" pm ON pm.project_id = p.id AND pm.user_id = u.id
+LEFT JOIN "workspace_members" wm ON wm.workspace_id = w.id AND wm.user_id = u.id
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = u.id
 WHERE tl.label_id = $1
+  AND NOT t.is_archived AND NOT p.archive AND NOT w.archive AND NOT o.archive
+  AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
+  AND (
+      u.role = 'SUPER_ADMIN'
+      OR o.owner_id = u.id
+      OR pm.user_id IS NOT NULL
+      OR (p.visibility = 'INTERNAL' AND wm.user_id IS NOT NULL)
+      OR (wm.role IN ('OWNER', 'MANAGER'))
+      OR (p.visibility = 'PUBLIC' AND (wm.user_id IS NOT NULL OR om.user_id IS NOT NULL))
+  )
 `
+
+type ListTaskLabelEntriesByLabelIDParams struct {
+	LabelID uuid.UUID `json:"label_id"`
+	ID      uuid.UUID `json:"id"`
+}
 
 type ListTaskLabelEntriesByLabelIDRow struct {
 	TaskID         uuid.UUID        `json:"task_id"`
@@ -567,8 +658,8 @@ type ListTaskLabelEntriesByLabelIDRow struct {
 	StatusCategory StatusCategory   `json:"status_category"`
 }
 
-func (q *Queries) ListTaskLabelEntriesByLabelID(ctx context.Context, labelID uuid.UUID) ([]ListTaskLabelEntriesByLabelIDRow, error) {
-	rows, err := q.db.Query(ctx, listTaskLabelEntriesByLabelID, labelID)
+func (q *Queries) ListTaskLabelEntriesByLabelID(ctx context.Context, arg ListTaskLabelEntriesByLabelIDParams) ([]ListTaskLabelEntriesByLabelIDRow, error) {
+	rows, err := q.db.Query(ctx, listTaskLabelEntriesByLabelID, arg.LabelID, arg.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -606,7 +697,11 @@ const listWorkspaceValidLabelIDs = `-- name: ListWorkspaceValidLabelIDs :many
 SELECT l.id
 FROM "labels" l
 JOIN "projects" p ON l.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
 WHERE l.id = ANY($1::uuid[])
+  AND w.organization_id = $3
+  AND NOT p.archive AND NOT w.archive AND NOT o.archive
   AND (
       p.workspace_id = $2
       OR EXISTS(
@@ -617,12 +712,13 @@ WHERE l.id = ANY($1::uuid[])
 `
 
 type ListWorkspaceValidLabelIDsParams struct {
-	Column1     []uuid.UUID `json:"column_1"`
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Column1        []uuid.UUID `json:"column_1"`
+	WorkspaceID    uuid.UUID   `json:"workspace_id"`
+	OrganizationID uuid.UUID   `json:"organization_id"`
 }
 
 func (q *Queries) ListWorkspaceValidLabelIDs(ctx context.Context, arg ListWorkspaceValidLabelIDsParams) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listWorkspaceValidLabelIDs, arg.Column1, arg.WorkspaceID)
+	rows, err := q.db.Query(ctx, listWorkspaceValidLabelIDs, arg.Column1, arg.WorkspaceID, arg.OrganizationID)
 	if err != nil {
 		return nil, err
 	}

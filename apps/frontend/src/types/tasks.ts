@@ -9,6 +9,7 @@ export interface TaskSubtasksProps {
 
 export interface TaskLabelsProps {
   taskId: string;
+  projectId: string;
   canEdit: boolean;
 }
 

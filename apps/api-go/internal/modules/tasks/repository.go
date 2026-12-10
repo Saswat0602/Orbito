@@ -100,6 +100,7 @@ type Repository interface {
 	GetProjectInbox(ctx context.Context, projectID uuid.UUID) (*sqlc.GetProjectInboxForTaskDetailRow, error)
 	GetStatusByID(ctx context.Context, id uuid.UUID) (*sqlc.GetTaskStatusBasicByIDRow, error)
 	GetStatusForProject(ctx context.Context, projectID, statusID uuid.UUID) (sqlc.GetTaskStatusForProjectRow, error)
+	FilterEligibleParticipants(ctx context.Context, projectID uuid.UUID, userIDs []uuid.UUID) ([]uuid.UUID, error)
 	ResolveTaskIDBySlug(ctx context.Context, slug string) (uuid.UUID, error)
 	UpdateTaskTx(ctx context.Context, params sqlc.UpdateTaskCoreByIDParams, parentTaskRaw *string, assigneeIDs, reporterIDs *[]uuid.UUID) error
 	DeleteTaskByID(ctx context.Context, id uuid.UUID) (int64, error)
@@ -448,6 +449,16 @@ func (r *pgRepository) GetStatusByID(ctx context.Context, id uuid.UUID) (*sqlc.G
 
 func (r *pgRepository) GetStatusForProject(ctx context.Context, projectID, statusID uuid.UUID) (sqlc.GetTaskStatusForProjectRow, error) {
 	return getTaskStatusForProject(ctx, r.queries, projectID, statusID)
+}
+
+func (r *pgRepository) FilterEligibleParticipants(ctx context.Context, projectID uuid.UUID, userIDs []uuid.UUID) ([]uuid.UUID, error) {
+	if len(userIDs) == 0 {
+		return nil, nil
+	}
+	return r.queries.ListEligibleTaskParticipantsForCron(ctx, sqlc.ListEligibleTaskParticipantsForCronParams{
+		ProjectID: projectID,
+		UserIds:   userIDs,
+	})
 }
 
 func resolveCreateTaskStatus(ctx context.Context, q *sqlc.Queries, projectID, workflowID uuid.UUID, requestedStatus *uuid.UUID) (uuid.UUID, error) {

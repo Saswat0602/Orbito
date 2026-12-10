@@ -16,7 +16,7 @@ type Repository interface {
 	GetDetailsByID(ctx context.Context, labelID, userID uuid.UUID) (*sqlc.GetLabelDetailsByIDRow, error)
 	ListByWorkspaceID(ctx context.Context, workspaceID uuid.UUID) ([]sqlc.ListLabelsByWorkspaceIDRow, error)
 	ListAccessibleForUser(ctx context.Context, userID uuid.UUID) ([]sqlc.ListAccessibleLabelsForUserRow, error)
-	ListTaskLabelEntries(ctx context.Context, labelID uuid.UUID) ([]sqlc.ListTaskLabelEntriesByLabelIDRow, error)
+	ListTaskLabelEntries(ctx context.Context, labelID, userID uuid.UUID) ([]sqlc.ListTaskLabelEntriesByLabelIDRow, error)
 	ListTaskAssignees(ctx context.Context, taskIDs []uuid.UUID) ([]sqlc.ListTaskAssigneesForTaskIDsRow, error)
 	UpdateByID(ctx context.Context, arg sqlc.UpdateLabelByIDParams) (uuid.UUID, error)
 	DeleteByID(ctx context.Context, id uuid.UUID) (int64, error)
@@ -24,7 +24,7 @@ type Repository interface {
 	GetLabelWorkspaceCheck(ctx context.Context, labelID, targetWorkspaceID uuid.UUID) (*sqlc.GetLabelWorkspaceCheckRow, error)
 	AssignSingleTx(ctx context.Context, taskID, labelID, workspaceID uuid.UUID) error
 	RemoveTaskLabel(ctx context.Context, taskID, labelID uuid.UUID) (int64, error)
-	ListWorkspaceValidLabelIDs(ctx context.Context, labelIDs []uuid.UUID, workspaceID uuid.UUID) ([]uuid.UUID, error)
+	ListWorkspaceValidLabelIDs(ctx context.Context, labelIDs []uuid.UUID, workspaceID, orgID uuid.UUID) ([]uuid.UUID, error)
 	ReplaceTaskLabelsTx(ctx context.Context, taskID, workspaceID uuid.UUID, labelIDs []uuid.UUID) error
 	ListLabelsByTaskID(ctx context.Context, taskID uuid.UUID) ([]sqlc.ListLabelsByTaskIDRow, error)
 }
@@ -85,8 +85,11 @@ func (r *pgRepository) ListAccessibleForUser(ctx context.Context, userID uuid.UU
 	return r.queries.ListAccessibleLabelsForUser(ctx, userID)
 }
 
-func (r *pgRepository) ListTaskLabelEntries(ctx context.Context, labelID uuid.UUID) ([]sqlc.ListTaskLabelEntriesByLabelIDRow, error) {
-	return r.queries.ListTaskLabelEntriesByLabelID(ctx, labelID)
+func (r *pgRepository) ListTaskLabelEntries(ctx context.Context, labelID, userID uuid.UUID) ([]sqlc.ListTaskLabelEntriesByLabelIDRow, error) {
+	return r.queries.ListTaskLabelEntriesByLabelID(ctx, sqlc.ListTaskLabelEntriesByLabelIDParams{
+		LabelID: labelID,
+		ID:      userID,
+	})
 }
 
 func (r *pgRepository) ListTaskAssignees(ctx context.Context, taskIDs []uuid.UUID) ([]sqlc.ListTaskAssigneesForTaskIDsRow, error) {
@@ -155,10 +158,11 @@ func (r *pgRepository) RemoveTaskLabel(ctx context.Context, taskID, labelID uuid
 	})
 }
 
-func (r *pgRepository) ListWorkspaceValidLabelIDs(ctx context.Context, labelIDs []uuid.UUID, workspaceID uuid.UUID) ([]uuid.UUID, error) {
+func (r *pgRepository) ListWorkspaceValidLabelIDs(ctx context.Context, labelIDs []uuid.UUID, workspaceID, orgID uuid.UUID) ([]uuid.UUID, error) {
 	return r.queries.ListWorkspaceValidLabelIDs(ctx, sqlc.ListWorkspaceValidLabelIDsParams{
-		Column1:     labelIDs,
-		WorkspaceID: workspaceID,
+		Column1:        labelIDs,
+		WorkspaceID:    workspaceID,
+		OrganizationID: orgID,
 	})
 }
 

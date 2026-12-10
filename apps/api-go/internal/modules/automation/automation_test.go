@@ -19,11 +19,20 @@ import (
 )
 
 type stubRepo struct {
-	rules        map[uuid.UUID]sqlc.GetAutomationRuleDetailByIDRow
-	executions   []sqlc.CreateRuleExecutionRecordParams
-	statusSet    uuid.UUID
-	assignedIDs  []uuid.UUID
-	commentAdded string
+	rules           map[uuid.UUID]sqlc.GetAutomationRuleDetailByIDRow
+	executions      []sqlc.CreateRuleExecutionRecordParams
+	statusSet       uuid.UUID
+	assignedIDs     []uuid.UUID
+	labelRemovedID  uuid.UUID
+	sprintMovedID   uuid.UUID
+	commentAdded    string
+	rolesByUser     map[uuid.UUID]string
+	projHierarchy   map[uuid.UUID]sqlc.GetProjectHierarchyForAutomationRow
+	tasks           map[uuid.UUID]sqlc.GetTaskForAutomationActionRow
+	validStatuses   map[uuid.UUID]sqlc.ValidateTaskStatusForAutomationRow
+	validLabels     map[uuid.UUID]bool
+	validSprints    map[uuid.UUID]bool
+	ineligibleUsers map[uuid.UUID]bool
 }
 
 func (s *stubRepo) CreateRule(_ context.Context, params sqlc.CreateAutomationRuleParams) (uuid.UUID, error) {
@@ -57,6 +66,30 @@ func (s *stubRepo) GetRuleDetailByID(_ context.Context, id uuid.UUID) (*sqlc.Get
 
 func (s *stubRepo) ListRules(_ context.Context, _, _, _ pgtype.UUID) ([]sqlc.ListAutomationRulesFilteredRow, error) {
 	return nil, nil
+}
+
+func (s *stubRepo) ListAccessibleRules(_ context.Context, _ uuid.UUID) ([]sqlc.ListAccessibleAutomationRulesForUserRow, error) {
+	return nil, nil
+}
+
+func (s *stubRepo) GetProjectHierarchy(_ context.Context, projectID uuid.UUID) (*sqlc.GetProjectHierarchyForAutomationRow, error) {
+	if h, ok := s.projHierarchy[projectID]; ok {
+		return &h, nil
+	}
+	return &sqlc.GetProjectHierarchyForAutomationRow{
+		ID: projectID, WorkspaceID: uuid.New(), OrganizationID: uuid.New(),
+	}, nil
+}
+
+func (s *stubRepo) GetWorkspaceHierarchy(_ context.Context, wsID uuid.UUID) (*sqlc.GetWorkspaceHierarchyForAutomationRow, error) {
+	return &sqlc.GetWorkspaceHierarchyForAutomationRow{ID: wsID, OrganizationID: uuid.New()}, nil
+}
+
+func (s *stubRepo) ResolveScopeRole(_ context.Context, _, _, _ *uuid.UUID, userID uuid.UUID) (string, error) {
+	if r, ok := s.rolesByUser[userID]; ok {
+		return r, nil
+	}
+	return "MANAGER", nil
 }
 
 func (s *stubRepo) ListRuleExecutions(_ context.Context, _ uuid.UUID, _ int32) ([]sqlc.ListRuleExecutionsByRuleIDRow, error) {
@@ -120,17 +153,55 @@ func (s *stubRepo) CreateExecutionRecord(_ context.Context, p sqlc.CreateRuleExe
 	return nil
 }
 func (s *stubRepo) GetTaskScope(_ context.Context, taskID uuid.UUID) (*sqlc.GetTaskForAutomationActionRow, error) {
-	return &sqlc.GetTaskForAutomationActionRow{ID: taskID, ProjectID: uuid.New()}, nil
+	if t, ok := s.tasks[taskID]; ok {
+		return &t, nil
+	}
+	return nil, nil
+}
+func (s *stubRepo) ValidateTaskParticipants(_ context.Context, _ uuid.UUID, userIDs []uuid.UUID) (bool, error) {
+	for _, id := range userIDs {
+		if s.ineligibleUsers[id] {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+func (s *stubRepo) ValidateTaskStatus(_ context.Context, _ uuid.UUID, statusID uuid.UUID) (*sqlc.ValidateTaskStatusForAutomationRow, error) {
+	if st, ok := s.validStatuses[statusID]; ok {
+		return &st, nil
+	}
+	return nil, nil
+}
+func (s *stubRepo) ValidateTaskLabel(_ context.Context, _ uuid.UUID, labelID uuid.UUID) (bool, error) {
+	return s.validLabels[labelID], nil
+}
+func (s *stubRepo) ValidateSprint(_ context.Context, _ uuid.UUID, sprintID uuid.UUID) (bool, error) {
+	return s.validSprints[sprintID], nil
+}
+func (s *stubRepo) IsUserActiveMemberInProject(_ context.Context, _ uuid.UUID, userID uuid.UUID) (bool, error) {
+	return !s.ineligibleUsers[userID], nil
 }
 func (s *stubRepo) ReplaceTaskAssignees(_ context.Context, _ uuid.UUID, ids []uuid.UUID) error {
 	s.assignedIDs = ids
 	return nil
 }
-func (s *stubRepo) UpdateTaskStatus(_ context.Context, taskID, statusID uuid.UUID) (*sqlc.UpdateTaskStatusForAutomationRow, *sqlc.GetTaskStatusSummaryForAutomationRow, error) {
+func (s *stubRepo) UpdateTaskStatus(_ context.Context, taskID, statusID uuid.UUID, _ bool) (*sqlc.UpdateTaskStatusForAutomationRow, *sqlc.GetTaskStatusSummaryForAutomationRow, error) {
 	s.statusSet = statusID
-	return &sqlc.UpdateTaskStatusForAutomationRow{ID: taskID, ProjectID: uuid.New(), StatusID: statusID}, &sqlc.GetTaskStatusSummaryForAutomationRow{ID: statusID, Name: "Done"}, nil
+	projID := uuid.New()
+	if t, ok := s.tasks[taskID]; ok {
+		projID = t.ProjectID
+	}
+	return &sqlc.UpdateTaskStatusForAutomationRow{ID: taskID, ProjectID: projID, StatusID: statusID}, &sqlc.GetTaskStatusSummaryForAutomationRow{ID: statusID, Name: "Done", Category: sqlc.StatusCategoryDONE}, nil
 }
 func (s *stubRepo) AddTaskLabel(_ context.Context, _, _ uuid.UUID) error { return nil }
+func (s *stubRepo) RemoveTaskLabel(_ context.Context, _, labelID uuid.UUID) error {
+	s.labelRemovedID = labelID
+	return nil
+}
+func (s *stubRepo) MoveTaskToSprint(_ context.Context, _, sprintID uuid.UUID) error {
+	s.sprintMovedID = sprintID
+	return nil
+}
 func (s *stubRepo) AddTaskComment(_ context.Context, taskID, authorID uuid.UUID, content string) (*sqlc.InsertTaskCommentForAutomationRow, error) {
 	s.commentAdded = content
 	return &sqlc.InsertTaskCommentForAutomationRow{ID: uuid.New(), TaskID: taskID, AuthorID: authorID, Content: content}, nil
@@ -153,14 +224,57 @@ func (e *stubEnqueuer) Enqueue(_ context.Context, _, _ string, payload any) erro
 }
 
 func TestAutomationTriggerDispatchAndExecuteJob(t *testing.T) {
-	repo := &stubRepo{rules: make(map[uuid.UUID]sqlc.GetAutomationRuleDetailByIDRow)}
+	userID := uuid.New()
+	projID := uuid.New()
+	wsID := uuid.New()
+	orgID := uuid.New()
+	taskID := uuid.New()
+	statusID := uuid.New()
+	foreignStatusID := uuid.New()
+	foreignUserID := uuid.New()
+	sprintID := uuid.New()
+	labelID := uuid.New()
+
+	repo := &stubRepo{
+		rules: make(map[uuid.UUID]sqlc.GetAutomationRuleDetailByIDRow),
+		rolesByUser: map[uuid.UUID]string{
+			userID: "MANAGER",
+		},
+		projHierarchy: map[uuid.UUID]sqlc.GetProjectHierarchyForAutomationRow{
+			projID: {ID: projID, WorkspaceID: wsID, OrganizationID: orgID},
+		},
+		tasks: map[uuid.UUID]sqlc.GetTaskForAutomationActionRow{
+			taskID: {ID: taskID, ProjectID: projID, WorkspaceID: wsID, OrganizationID: orgID},
+		},
+		validStatuses: map[uuid.UUID]sqlc.ValidateTaskStatusForAutomationRow{
+			statusID: {ID: statusID, Name: "Done", Category: sqlc.StatusCategoryDONE},
+		},
+		validLabels:     map[uuid.UUID]bool{labelID: true},
+		validSprints:    map[uuid.UUID]bool{sprintID: true},
+		ineligibleUsers: map[uuid.UUID]bool{foreignUserID: true},
+	}
 	enq := &stubEnqueuer{}
 	svc := NewService(repo, enq, nil, nil, nil)
 
-	userID := uuid.New()
-	projID := uuid.New()
-	statusID := uuid.New()
+	// Unscoped rule must be rejected
+	_, unscopedErr := svc.Create(context.Background(), CreateRuleRequest{
+		Name:        "Global exploit",
+		TriggerType: string(sqlc.TriggerTypeTASKCREATED),
+		ActionType:  string(sqlc.ActionTypeCHANGESTATUS),
+	}, userID, false)
+	require.Error(t, unscopedErr)
+
+	// Viewer cannot create rule
+	viewerID := uuid.New()
+	repo.rolesByUser[viewerID] = "VIEWER"
 	projStr := projID.String()
+	_, viewerErr := svc.Create(context.Background(), CreateRuleRequest{
+		Name:        "Viewer attempt",
+		TriggerType: string(sqlc.TriggerTypeTASKCREATED),
+		ActionType:  string(sqlc.ActionTypeCHANGESTATUS),
+		ProjectID:   &projStr,
+	}, viewerID, false)
+	require.Error(t, viewerErr)
 
 	rule, err := svc.Create(context.Background(), CreateRuleRequest{
 		Name:          "Move bugs to Triage",
@@ -169,11 +283,10 @@ func TestAutomationTriggerDispatchAndExecuteJob(t *testing.T) {
 		ActionType:    string(sqlc.ActionTypeCHANGESTATUS),
 		ActionConfig:  map[string]any{"statusId": statusID.String()},
 		ProjectID:     &projStr,
-	}, userID)
+	}, userID, false)
 	require.NoError(t, err)
 	assert.Equal(t, "ACTIVE", rule.Status)
 
-	taskID := uuid.New()
 	svc.HandleTaskCreated(context.Background(), taskID, projID, map[string]any{"type": "FEATURE"}, &userID)
 	assert.Empty(t, enq.payloads, "non-matching taskType must not trigger")
 
@@ -185,27 +298,93 @@ func TestAutomationTriggerDispatchAndExecuteJob(t *testing.T) {
 	require.Len(t, repo.executions, 1)
 	assert.True(t, repo.executions[0].Success)
 
-	toggled, err := svc.ToggleStatus(context.Background(), rule.ID)
+	// Foreign status from another project must be rejected cleanly
+	badStatusRule, err := svc.Create(context.Background(), CreateRuleRequest{
+		Name:         "Bad status",
+		TriggerType:  string(sqlc.TriggerTypeTASKCREATED),
+		ActionType:   string(sqlc.ActionTypeCHANGESTATUS),
+		ActionConfig: map[string]any{"statusId": foreignStatusID.String()},
+		ProjectID:    &projStr,
+	}, userID, false)
+	require.NoError(t, err)
+	require.Error(t, svc.ExecuteJob(context.Background(), ExecutionJobPayload{
+		RuleID:      badStatusRule.ID,
+		TriggerData: map[string]any{"taskId": taskID.String()},
+	}))
+
+	// Non-member assignee must be rejected
+	badAssignRule, err := svc.Create(context.Background(), CreateRuleRequest{
+		Name:         "Bad assign",
+		TriggerType:  string(sqlc.TriggerTypeTASKCREATED),
+		ActionType:   string(sqlc.ActionTypeASSIGNTASK),
+		ActionConfig: map[string]any{"assigneeId": foreignUserID.String()},
+		ProjectID:    &projStr,
+	}, userID, false)
+	require.NoError(t, err)
+	require.Error(t, svc.ExecuteJob(context.Background(), ExecutionJobPayload{
+		RuleID:      badAssignRule.ID,
+		TriggerData: map[string]any{"taskId": taskID.String()},
+	}))
+
+	// REMOVELABEL and MOVETOSPRINT work within same project scope
+	rmLabelRule, err := svc.Create(context.Background(), CreateRuleRequest{
+		Name:         "Remove label",
+		TriggerType:  string(sqlc.TriggerTypeTASKCREATED),
+		ActionType:   string(sqlc.ActionTypeREMOVELABEL),
+		ActionConfig: map[string]any{"labelId": labelID.String()},
+		ProjectID:    &projStr,
+	}, userID, false)
+	require.NoError(t, err)
+	require.NoError(t, svc.ExecuteJob(context.Background(), ExecutionJobPayload{
+		RuleID:      rmLabelRule.ID,
+		TriggerData: map[string]any{"taskId": taskID.String()},
+	}))
+	assert.Equal(t, labelID, repo.labelRemovedID)
+
+	sprintRule, err := svc.Create(context.Background(), CreateRuleRequest{
+		Name:         "Move to sprint",
+		TriggerType:  string(sqlc.TriggerTypeTASKCREATED),
+		ActionType:   string(sqlc.ActionTypeMOVETOSPRINT),
+		ActionConfig: map[string]any{"sprintId": sprintID.String()},
+		ProjectID:    &projStr,
+	}, userID, false)
+	require.NoError(t, err)
+	require.NoError(t, svc.ExecuteJob(context.Background(), ExecutionJobPayload{
+		RuleID:      sprintRule.ID,
+		TriggerData: map[string]any{"taskId": taskID.String()},
+	}))
+	assert.Equal(t, sprintID, repo.sprintMovedID)
+
+	toggled, err := svc.ToggleStatus(context.Background(), rule.ID, userID, false)
 	require.NoError(t, err)
 	assert.Equal(t, "INACTIVE", toggled.Status)
 
-	stats, err := svc.GetExecutionStats(context.Background(), rule.ID)
+	stats, err := svc.GetExecutionStats(context.Background(), rule.ID, userID, false)
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), stats.TotalExecutions)
 	assert.Equal(t, 50.0, stats.SuccessRate)
 }
 
 func TestAutomationHandlerMountAndStats(t *testing.T) {
-	repo := &stubRepo{rules: make(map[uuid.UUID]sqlc.GetAutomationRuleDetailByIDRow)}
+	userID := uuid.New()
+	projID := uuid.New()
+	repo := &stubRepo{
+		rules: make(map[uuid.UUID]sqlc.GetAutomationRuleDetailByIDRow),
+		projHierarchy: map[uuid.UUID]sqlc.GetProjectHierarchyForAutomationRow{
+			projID: {ID: projID, WorkspaceID: uuid.New(), OrganizationID: uuid.New()},
+		},
+		rolesByUser: map[uuid.UUID]string{userID: "MANAGER"},
+	}
 	svc := NewService(repo, nil, nil, nil, nil)
 	h := NewHandler(svc)
 
-	userID := uuid.New()
+	projStr := projID.String()
 	rule, err := svc.Create(context.Background(), CreateRuleRequest{
 		Name:        "Test rule",
 		TriggerType: string(sqlc.TriggerTypeTASKCREATED),
 		ActionType:  string(sqlc.ActionTypeSENDNOTIFICATION),
-	}, userID)
+		ProjectID:   &projStr,
+	}, userID, false)
 	require.NoError(t, err)
 
 	r := chi.NewRouter()
