@@ -16,6 +16,7 @@ import {
 
 import { useAppSelector } from '@/lib/store/hooks';
 import { useAuthRbac } from '@/lib/hooks/useAuthRbac';
+import { useWorkspaceRbac } from '@/lib/hooks/useScopedRbac';
 import { useGetWorkspacesQuery } from '@/lib/store/api/workspacesApi';
 import { useGetProjectsQuery } from '@/lib/store/api/projectsApi';
 import {
@@ -35,12 +36,13 @@ interface GlobalSearchDialogProps {
 
 export function GlobalSearchDialog({ open, onOpenChange }: GlobalSearchDialogProps) {
   const router = useRouter();
-  const { isSuperAdmin, isManager, isOwner } = useAuthRbac();
+  const { isSuperAdmin } = useAuthRbac();
   const authState = useAppSelector((state) => state.auth);
 
   const activeOrgId = authState.activeOrganizationId;
   const activeWorkspaceId = authState.activeWorkspaceId;
   const activeWorkspaceSlug = authState.activeWorkspaceSlug || '';
+  const { canManageSettings } = useWorkspaceRbac(activeWorkspaceId);
 
   const { data: workspaces = [] } = useGetWorkspacesQuery(
     activeOrgId ? { organizationId: activeOrgId } : undefined,
@@ -181,7 +183,7 @@ export function GlobalSearchDialog({ open, onOpenChange }: GlobalSearchDialogPro
             </>
           )}
 
-          {(isManager || isOwner) && activeWorkspaceSlug && (
+          {canManageSettings && activeWorkspaceSlug && (
             <CommandItem
               value="nav-workspace-settings"
               onSelect={() => handleSelect(`/${activeWorkspaceSlug}/settings`)}

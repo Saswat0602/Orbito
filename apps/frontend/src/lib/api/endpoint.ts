@@ -67,6 +67,7 @@ export const ENDPOINTS = {
     create: '/workspaces',
     byId: (id: string) => `/workspaces/${id}`,
     bySlug: (slug: string) => `/workspaces/by-slug/${slug}`,
+    capabilities: (id: string) => `/workspaces/${id}/capabilities`,
     members: (workspaceId: string) => `/workspaces/${workspaceId}/members`,
     memberById: (workspaceId: string, memberId: string) =>
       `/workspaces/${workspaceId}/members/${memberId}`,
@@ -97,6 +98,7 @@ export const ENDPOINTS = {
     members: (projectId: string) => `/projects/${projectId}/members`,
     memberById: (projectId: string, memberId: string) =>
       `/projects/${projectId}/members/${memberId}`,
+    capabilities: (projectId: string) => `/projects/${projectId}/capabilities`,
   },
 
   projectMembers: {

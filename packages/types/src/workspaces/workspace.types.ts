@@ -1,4 +1,5 @@
 import type { Role } from '../enums';
+import type { ScopeCapabilities } from '../common/common.types';
 import type { UserSummary } from '../users/user.types';
 import type { OrganizationSummary } from '../organizations/organization.types';
 
@@ -18,6 +19,8 @@ export interface Workspace extends WorkspaceSummary {
   updatedAt: string;
   organization?: OrganizationSummary;
   children?: WorkspaceSummary[];
+  currentUserRole?: Role | string;
+  capabilities?: ScopeCapabilities;
 }
 
 export interface WorkspaceMember {

@@ -1,4 +1,5 @@
 import type { Role, ProjectStatus, ProjectPriority, ProjectVisibility } from '../enums';
+import type { ScopeCapabilities } from '../common/common.types';
 import type { UserSummary } from '../users/user.types';
 import type { WorkspaceSummary } from '../workspaces/workspace.types';
 
@@ -22,6 +23,8 @@ export interface Project extends ProjectSummary {
   updatedAt: string;
   workspace?: WorkspaceSummary;
   members?: ProjectMember[];
+  currentUserRole?: Role | string;
+  capabilities?: ScopeCapabilities;
 }
 
 export interface ProjectMember {

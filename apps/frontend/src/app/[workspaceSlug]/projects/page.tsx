@@ -15,7 +15,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { ProjectStatus, ProjectPriority, type Project } from '@orbito/types';
-import { useAuthRbac } from '@/lib/hooks/useAuthRbac';
+import { useWorkspaceRbac } from '@/lib/hooks/useScopedRbac';
 import { useAppDispatch } from '@/lib/store/hooks';
 import {
   setActiveProject,
@@ -60,9 +60,6 @@ export default function WorkspaceProjectsPage() {
   const params = useParams<{ workspaceSlug: string }>();
   const dispatch = useAppDispatch();
   const workspaceSlug = params?.workspaceSlug || '';
-  const { isManager, isOwner, isSuperAdmin } = useAuthRbac();
-
-  const canManage = isManager || isOwner || isSuperAdmin;
 
   useEffect(() => {
     dispatch(setActiveProject(null));
@@ -86,6 +83,7 @@ export default function WorkspaceProjectsPage() {
   const { data: workspace, isLoading: isWsLoading } = useGetWorkspaceBySlugQuery(workspaceSlug, {
     skip: !workspaceSlug,
   });
+  const { canManageSettings: canManage } = useWorkspaceRbac(workspace?.id, workspace);
 
   const { data: projects = [], isLoading } = useGetProjectsQuery(
     workspace?.id ? { workspaceId: workspace.id } : undefined,

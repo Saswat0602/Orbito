@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 
 import { useAuthRbac } from '@/lib/hooks/useAuthRbac';
+import { useProjectRbac, useWorkspaceRbac } from '@/lib/hooks/useScopedRbac';
 import { useAppDispatch, useAppSelector } from '@/lib/store/hooks';
 import { useGetOrganizationsQuery } from '@/lib/store/api/organizationsApi';
 import {
@@ -44,15 +45,14 @@ export function Sidebar() {
 
   const {
     user,
-    role,
-    isSuperAdmin,
-    isOwner,
-    isManager,
     roleBadge,
     logout,
+    isSuperAdmin,
   } = useAuthRbac();
 
   const authState = useAppSelector((state) => state.auth);
+  const workspaceRbac = useWorkspaceRbac(authState.activeWorkspaceId);
+  const projectRbac = useProjectRbac(authState.activeProjectId);
 
   // Fetch Tenancy hierarchy only when user session is active
   const { data: organizations = [] } = useGetOrganizationsQuery(undefined, {
@@ -126,7 +126,7 @@ export function Sidebar() {
       { name: 'Project Members', href: `${baseProjectUrl}/members`, icon: Users, exact: false },
     ];
 
-    if (isManager || isOwner) {
+    if (projectRbac.canManageSettings) {
       items.push({
         name: 'Project Settings',
         href: `${baseProjectUrl}/settings`,
@@ -136,7 +136,7 @@ export function Sidebar() {
     }
 
     return items;
-  }, [activeWorkspaceSlug, activeProjectSlug, isManager, isOwner]);
+  }, [activeWorkspaceSlug, activeProjectSlug, projectRbac.canManageSettings]);
 
   const workspaceNavigation = useMemo(() => {
     if (!activeWorkspaceSlug) {
@@ -346,7 +346,7 @@ export function Sidebar() {
           </div>
 
           {/* Management Links (RBAC: Manager & Owner only) */}
-          {(isManager || isOwner) && managementLinks.length > 0 && (
+          {workspaceRbac.canManageSettings && managementLinks.length > 0 && (
             <div className="space-y-1">
               <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
                 Management
@@ -446,8 +446,22 @@ export function Sidebar() {
                     ? `${user.firstName} ${user.lastName}`
                     : user?.username || 'User'}
                 </span>
-                <span className={`text-[10px] font-medium tracking-wide uppercase ${roleBadge.className}`}>
-                  {roleBadge.label}
+                <span
+                  className={`text-[10px] font-medium tracking-wide uppercase ${
+                    (activeProject
+                      ? projectRbac.roleBadge
+                      : activeWorkspace
+                      ? workspaceRbac.roleBadge
+                      : roleBadge
+                    ).className
+                  }`}
+                >
+                  {(activeProject
+                    ? projectRbac.roleBadge
+                    : activeWorkspace
+                    ? workspaceRbac.roleBadge
+                    : roleBadge
+                  ).label}
                 </span>
               </div>
             </Link>

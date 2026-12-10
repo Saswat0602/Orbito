@@ -16,7 +16,7 @@ import {
   Keyboard,
 } from 'lucide-react';
 
-import { useAuthRbac } from '@/lib/hooks/useAuthRbac';
+import { useWorkspaceRbac } from '@/lib/hooks/useScopedRbac';
 import { useAppSelector, useAppDispatch } from '@/lib/store/hooks';
 import { toggleAiChat } from '@/lib/store/slices/uiSlice';
 import { useGetWorkspacesQuery } from '@/lib/store/api/workspacesApi';
@@ -31,8 +31,8 @@ import { InviteMemberModal } from '@/components/modals/InviteMemberModal';
 export function Navbar() {
   const pathname = usePathname();
   const dispatch = useAppDispatch();
-  const { user, isManager, isOwner, isSuperAdmin, roleBadge } = useAuthRbac();
   const authState = useAppSelector((state) => state.auth);
+  const { canManageMembers: canInviteToWorkspace } = useWorkspaceRbac(authState.activeWorkspaceId);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -178,8 +178,8 @@ export function Navbar() {
             <Search className="h-4 w-4" />
           </button>
 
-          {/* Invite Members Action (RBAC: Manager or Owner only) */}
-          {(isManager || isOwner) && (
+          {/* Invite Members Action (RBAC: Workspace Manager or Owner only) */}
+          {canInviteToWorkspace && (
             <Button
               variant="outline"
               size="sm"

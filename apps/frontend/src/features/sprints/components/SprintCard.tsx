@@ -6,21 +6,20 @@ import type { Sprint } from '@orbito/types';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { useAuthRbac } from '@/lib/hooks/useAuthRbac';
 
 interface SprintCardProps {
   sprint: Sprint;
+  canManage?: boolean;
   onStartSprint?: (sprint: Sprint) => void;
   onCompleteSprint?: (sprint: Sprint) => void;
 }
 
 export function SprintCard({
   sprint,
+  canManage = false,
   onStartSprint,
   onCompleteSprint,
 }: SprintCardProps) {
-  const { isManager, isOwner } = useAuthRbac();
-  const canManage = isManager || isOwner;
 
   const getStatusBadge = (status: string) => {
     switch (status) {

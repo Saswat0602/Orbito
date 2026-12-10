@@ -20,6 +20,7 @@ import {
 import { toast } from 'sonner';
 
 import { useAuthRbac } from '@/lib/hooks/useAuthRbac';
+import { useWorkspaceRbac } from '@/lib/hooks/useScopedRbac';
 import {
   useGetWorkspaceBySlugQuery,
   useGetWorkspaceMembersQuery,
@@ -50,9 +51,7 @@ import {
 export default function WorkspaceMembersPage() {
   const params = useParams<{ workspaceSlug: string }>();
   const workspaceSlug = params?.workspaceSlug || '';
-  const { isManager, isOwner, isSuperAdmin, user } = useAuthRbac();
-
-  const canManage = isManager || isOwner || isSuperAdmin;
+  const { user } = useAuthRbac();
 
   const [activeTab, setActiveTab] = useState<'members' | 'invitations'>('members');
   const [searchQuery, setSearchQuery] = useState('');
@@ -76,6 +75,11 @@ export default function WorkspaceMembersPage() {
     useGetWorkspaceMembersQuery(workspace?.id || '', {
       skip: !workspace?.id,
     });
+  const {
+    canManageMembers: canManage,
+    isOwner,
+    isSuperAdmin,
+  } = useWorkspaceRbac(workspace?.id, workspace);
 
   const { data: invitations = [] } = useGetEntityInvitationsQuery(
     { entityType: 'workspace', entityId: workspace?.id || '' },
@@ -350,7 +354,9 @@ export default function WorkspaceMembersPage() {
 
                     {/* Role Selector & Actions */}
                     <div className="flex items-center gap-3 self-end sm:self-center">
-                      {canManage && !isCurrentUser ? (
+                      {canManage &&
+                      !isCurrentUser &&
+                      (member.role !== 'OWNER' || isOwner || isSuperAdmin) ? (
                         <Select
                           value={member.role}
                           disabled={isUpdatingRole}
@@ -371,9 +377,11 @@ export default function WorkspaceMembersPage() {
                             <SelectItem value={Role.VIEWER} className="text-xs">
                               Viewer
                             </SelectItem>
-                            <SelectItem value={Role.OWNER} className="text-xs">
-                              Owner
-                            </SelectItem>
+                            {(isOwner || isSuperAdmin) && (
+                              <SelectItem value={Role.OWNER} className="text-xs">
+                                Owner
+                              </SelectItem>
+                            )}
                           </SelectContent>
                         </Select>
                       ) : (
@@ -384,7 +392,9 @@ export default function WorkspaceMembersPage() {
                         </Badge>
                       )}
 
-                      {canManage && !isCurrentUser && (
+                      {canManage &&
+                        !isCurrentUser &&
+                        (member.role !== 'OWNER' || isOwner || isSuperAdmin) && (
                         <button
                           type="button"
                           onClick={() => setMemberToRemove({ id: member.id, name: memberDisplayName })}

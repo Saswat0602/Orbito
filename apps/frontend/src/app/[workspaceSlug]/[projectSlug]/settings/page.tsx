@@ -19,7 +19,7 @@ import {
 import { toast } from 'sonner';
 import Link from 'next/link';
 
-import { useAuthRbac } from '@/lib/hooks/useAuthRbac';
+import { useProjectRbac } from '@/lib/hooks/useScopedRbac';
 import {
   useGetProjectBySlugQuery,
   useUpdateProjectMutation,
@@ -48,7 +48,6 @@ export default function ProjectSettingsPage() {
   const params = useParams<{ workspaceSlug: string; projectSlug: string }>();
   const router = useRouter();
   const { workspaceSlug, projectSlug } = params;
-  const { isManager, isOwner, isSuperAdmin, roleBadge } = useAuthRbac();
 
   const {
     data: project,
@@ -77,10 +76,11 @@ export default function ProjectSettingsPage() {
     project?.workspaceId || '',
     { skip: !project?.workspaceId }
   );
+  const { canManageSettings, canDelete, roleBadge } = useProjectRbac(project?.id, project);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!project?.id) return;
+    if (!project?.id || !canManageSettings) return;
     try {
       await updateProject({
         id: project.id,
@@ -181,7 +181,7 @@ export default function ProjectSettingsPage() {
             <Mail className="h-3.5 w-3.5" />
             <span>Inbound Email & Rules</span>
           </TabsTrigger>
-          {(isManager || isOwner || isSuperAdmin) && (
+          {canDelete && (
             <TabsTrigger value="danger" className="gap-2 text-xs text-rose-400 data-[state=active]:text-rose-300">
               <AlertTriangle className="h-3.5 w-3.5" />
               <span>Danger Zone</span>
@@ -207,7 +207,7 @@ export default function ProjectSettingsPage() {
                       id="projName"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      disabled={!isManager && !isOwner}
+                      disabled={!canManageSettings}
                       className="bg-zinc-950 border-zinc-800 text-xs text-zinc-100"
                     />
                   </div>
@@ -218,13 +218,19 @@ export default function ProjectSettingsPage() {
                       id="projDesc"
                       value={description}
                       onChange={(e) => setDescription(e.target.value)}
-                      disabled={!isManager && !isOwner}
+                      disabled={!canManageSettings}
                       placeholder="e.g. Next-generation user authentication service"
                       className="bg-zinc-950 border-zinc-800 text-xs text-zinc-100"
                     />
                   </div>
 
-                  {(isManager || isOwner) && (
+                  {!canManageSettings && (
+                    <p className="text-[11px] text-zinc-500">
+                      Read-only mode: Project Manager or Owner permissions are required to update project settings.
+                    </p>
+                  )}
+
+                  {canManageSettings && (
                     <Button
                       type="submit"
                       variant="primary"
@@ -335,7 +341,7 @@ export default function ProjectSettingsPage() {
           <WorkflowEditor
             projectId={project.id}
             workflowId={project.workflowId || undefined}
-            canEdit={isManager || isOwner || isSuperAdmin}
+            canEdit={canManageSettings}
           />
         </TabsContent>
 
@@ -348,7 +354,7 @@ export default function ProjectSettingsPage() {
         </TabsContent>
 
         {/* Danger Zone */}
-        {(isManager || isOwner || isSuperAdmin) && (
+        {canDelete && (
           <TabsContent value="danger">
             <Card className="border-rose-950/60 bg-zinc-900/80 max-w-2xl border">
               <CardHeader>

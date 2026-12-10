@@ -23,7 +23,7 @@ import {
   Clock,
   Hash,
 } from 'lucide-react';
-import { useAuthRbac } from '@/lib/hooks/useAuthRbac';
+import { useProjectRbac } from '@/lib/hooks/useScopedRbac';
 import { useAppDispatch } from '@/lib/store/hooks';
 import { setTaskDrawerId } from '@/lib/store/slices/uiSlice';
 import { useGetProjectBySlugQuery } from '@/lib/store/api/projectsApi';
@@ -87,7 +87,6 @@ export default function ProjectTasksPage() {
   const dispatch = useAppDispatch();
   const { workspaceSlug, projectSlug } = params;
 
-  const { isMember } = useAuthRbac();
   const [viewMode, setViewMode] = useState<'board' | 'list' | 'calendar' | 'timeline'>('board');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -113,6 +112,7 @@ export default function ProjectTasksPage() {
   } = useGetProjectBySlugQuery(projectSlug || '', {
     skip: !projectSlug,
   });
+  const { canEdit } = useProjectRbac(project?.id, project);
 
   // Fetch Tasks for Project
   const { data: tasks = [], isLoading: isTasksLoading } = useGetTasksQuery(
@@ -551,7 +551,7 @@ export default function ProjectTasksPage() {
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {isMember && (
+          {canEdit && (
             <>
               <Button
                 variant="outline"
@@ -583,7 +583,8 @@ export default function ProjectTasksPage() {
           <KanbanBoard
             tasks={sortedTasks}
             projectId={project.id}
-            onAddTask={(category) => handleOpenCreateModal(category)}
+            canEdit={canEdit}
+            onAddTask={canEdit ? (category) => handleOpenCreateModal(category) : undefined}
           />
         ) : viewMode === 'list' ? (
           /* High-Craft Table / List View with Grouping & Dynamic Columns */
@@ -591,15 +592,17 @@ export default function ProjectTasksPage() {
             {/* Table Header (only shown if not grouped or as global header) */}
             <div className="sticky top-0 z-20 flex items-center bg-zinc-900/95 backdrop-blur-xs border-b border-zinc-800 px-3 py-2 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider select-none min-w-[750px]">
               {/* Checkbox column */}
-              <div className="w-8 shrink-0 flex items-center justify-center">
-                <input
-                  type="checkbox"
-                  checked={filteredTasks.length > 0 && selectedTaskIds.length === filteredTasks.length}
-                  onChange={handleSelectAllVisible}
-                  className="rounded border-zinc-700 bg-zinc-800 text-indigo-600 focus:ring-0 cursor-pointer h-3.5 w-3.5"
-                  title="Select all tasks"
-                />
-              </div>
+              {canEdit && (
+                <div className="w-8 shrink-0 flex items-center justify-center">
+                  <input
+                    type="checkbox"
+                    checked={filteredTasks.length > 0 && selectedTaskIds.length === filteredTasks.length}
+                    onChange={handleSelectAllVisible}
+                    className="rounded border-zinc-700 bg-zinc-800 text-indigo-600 focus:ring-0 cursor-pointer h-3.5 w-3.5"
+                    title="Select all tasks"
+                  />
+                </div>
+              )}
 
               {/* Dynamic Header Columns */}
               {visibleColumns.map((col) => (
@@ -670,17 +673,19 @@ export default function ProjectTasksPage() {
                               }`}
                             >
                               {/* Row Checkbox */}
-                              <div
-                                className="w-8 shrink-0 flex items-center justify-center"
-                                onClick={(e) => handleToggleTaskSelect(task.id, e)}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={isSelected}
-                                  onChange={() => {}}
-                                  className="rounded border-zinc-700 bg-zinc-800 text-zinc-100 accent-zinc-200 focus:ring-0 cursor-pointer h-3.5 w-3.5"
-                                />
-                              </div>
+                              {canEdit && (
+                                <div
+                                  className="w-8 shrink-0 flex items-center justify-center"
+                                  onClick={(e) => handleToggleTaskSelect(task.id, e)}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={isSelected}
+                                    onChange={() => {}}
+                                    className="rounded border-zinc-700 bg-zinc-800 text-zinc-100 accent-zinc-200 focus:ring-0 cursor-pointer h-3.5 w-3.5"
+                                  />
+                                </div>
+                              )}
 
                               {/* Dynamic Columns */}
                               {visibleColumns.map((col) => {
@@ -889,30 +894,32 @@ export default function ProjectTasksPage() {
         ) : viewMode === 'calendar' ? (
           <TaskCalendarView
             tasks={sortedTasks}
-            canEdit={isMember}
-            onOpenCreateTask={() => handleOpenCreateModal('TODO')}
+            canEdit={canEdit}
+            onOpenCreateTask={canEdit ? () => handleOpenCreateModal('TODO') : undefined}
           />
         ) : (
           <TaskGanttView
             tasks={sortedTasks}
-            canEdit={isMember}
-            onAddTask={() => handleOpenCreateModal('TODO')}
+            canEdit={canEdit}
+            onAddTask={canEdit ? () => handleOpenCreateModal('TODO') : undefined}
           />
         )}
       </div>
 
       {/* Bulk Actions Floating Bar */}
-      <BulkActionsBar
-        selectedCount={selectedTaskIds.length}
-        totalCount={filteredTasks.length}
-        selectedTaskIds={selectedTaskIds}
-        projectId={project.id}
-        availableStatuses={projectStatuses}
-        availableMembers={workspaceMembers}
-        onSelectAll={handleSelectAllVisible}
-        onClearSelection={() => setSelectedTaskIds([])}
-        canManage={isMember}
-      />
+      {canEdit && (
+        <BulkActionsBar
+          selectedCount={selectedTaskIds.length}
+          totalCount={filteredTasks.length}
+          selectedTaskIds={selectedTaskIds}
+          projectId={project.id}
+          availableStatuses={projectStatuses}
+          availableMembers={workspaceMembers}
+          onSelectAll={handleSelectAllVisible}
+          onClearSelection={() => setSelectedTaskIds([])}
+          canManage={canEdit}
+        />
+      )}
 
       {/* Today's Agenda Modal */}
       <TodayAgendaDialog

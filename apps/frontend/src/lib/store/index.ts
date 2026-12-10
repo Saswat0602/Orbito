@@ -27,6 +27,7 @@ export * from './api/authApi';
 export * from './api/organizationsApi';
 export * from './api/workspacesApi';
 export * from './api/projectsApi';
+export * from './api/capabilitiesApi';
 export * from './api/tasksApi';
 export * from './api/sprintsApi';
 export * from './api/usersApi';

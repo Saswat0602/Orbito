@@ -27,6 +27,7 @@ import {
 dayjs.extend(relativeTime);
 
 import { useAuthRbac } from '@/lib/hooks/useAuthRbac';
+import { useWorkspaceRbac } from '@/lib/hooks/useScopedRbac';
 import { useAppDispatch } from '@/lib/store/hooks';
 import { setActiveProject, setActiveProjectSlug } from '@/lib/store/slices/authSlice';
 import {
@@ -57,7 +58,7 @@ export default function WorkspaceOverviewPage() {
   const router = useRouter();
   const dispatch = useAppDispatch();
   const workspaceSlug = params.workspaceSlug;
-  const { user, isManager, isOwner, roleBadge } = useAuthRbac();
+  const { user } = useAuthRbac();
 
   const [isCreateProjectOpen, setIsCreateProjectOpen] = useState(false);
   const [isInviteOpen, setIsInviteOpen] = useState(false);
@@ -77,6 +78,10 @@ export default function WorkspaceOverviewPage() {
   } = useGetWorkspaceBySlugQuery(workspaceSlug || '', {
     skip: !workspaceSlug,
   });
+  const { canManageMembers, canManageSettings, roleBadge } = useWorkspaceRbac(
+    workspace?.id,
+    workspace
+  );
 
   // Fetch projects in this workspace
   const { data: projects = [], isLoading: isProjectsLoading } =
@@ -189,7 +194,7 @@ export default function WorkspaceOverviewPage() {
           </Button>
 
           {/* Invite Member Button */}
-          {(isManager || isOwner) && (
+          {canManageMembers && (
             <Button
               variant="outline"
               size="sm"
@@ -202,7 +207,7 @@ export default function WorkspaceOverviewPage() {
           )}
 
           {/* New Project Button */}
-          {(isManager || isOwner) && (
+          {canManageSettings && (
             <Button
               variant="outline"
               size="sm"
@@ -493,7 +498,7 @@ export default function WorkspaceOverviewPage() {
                 <ArrowRight className="h-3 w-3" />
               </Button>
             </Link>
-            {(isManager || isOwner) && (
+            {canManageSettings && (
               <Button
                 variant="primary"
                 size="sm"
@@ -533,7 +538,7 @@ export default function WorkspaceOverviewPage() {
             <p className="text-xs text-zinc-500 mt-1">
               Create your first project to start organizing sprints and backlog items.
             </p>
-            {(isManager || isOwner) && (
+            {canManageSettings && (
               <Button
                 variant="outline"
                 size="sm"

@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { useAuthRbac } from '@/lib/hooks/useAuthRbac';
+import { useProjectRbac } from '@/lib/hooks/useScopedRbac';
 import { useGetProjectBySlugQuery } from '@/lib/store/api/projectsApi';
 import {
   useGetSprintsQuery,
@@ -41,8 +41,6 @@ import { Label } from '@/components/ui/label';
 export default function ScopedSprintsPage() {
   const params = useParams<{ workspaceSlug: string; projectSlug: string }>();
   const { workspaceSlug, projectSlug } = params;
-  const { isManager, isOwner } = useAuthRbac();
-  const canManage = isManager || isOwner;
 
   const [activeTab, setActiveTab] = useState<
     'planning' | 'burndown' | 'velocity' | 'analytics'
@@ -55,6 +53,7 @@ export default function ScopedSprintsPage() {
   } = useGetProjectBySlugQuery(projectSlug || '', {
     skip: !projectSlug,
   });
+  const { canModerate: canManage } = useProjectRbac(project?.id, project);
 
   const { data: sprints = [], isLoading: isSprintsLoading } = useGetSprintsQuery(
     project?.id ? { projectId: project.id } : undefined,

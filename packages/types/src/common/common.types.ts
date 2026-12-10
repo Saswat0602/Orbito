@@ -27,6 +27,17 @@ export interface PaginatedResponse<T = unknown> {
   hasPrevPage?: boolean;
 }
 
+export interface ScopeCapabilities {
+  role: string;
+  canView: boolean;
+  canEdit: boolean;
+  canCollaborate: boolean;
+  canModerate: boolean;
+  canManageMembers: boolean;
+  canManageSettings: boolean;
+  canDelete: boolean;
+}
+
 export interface ColumnConfig {
   id: string;
   label: string;

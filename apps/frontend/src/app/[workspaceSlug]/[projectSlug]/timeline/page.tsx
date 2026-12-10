@@ -4,7 +4,7 @@ import * as React from 'react';
 import { useState } from 'react';
 import { useParams } from 'next/navigation';
 import { GanttChartSquare, Plus } from 'lucide-react';
-import { useAuthRbac } from '@/lib/hooks/useAuthRbac';
+import { useProjectRbac } from '@/lib/hooks/useScopedRbac';
 import { useGetProjectBySlugQuery } from '@/lib/store/api/projectsApi';
 import { useGetTasksQuery } from '@/lib/store/api/tasksApi';
 import { TaskGanttView, CreateTaskModal } from '@/features/tasks';
@@ -14,8 +14,6 @@ import { Button } from '@/components/ui/button';
 export default function ProjectTimelinePage() {
   const params = useParams<{ workspaceSlug: string; projectSlug: string }>();
   const { workspaceSlug, projectSlug } = params;
-  const { isMember } = useAuthRbac();
-
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [createCategory, setCreateCategory] = useState('TODO');
 
@@ -23,6 +21,7 @@ export default function ProjectTimelinePage() {
     projectSlug || '',
     { skip: !projectSlug }
   );
+  const { canEdit } = useProjectRbac(project?.id, project);
 
   const { data: tasks = [], isLoading: isTasksLoading } = useGetTasksQuery(
     project?.id ? { projectId: project.id } : undefined,
@@ -60,7 +59,7 @@ export default function ProjectTimelinePage() {
           </span>
         </div>
 
-        {isMember && (
+        {canEdit && (
           <Button
             variant="primary"
             size="sm"
@@ -77,8 +76,8 @@ export default function ProjectTimelinePage() {
       <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
         <TaskGanttView
           tasks={tasks}
-          canEdit={isMember}
-          onAddTask={() => handleOpenCreateModal('TODO')}
+          canEdit={canEdit}
+          onAddTask={canEdit ? () => handleOpenCreateModal('TODO') : undefined}
         />
       </div>
 

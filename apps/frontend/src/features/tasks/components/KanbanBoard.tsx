@@ -90,7 +90,7 @@ const KanbanColumn = React.memo(function KanbanColumn({ id, label, color, tasks,
       <SortableContext items={taskIds} strategy={verticalListSortingStrategy}>
         <div className="flex-1 overflow-y-auto space-y-2.5 pr-1 min-h-[150px]">
           {tasks.map((task) => (
-            <TaskCard key={task.id} task={task} />
+            <TaskCard key={task.id} task={task} canDrag={Boolean(onAddTask)} />
           ))}
 
           {tasks.length === 0 && (
@@ -116,10 +116,16 @@ const KanbanColumn = React.memo(function KanbanColumn({ id, label, color, tasks,
 interface KanbanBoardProps {
   tasks: Task[];
   projectId: string;
+  canEdit?: boolean;
   onAddTask?: (columnKey: string) => void;
 }
 
-export const KanbanBoard = React.memo(function KanbanBoard({ tasks, projectId, onAddTask }: KanbanBoardProps) {
+export const KanbanBoard = React.memo(function KanbanBoard({
+  tasks,
+  projectId,
+  canEdit = false,
+  onAddTask,
+}: KanbanBoardProps) {
   const [activeTask, setActiveTask] = useState<Task | null>(null);
 
   const [updateTask] = useUpdateTaskMutation();
@@ -133,6 +139,7 @@ export const KanbanBoard = React.memo(function KanbanBoard({ tasks, projectId, o
     }),
     useSensor(KeyboardSensor)
   );
+  const disabledSensors = useSensors();
 
   // Group tasks by category
   const columns = useMemo(() => {
@@ -156,6 +163,7 @@ export const KanbanBoard = React.memo(function KanbanBoard({ tasks, projectId, o
   }, [tasks]);
 
   const handleDragStart = (event: DragStartEvent) => {
+    if (!canEdit) return;
     const { active } = event;
     const task = tasks.find((t) => t.id === active.id);
     if (task) {
@@ -164,6 +172,10 @@ export const KanbanBoard = React.memo(function KanbanBoard({ tasks, projectId, o
   };
 
   const handleDragEnd = async (event: DragEndEvent) => {
+    if (!canEdit) {
+      setActiveTask(null);
+      return;
+    }
     const { active, over } = event;
     setActiveTask(null);
 
@@ -233,7 +245,7 @@ export const KanbanBoard = React.memo(function KanbanBoard({ tasks, projectId, o
 
   return (
     <DndContext
-      sensors={sensors}
+      sensors={canEdit ? sensors : disabledSensors}
       collisionDetection={closestCorners}
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
@@ -246,7 +258,7 @@ export const KanbanBoard = React.memo(function KanbanBoard({ tasks, projectId, o
             label={col.label}
             color={col.color}
             tasks={columns[col.key] || []}
-            onAddTask={onAddTask}
+            onAddTask={canEdit ? onAddTask : undefined}
           />
         ))}
       </div>

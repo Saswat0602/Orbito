@@ -19,9 +19,14 @@ import { setTaskDrawerId } from '@/lib/store/slices/uiSlice';
 interface TaskCardProps {
   task: Task;
   isOverlay?: boolean;
+  canDrag?: boolean;
 }
 
-export const TaskCard = React.memo(function TaskCard({ task, isOverlay = false }: TaskCardProps) {
+export const TaskCard = React.memo(function TaskCard({
+  task,
+  isOverlay = false,
+  canDrag = false,
+}: TaskCardProps) {
   const dispatch = useAppDispatch();
 
   const {
@@ -33,6 +38,7 @@ export const TaskCard = React.memo(function TaskCard({ task, isOverlay = false }
     isDragging,
   } = useSortable({
     id: task.id,
+    disabled: !canDrag,
     data: {
       type: 'Task',
       task,

@@ -26,7 +26,7 @@ import {
 import { toast } from 'sonner';
 
 import type { Task, TaskPriority } from '@orbito/types';
-import { useAuthRbac } from '@/lib/hooks/useAuthRbac';
+import { useProjectRbac } from '@/lib/hooks/useScopedRbac';
 import { useGetProjectBySlugQuery } from '@/lib/store/api/projectsApi';
 import { useGetSprintQuery } from '@/lib/store/api/sprintsApi';
 import { useGetTasksQuery } from '@/lib/store/api/tasksApi';
@@ -63,8 +63,6 @@ export default function DedicatedSprintBoardPage() {
   const router = useRouter();
   const dispatch = useAppDispatch();
   const { workspaceSlug, projectSlug, sprintId } = params;
-  const { isMember, isManager, isOwner } = useAuthRbac();
-  const canManage = isManager || isOwner;
 
   // View state
   const [viewMode, setViewMode] = useState<'board' | 'list' | 'gantt'>('board');
@@ -81,6 +79,7 @@ export default function DedicatedSprintBoardPage() {
     projectSlug || '',
     { skip: !projectSlug }
   );
+  const { canEdit } = useProjectRbac(project?.id, project);
 
   const { data: sprint, isLoading: isSprintLoading } = useGetSprintQuery(
     sprintId || '',
@@ -258,7 +257,7 @@ export default function DedicatedSprintBoardPage() {
             </DropdownMenu>
 
             {/* CSV Import */}
-            {isMember && (
+            {canEdit && (
               <Button
                 variant="outline"
                 size="sm"
@@ -271,7 +270,7 @@ export default function DedicatedSprintBoardPage() {
             )}
 
             {/* Add Task Button */}
-            {isMember && (
+            {canEdit && (
               <Button
                 variant="primary"
                 size="sm"
@@ -429,7 +428,7 @@ export default function DedicatedSprintBoardPage() {
                 ? 'This sprint has no tasks assigned yet. Add tasks from sprint planning or create one below.'
                 : 'No tasks match the active filters or search term.'}
             </p>
-            {isMember && (
+            {canEdit && (
               <Button
                 variant="primary"
                 size="sm"
@@ -446,7 +445,8 @@ export default function DedicatedSprintBoardPage() {
             <KanbanBoard
               tasks={filteredTasks}
               projectId={project.id}
-              onAddTask={(category) => handleOpenCreateTask(category)}
+              canEdit={canEdit}
+              onAddTask={canEdit ? (category) => handleOpenCreateTask(category) : undefined}
             />
           </div>
         ) : viewMode === 'list' ? (
@@ -525,8 +525,8 @@ export default function DedicatedSprintBoardPage() {
           <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
             <TaskGanttView
               tasks={filteredTasks}
-              canEdit={isMember}
-              onAddTask={() => handleOpenCreateTask('TODO')}
+              canEdit={canEdit}
+              onAddTask={canEdit ? () => handleOpenCreateTask('TODO') : undefined}
             />
           </div>
         )}

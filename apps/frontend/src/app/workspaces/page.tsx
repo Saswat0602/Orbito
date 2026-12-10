@@ -57,12 +57,16 @@ export default function WorkspacesDirectoryPage() {
   const authState = useAppSelector((state) => state.auth);
   const activeOrgId = authState.activeOrganizationId;
   const { user, isOwner, isManager, isSuperAdmin } = useAuthRbac();
-  const canManage = isOwner || isManager || isSuperAdmin;
 
   const { data: organizations = [], isLoading: isOrgsLoading } = useGetOrganizationsQuery();
   const currentOrg = useMemo(() => {
     return organizations.find((o) => o.id === activeOrgId) || organizations[0] || null;
   }, [organizations, activeOrgId]);
+  const canManage =
+    isSuperAdmin ||
+    Boolean(currentOrg && user && currentOrg.ownerId === user.id) ||
+    isOwner ||
+    isManager;
 
   const orgId = currentOrg?.id || '';
 
@@ -307,7 +311,7 @@ export default function WorkspacesDirectoryPage() {
                       </span>
                     </div>
 
-                    {canManage && (
+                    {(ws.capabilities ? ws.capabilities.canManageSettings : isSuperAdmin) && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button
@@ -418,7 +422,7 @@ export default function WorkspacesDirectoryPage() {
                 <span className="text-[11px] text-zinc-600 font-mono">
                   Read-only archive
                 </span>
-                {canManage && (
+                {(ws.capabilities ? ws.capabilities.canManageSettings : isSuperAdmin) && (
                   <Button
                     variant="outline"
                     size="sm"

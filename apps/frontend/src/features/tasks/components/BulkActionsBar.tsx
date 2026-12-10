@@ -86,7 +86,7 @@ export const BulkActionsBar: React.FC<BulkActionsBarProps> = ({
   const [bulkAssign, { isLoading: isAssigning }] = useBulkAssignTasksMutation();
   const [bulkDelete, { isLoading: isDeleting }] = useBulkDeleteTasksMutation();
 
-  if (selectedCount === 0) return null;
+  if (!canManage || selectedCount === 0) return null;
 
   const isAllSelected = selectedCount >= totalCount;
 

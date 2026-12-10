@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { useAuthRbac } from '@/lib/hooks/useAuthRbac';
+import { useWorkspaceRbac } from '@/lib/hooks/useScopedRbac';
 import {
   useGetWorkspaceBySlugQuery,
   useUpdateWorkspaceMutation,
@@ -49,7 +49,6 @@ export default function WorkspaceSettingsPage() {
   const params = useParams<{ workspaceSlug: string }>();
   const router = useRouter();
   const { workspaceSlug } = params;
-  const { isManager, isOwner, isSuperAdmin, roleBadge } = useAuthRbac();
 
   const {
     data: workspace,
@@ -80,6 +79,14 @@ export default function WorkspaceSettingsPage() {
     workspace?.id || '',
     { skip: !workspace?.id }
   );
+  const {
+    canManageMembers,
+    canManageSettings,
+    canDelete,
+    isOwner,
+    isSuperAdmin,
+    roleBadge,
+  } = useWorkspaceRbac(workspace?.id, workspace);
   const [removeMember, { isLoading: isRemovingMember }] = useRemoveWorkspaceMemberMutation();
 
   const handleSave = async (e: React.FormEvent) => {
@@ -176,13 +183,13 @@ export default function WorkspaceSettingsPage() {
             <Users className="h-3.5 w-3.5" />
             <span>Members & Roles</span>
           </TabsTrigger>
-          {(isManager || isOwner) && (
+          {canManageSettings && (
             <TabsTrigger value="automations" className="gap-2 text-xs">
               <Zap className="h-3.5 w-3.5" />
               <span>Automations</span>
             </TabsTrigger>
           )}
-          {(isOwner || isSuperAdmin) && (
+          {canDelete && (
             <TabsTrigger value="danger" className="gap-2 text-xs text-rose-400 data-[state=active]:text-rose-300">
               <AlertTriangle className="h-3.5 w-3.5" />
               <span>Danger Zone</span>
@@ -208,7 +215,7 @@ export default function WorkspaceSettingsPage() {
                       id="wsName"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      disabled={!isManager && !isOwner}
+                      disabled={!canManageSettings}
                       className="bg-zinc-950 border-zinc-800 text-xs text-zinc-100"
                     />
                   </div>
@@ -219,13 +226,19 @@ export default function WorkspaceSettingsPage() {
                       id="wsDesc"
                       value={description}
                       onChange={(e) => setDescription(e.target.value)}
-                      disabled={!isManager && !isOwner}
+                      disabled={!canManageSettings}
                       placeholder="e.g. Core product and platform deliverables"
                       className="bg-zinc-950 border-zinc-800 text-xs text-zinc-100"
                     />
                   </div>
 
-                  {(isManager || isOwner) && (
+                  {!canManageSettings && (
+                    <p className="text-[11px] text-zinc-500">
+                      Read-only mode: Manager or Owner permissions are required to edit workspace settings.
+                    </p>
+                  )}
+
+                  {canManageSettings && (
                     <Button
                       type="submit"
                       variant="primary"
@@ -289,7 +302,7 @@ export default function WorkspaceSettingsPage() {
                   Members with access to projects inside {workspace.name}.
                 </CardDescription>
               </div>
-              {(isManager || isOwner) && (
+              {canManageMembers && (
                 <Button
                   variant="primary"
                   size="sm"
@@ -352,7 +365,8 @@ export default function WorkspaceSettingsPage() {
                             {roleStyle.label}
                           </Badge>
 
-                          {(isManager || isOwner) && member.role !== 'OWNER' && (
+                          {canManageMembers &&
+                            (member.role !== 'OWNER' || isOwner || isSuperAdmin) && (
                             <button
                               type="button"
                               onClick={() => setMemberToRemove({ id: member.id, name: memberName })}
@@ -373,18 +387,18 @@ export default function WorkspaceSettingsPage() {
         </TabsContent>
 
         {/* Automations */}
-        {(isManager || isOwner) && (
+        {canManageSettings && (
           <TabsContent value="automations">
             <AutomationsTab
               workspaceId={workspace.id}
               organizationId={workspace.organizationId}
-              isManagerOrOwner={isManager || isOwner}
+              isManagerOrOwner={canManageSettings}
             />
           </TabsContent>
         )}
 
         {/* Danger Zone */}
-        {(isOwner || isSuperAdmin) && (
+        {canDelete && (
           <TabsContent value="danger">
             <Card className="border-rose-950/60 bg-zinc-900/80 max-w-2xl border">
               <CardHeader>

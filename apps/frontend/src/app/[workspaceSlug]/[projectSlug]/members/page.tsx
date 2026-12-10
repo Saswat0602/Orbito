@@ -21,6 +21,7 @@ import { toast } from 'sonner';
 
 import type { ProjectMember, Role } from '@orbito/types';
 import { useAuthRbac } from '@/lib/hooks/useAuthRbac';
+import { useProjectRbac } from '@/lib/hooks/useScopedRbac';
 import {
   useGetProjectBySlugQuery,
   useGetProjectMembersQuery,
@@ -54,8 +55,7 @@ import {
 export default function DedicatedProjectMembersPage() {
   const params = useParams<{ workspaceSlug: string; projectSlug: string }>();
   const { workspaceSlug, projectSlug } = params;
-  const { user: currentUser, isManager, isOwner } = useAuthRbac();
-  const canManage = isManager || isOwner;
+  const { user: currentUser } = useAuthRbac();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -82,12 +82,17 @@ export default function DedicatedProjectMembersPage() {
     project?.id ? { projectId: project.id, search: debouncedSearch || undefined } : { projectId: '' },
     { skip: !project?.id }
   );
+  const {
+    canManageMembers: canManage,
+    isOwner,
+    isSuperAdmin,
+  } = useProjectRbac(project?.id, project);
 
   const [updateRole, { isLoading: isUpdatingRole }] = useUpdateProjectMemberRoleMutation();
   const [removeMember, { isLoading: isRemovingMember }] = useRemoveProjectMemberMutation();
 
   const handleRoleChange = async (memberId: string, newRole: string) => {
-    if (!project?.id) return;
+    if (!project?.id || !canManage) return;
     try {
       await updateRole({
         id: memberId,
@@ -288,7 +293,9 @@ export default function DedicatedProjectMembersPage() {
                     </td>
 
                     <td className="py-3 px-4">
-                      {canManage && !isSelf ? (
+                      {canManage &&
+                      !isSelf &&
+                      (member.role !== 'OWNER' || isOwner || isSuperAdmin) ? (
                         <Select
                           value={member.role}
                           onValueChange={(newRole) => handleRoleChange(member.id, newRole)}
@@ -325,7 +332,8 @@ export default function DedicatedProjectMembersPage() {
 
                     {canManage && (
                       <td className="py-3 px-4 text-right">
-                        {!isSelf && (
+                        {!isSelf &&
+                          (member.role !== 'OWNER' || isOwner || isSuperAdmin) && (
                           <Button
                             variant="ghost"
                             size="sm"
