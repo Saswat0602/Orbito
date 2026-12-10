@@ -94,9 +94,6 @@ func (s *stubRepo) GetStatusForProject(_ context.Context, _, id uuid.UUID) (sqlc
 func (s *stubRepo) ResolveTaskIDBySlug(_ context.Context, _ string) (uuid.UUID, error) {
 	return uuid.Nil, pgx.ErrNoRows
 }
-func (s *stubRepo) CheckUsersExist(_ context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error) {
-	return userIDs, nil
-}
 func (s *stubRepo) UpdateTaskTx(_ context.Context, _ sqlc.UpdateTaskCoreByIDParams, _ *string, _, _ *[]uuid.UUID) error {
 	return nil
 }
@@ -173,7 +170,7 @@ func (s *stubRepo) ResolveBulkTaskIDs(_ context.Context, _ bool, explicitIDs, _ 
 func (s *stubRepo) FindStatusInWorkflowByIDOrName(_ context.Context, _ uuid.UUID, _ *uuid.UUID) (*sqlc.GetTaskStatusBasicByIDRow, error) {
 	return nil, pgx.ErrNoRows
 }
-func (s *stubRepo) BulkReplaceAssignees(_ context.Context, _, _ []uuid.UUID) error { return nil }
+func (s *stubRepo) BulkReplaceAssignees(_ context.Context, _, _, _ []uuid.UUID) error { return nil }
 
 func TestRecurrenceMathAndMemberRBAC(t *testing.T) {
 	base := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC) // Thursday (weekday 4)
@@ -241,6 +238,17 @@ func TestTaskDetailOmitsParentOutsideProject(t *testing.T) {
 	assert.Equal(t, "Design review", resp.ParentTask.Title)
 }
 
+func TestTaskAssignmentAloneDoesNotGrantPrivateTaskAccess(t *testing.T) {
+	row := sqlc.GetTaskAccessDetailsRow{Visibility: sqlc.ProjectVisibilityPRIVATE, IsAssignee: true, IsReporter: true}
+	_, err := evaluateTaskAccess(&row, uuid.New(), false)
+	require.ErrorContains(t, err, "Not a member")
+
+	row.WsRole = sqlc.NullRole{Role: sqlc.RoleMEMBER, Valid: true}
+	access, err := evaluateTaskAccess(&row, uuid.New(), false)
+	require.NoError(t, err)
+	assert.True(t, access.canChange)
+}
+
 func TestExplicitProjectViewerCannotWriteTaskContent(t *testing.T) {
 	user, task := uuid.New(), uuid.New()
 	row := &sqlc.GetTaskAccessDetailsRow{
@@ -280,4 +288,21 @@ func TestTasksHandler_Validation(t *testing.T) {
 	rr2 := httptest.NewRecorder()
 	router.ServeHTTP(rr2, groupedReq)
 	assert.Equal(t, http.StatusBadRequest, rr2.Code)
+
+	for _, tc := range []struct {
+		name string
+		body string
+		want int
+	}{
+		{"missing assignees", `{"all":true}`, http.StatusBadRequest},
+		{"clear assignees", `{"all":true,"assigneeIds":[]}`, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/bulk-assign", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			res := httptest.NewRecorder()
+			router.ServeHTTP(res, req)
+			assert.Equal(t, tc.want, res.Code)
+		})
+	}
 }

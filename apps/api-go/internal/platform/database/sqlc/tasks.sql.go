@@ -24,30 +24,6 @@ func (q *Queries) BulkDeleteTasksByIDs(ctx context.Context, dollar_1 []uuid.UUID
 	return result.RowsAffected(), nil
 }
 
-const checkUsersExistByIDs = `-- name: CheckUsersExistByIDs :many
-SELECT id FROM "users" WHERE id = ANY($1::uuid[])
-`
-
-func (q *Queries) CheckUsersExistByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, checkUsersExistByIDs, dollar_1)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []uuid.UUID{}
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const createPublicTaskShare = `-- name: CreatePublicTaskShare :one
 INSERT INTO "public_task_shares" (id, token, expires_at, task_id, created_by_id, created_at)
 VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
@@ -879,6 +855,36 @@ func (q *Queries) GetTaskStatusForProject(ctx context.Context, arg GetTaskStatus
 	var i GetTaskStatusForProjectRow
 	err := row.Scan(&i.ID, &i.Name, &i.Category)
 	return i, err
+}
+
+const hasIneligibleTaskParticipants = `-- name: HasIneligibleTaskParticipants :one
+SELECT EXISTS (
+    SELECT 1
+    FROM "projects" p
+    JOIN "workspaces" w ON w.id = p.workspace_id
+    JOIN "organizations" o ON o.id = w.organization_id
+    CROSS JOIN unnest($1::uuid[]) AS candidate(user_id)
+    LEFT JOIN "users" u ON u.id = candidate.user_id AND u.status = 'ACTIVE'
+    WHERE p.id = ANY($2::uuid[])
+        AND (u.id IS NULL OR NOT (
+            o.owner_id = u.id
+            OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = u.id)
+            OR EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = u.id)
+            OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = u.id)
+        ))
+)
+`
+
+type HasIneligibleTaskParticipantsParams struct {
+	UserIds    []uuid.UUID `json:"user_ids"`
+	ProjectIds []uuid.UUID `json:"project_ids"`
+}
+
+func (q *Queries) HasIneligibleTaskParticipants(ctx context.Context, arg HasIneligibleTaskParticipantsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasIneligibleTaskParticipants, arg.UserIds, arg.ProjectIds)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const incrementRecurringOccurrence = `-- name: IncrementRecurringOccurrence :exec

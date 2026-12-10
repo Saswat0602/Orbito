@@ -3,6 +3,8 @@ package tasks
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -294,11 +296,6 @@ func (s *service) BulkAssignTasks(ctx context.Context, req BulkAssignTasksReques
 	if err != nil {
 		return nil, err
 	}
-	if len(assigneeUUIDs) > 0 {
-		if _, vErr := s.validateUserIDs(ctx, req.AssigneeIDs); vErr != nil {
-			return nil, vErr
-		}
-	}
 
 	explicitIDs, err := parseUUIDSlice(req.TaskIDs)
 	if err != nil {
@@ -334,9 +331,10 @@ func (s *service) BulkAssignTasks(ctx context.Context, req BulkAssignTasksReques
 	}
 
 	allowed := make([]uuid.UUID, 0, len(targetIDs))
+	projects := make(map[uuid.UUID]struct{})
 	failed := make([]FailedTaskItem, 0)
 	for _, tid := range targetIDs {
-		_, acc, aErr := s.requireTaskAccess(ctx, tid.String(), userID, isSuperAdmin)
+		task, acc, aErr := s.requireTaskAccess(ctx, tid.String(), userID, isSuperAdmin)
 		if aErr != nil {
 			failed = append(failed, FailedTaskItem{ID: tid.String(), Reason: aErr.Error()})
 			continue
@@ -346,10 +344,11 @@ func (s *service) BulkAssignTasks(ctx context.Context, req BulkAssignTasksReques
 			continue
 		}
 		allowed = append(allowed, tid)
+		projects[task.ProjectID] = struct{}{}
 	}
 
 	if len(allowed) > 0 {
-		if bErr := s.repo.BulkReplaceAssignees(ctx, allowed, assigneeUUIDs); bErr != nil {
+		if bErr := s.repo.BulkReplaceAssignees(ctx, allowed, slices.Collect(maps.Keys(projects)), assigneeUUIDs); bErr != nil {
 			return nil, fmt.Errorf("bulk replace assignees: %w", bErr)
 		}
 	}

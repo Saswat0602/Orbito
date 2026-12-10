@@ -69,7 +69,7 @@ func evaluateTaskAccess(row *sqlc.GetTaskAccessDetailsRow, userID uuid.UUID, isS
 		return effectiveAccess{role: middleware.Role(row.WsRole.Role), isElevated: true, canChange: !row.OrgArchived}, nil
 	}
 
-	hasAnyMembership := row.ProjectRole.Valid || row.WsRole.Valid || row.OrgRole.Valid || row.IsAssignee || row.IsReporter
+	hasAnyMembership := row.ProjectRole.Valid || row.WsRole.Valid || row.OrgRole.Valid
 	if !hasAnyMembership {
 		if row.Visibility == sqlc.ProjectVisibilityPUBLIC {
 			return effectiveAccess{role: middleware.RoleViewer, isElevated: false, canChange: false}, nil

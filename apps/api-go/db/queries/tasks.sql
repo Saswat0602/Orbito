@@ -91,8 +91,22 @@ DELETE FROM "task_assignees" WHERE task_id = $1;
 -- name: DeleteTaskReportersByTaskID :exec
 DELETE FROM "task_reporters" WHERE task_id = $1;
 
--- name: CheckUsersExistByIDs :many
-SELECT id FROM "users" WHERE id = ANY($1::uuid[]);
+-- name: HasIneligibleTaskParticipants :one
+SELECT EXISTS (
+    SELECT 1
+    FROM "projects" p
+    JOIN "workspaces" w ON w.id = p.workspace_id
+    JOIN "organizations" o ON o.id = w.organization_id
+    CROSS JOIN unnest(sqlc.arg(user_ids)::uuid[]) AS candidate(user_id)
+    LEFT JOIN "users" u ON u.id = candidate.user_id AND u.status = 'ACTIVE'
+    WHERE p.id = ANY(sqlc.arg(project_ids)::uuid[])
+        AND (u.id IS NULL OR NOT (
+            o.owner_id = u.id
+            OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = u.id)
+            OR EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = u.id)
+            OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = u.id)
+        ))
+);
 
 -- name: CreateTaskAttachmentForTask :one
 INSERT INTO "task_attachments" (

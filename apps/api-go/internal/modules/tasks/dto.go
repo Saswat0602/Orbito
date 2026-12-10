@@ -149,7 +149,7 @@ type BulkAssignTasksRequest struct {
 	OrganizationID *string  `json:"organizationId"`
 	All            bool     `json:"all"`
 	ExcludedIDs    []string `json:"excludedIds" validate:"omitempty,dive,uuid"`
-	AssigneeIDs    []string `json:"assigneeIds" validate:"present,dive,uuid"`
+	AssigneeIDs    []string `json:"assigneeIds" validate:"required,dive,uuid"`
 	Search         *string  `json:"search"`
 	Statuses       *string  `json:"statuses"`
 	Priorities     *string  `json:"priorities"`

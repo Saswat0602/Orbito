@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -180,17 +179,13 @@ func (s *service) parseCreateInput(ctx context.Context, req CreateTaskRequest, u
 	if len(rawAssignees) == 0 && req.AssigneeID != nil && *req.AssigneeID != "" {
 		rawAssignees = []string{*req.AssigneeID}
 	}
-	assignees := make([]uuid.UUID, 0, len(rawAssignees))
-	for _, raw := range rawAssignees {
-		if id, pErr := uuid.Parse(raw); pErr == nil {
-			assignees = append(assignees, id)
-		}
+	assignees, err := parseUUIDSlice(rawAssignees)
+	if err != nil {
+		return CreateTxInput{}, err
 	}
-	reporters := make([]uuid.UUID, 0, len(req.ReporterIDs))
-	for _, raw := range req.ReporterIDs {
-		if id, pErr := uuid.Parse(raw); pErr == nil {
-			reporters = append(reporters, id)
-		}
+	reporters, err := parseUUIDSlice(req.ReporterIDs)
+	if err != nil {
+		return CreateTxInput{}, err
 	}
 
 	var customBytes []byte
@@ -584,7 +579,7 @@ func (s *service) Update(ctx context.Context, idOrSlug string, req UpdateTaskReq
 
 	var assigneeUUIDs *[]uuid.UUID
 	if req.AssigneeIDs != nil {
-		ids, vErr := s.validateUserIDs(ctx, *req.AssigneeIDs)
+		ids, vErr := parseUUIDSlice(*req.AssigneeIDs)
 		if vErr != nil {
 			return nil, vErr
 		}
@@ -592,7 +587,7 @@ func (s *service) Update(ctx context.Context, idOrSlug string, req UpdateTaskReq
 	}
 	var reporterUUIDs *[]uuid.UUID
 	if req.ReporterIDs != nil {
-		ids, vErr := s.validateUserIDs(ctx, *req.ReporterIDs)
+		ids, vErr := parseUUIDSlice(*req.ReporterIDs)
 		if vErr != nil {
 			return nil, vErr
 		}
@@ -658,38 +653,6 @@ func (s *service) Update(ctx context.Context, idOrSlug string, req UpdateTaskReq
 		}
 	}
 	return res, nil
-}
-
-func (s *service) validateUserIDs(ctx context.Context, rawIDs []string) ([]uuid.UUID, error) {
-	if len(rawIDs) == 0 {
-		return []uuid.UUID{}, nil
-	}
-	ids := make([]uuid.UUID, 0, len(rawIDs))
-	for _, raw := range rawIDs {
-		id, err := uuid.Parse(raw)
-		if err != nil {
-			return nil, apperror.BadRequest("Invalid user UUID: " + raw)
-		}
-		ids = append(ids, id)
-	}
-	found, err := s.repo.CheckUsersExist(ctx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("verify user ids: %w", err)
-	}
-	foundSet := make(map[uuid.UUID]struct{}, len(found))
-	for _, id := range found {
-		foundSet[id] = struct{}{}
-	}
-	var missing []string
-	for _, id := range ids {
-		if _, ok := foundSet[id]; !ok {
-			missing = append(missing, id.String())
-		}
-	}
-	if len(missing) > 0 {
-		return nil, apperror.NotFound("Users not found: " + strings.Join(missing, ", "))
-	}
-	return ids, nil
 }
 
 func (s *service) Remove(ctx context.Context, idOrSlug string, userID uuid.UUID, isSuperAdmin bool) (*TaskResponse, error) {

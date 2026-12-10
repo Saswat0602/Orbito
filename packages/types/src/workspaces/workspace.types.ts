@@ -26,7 +26,7 @@ export interface WorkspaceMember {
   userId: string;
   role: Role;
   joinedAt: string;
-  user?: UserSummary;
+  user?: Omit<UserSummary, 'username' | 'role'> & Partial<Pick<UserSummary, 'username' | 'role'>>;
 }
 
 export interface WorkspaceTreeNode extends WorkspaceSummary {

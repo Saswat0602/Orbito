@@ -125,7 +125,10 @@ export const tasksApi = apiSlice.injectEndpoints({
 
     getTask: builder.query<Task, string>({
       query: (id) => ENDPOINTS.tasks.byId(id),
-      providesTags: (_result, _err, id) => [{ type: 'Task', id }],
+      providesTags: (task, _err, id) => [
+        { type: 'Task', id },
+        ...(task && task.id !== id ? [{ type: 'Task' as const, id: task.id }] : []),
+      ],
       async onCacheEntryAdded(_id, { updateCachedData, cacheDataLoaded, cacheEntryRemoved }) {
         try {
           const { data: task } = await cacheDataLoaded;

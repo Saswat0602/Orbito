@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -100,7 +101,6 @@ type Repository interface {
 	GetStatusByID(ctx context.Context, id uuid.UUID) (*sqlc.GetTaskStatusBasicByIDRow, error)
 	GetStatusForProject(ctx context.Context, projectID, statusID uuid.UUID) (sqlc.GetTaskStatusForProjectRow, error)
 	ResolveTaskIDBySlug(ctx context.Context, slug string) (uuid.UUID, error)
-	CheckUsersExist(ctx context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error)
 	UpdateTaskTx(ctx context.Context, params sqlc.UpdateTaskCoreByIDParams, parentTaskRaw *string, assigneeIDs, reporterIDs *[]uuid.UUID) error
 	DeleteTaskByID(ctx context.Context, id uuid.UUID) (int64, error)
 	BulkDeleteByIDs(ctx context.Context, ids []uuid.UUID) (int64, error)
@@ -129,7 +129,7 @@ type Repository interface {
 	QueryGroupedTasks(ctx context.Context, orgID uuid.UUID, projectIDs, workspaceIDs []uuid.UUID, acc AccessContext, userID uuid.UUID, q GroupedTasksQuery) ([]TaskGroupBucket, error)
 	ResolveBulkTaskIDs(ctx context.Context, all bool, explicitIDs, excludedIDs []uuid.UUID, projectID, workspaceID *uuid.UUID, sprintID *uuid.UUID, search string, statuses, priorities, types, assignees, reporters []string) ([]uuid.UUID, error)
 	FindStatusInWorkflowByIDOrName(ctx context.Context, projectID uuid.UUID, statusID *uuid.UUID) (*sqlc.GetTaskStatusBasicByIDRow, error)
-	BulkReplaceAssignees(ctx context.Context, taskIDs []uuid.UUID, assigneeIDs []uuid.UUID) error
+	BulkReplaceAssignees(ctx context.Context, taskIDs, projectIDs, assigneeIDs []uuid.UUID) error
 }
 
 type pgRepository struct {
@@ -225,6 +225,9 @@ func (r *pgRepository) CreateTaskTx(ctx context.Context, in CreateTxInput) (uuid
 
 		parentUUID, err := lockParentTaskForProject(ctx, q, in.ProjectID, in.ParentTaskRaw)
 		if err != nil {
+			return err
+		}
+		if err := validateTaskParticipants(ctx, q, []uuid.UUID{in.ProjectID}, slices.Concat(in.AssigneeIDs, in.ReporterIDs)); err != nil {
 			return err
 		}
 
@@ -466,10 +469,6 @@ func (r *pgRepository) ResolveTaskIDBySlug(ctx context.Context, slug string) (uu
 	return r.queries.ResolveTaskIDBySlug(ctx, slug)
 }
 
-func (r *pgRepository) CheckUsersExist(ctx context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error) {
-	return r.queries.CheckUsersExistByIDs(ctx, userIDs)
-}
-
 func lockParentTaskForProject(ctx context.Context, q *sqlc.Queries, projectID uuid.UUID, parentTaskRaw *string) (pgtype.UUID, error) {
 	if parentTaskRaw == nil || *parentTaskRaw == "" {
 		return pgtype.UUID{}, nil
@@ -525,6 +524,9 @@ func (r *pgRepository) UpdateTaskTx(ctx context.Context, params sqlc.UpdateTaskC
 			params.CompletedAt = pgtype.Timestamp{Time: time.Now().UTC(), Valid: !params.ClearCompletedAt}
 		}
 		if err := lockSprintForTaskAssignment(ctx, q, params.ProjectID, params.SprintID); err != nil {
+			return err
+		}
+		if err := validateTaskParticipants(ctx, q, []uuid.UUID{params.ProjectID}, changedTaskParticipants(assigneeIDs, reporterIDs)); err != nil {
 			return err
 		}
 		if _, err := q.UpdateTaskCoreByID(ctx, params); err != nil {
@@ -1377,8 +1379,11 @@ func (r *pgRepository) FindStatusInWorkflowByIDOrName(ctx context.Context, proje
 	return &row, nil
 }
 
-func (r *pgRepository) BulkReplaceAssignees(ctx context.Context, taskIDs []uuid.UUID, assigneeIDs []uuid.UUID) error {
+func (r *pgRepository) BulkReplaceAssignees(ctx context.Context, taskIDs, projectIDs, assigneeIDs []uuid.UUID) error {
 	return r.db.WithTx(ctx, func(q *sqlc.Queries) error {
+		if err := validateTaskParticipants(ctx, q, projectIDs, assigneeIDs); err != nil {
+			return err
+		}
 		for _, tid := range taskIDs {
 			if err := q.DeleteTaskAssigneesByTaskID(ctx, tid); err != nil {
 				return err

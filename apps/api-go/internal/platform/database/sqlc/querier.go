@@ -61,7 +61,6 @@ type Querier interface {
 	CheckTaskLabelAssignmentExists(ctx context.Context, arg CheckTaskLabelAssignmentExistsParams) (bool, error)
 	CheckTimeEntryTaskProjectAccess(ctx context.Context, arg CheckTimeEntryTaskProjectAccessParams) (CheckTimeEntryTaskProjectAccessRow, error)
 	CheckUserExistsByIDSimple(ctx context.Context, id uuid.UUID) (bool, error)
-	CheckUsersExistByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]uuid.UUID, error)
 	CheckUsersShareOrganization(ctx context.Context, arg CheckUsersShareOrganizationParams) (bool, error)
 	CheckWorkspaceExistsForActivity(ctx context.Context, id uuid.UUID) (CheckWorkspaceExistsForActivityRow, error)
 	CheckWorkspaceMemberExists(ctx context.Context, arg CheckWorkspaceMemberExistsParams) (int64, error)
@@ -345,6 +344,7 @@ type Querier interface {
 	GroupNotificationsByTypeForUser(ctx context.Context, arg GroupNotificationsByTypeForUserParams) ([]GroupNotificationsByTypeForUserRow, error)
 	GroupNotificationsByTypeForUserOrg(ctx context.Context, arg GroupNotificationsByTypeForUserOrgParams) ([]GroupNotificationsByTypeForUserOrgRow, error)
 	HasActiveSprintInProject(ctx context.Context, arg HasActiveSprintInProjectParams) (bool, error)
+	HasIneligibleTaskParticipants(ctx context.Context, arg HasIneligibleTaskParticipantsParams) (bool, error)
 	IncrementAutomationRuleExecution(ctx context.Context, id uuid.UUID) error
 	IncrementRecurringOccurrence(ctx context.Context, arg IncrementRecurringOccurrenceParams) error
 	InsertChatMessageRecord(ctx context.Context, arg InsertChatMessageRecordParams) (ChatMessage, error)

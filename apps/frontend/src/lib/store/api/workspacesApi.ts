@@ -12,6 +12,34 @@ export type {
   UpdateWorkspaceRequest,
 };
 
+type WorkspaceMemberResponse = WorkspaceMember & {
+  userEmail?: string;
+  firstName?: string;
+  lastName?: string;
+  avatar?: string;
+};
+
+function normalizeWorkspaceMembers(
+  response: WorkspaceMemberResponse[] | { data?: WorkspaceMemberResponse[] } | null,
+): WorkspaceMember[] {
+  const members = Array.isArray(response) ? response : response?.data;
+  if (!Array.isArray(members)) return [];
+
+  return members.map((member) => {
+    if (member.user || !member.userEmail) return member;
+    return {
+      ...member,
+      user: {
+        id: member.userId,
+        email: member.userEmail,
+        firstName: member.firstName,
+        lastName: member.lastName,
+        avatar: member.avatar,
+      },
+    };
+  });
+}
+
 export const workspacesApi = apiSlice.injectEndpoints({
   endpoints: (builder) => ({
     getWorkspaces: builder.query<Workspace[], { organizationId?: string } | void>({
@@ -72,7 +100,7 @@ export const workspacesApi = apiSlice.injectEndpoints({
     }),
     getWorkspaceMembers: builder.query<WorkspaceMember[], string>({
       query: (workspaceId) => ENDPOINTS.workspaces.members(workspaceId),
-      transformResponse: (response: any) => (Array.isArray(response) ? response : response?.data || []),
+      transformResponse: normalizeWorkspaceMembers,
       providesTags: (_result, _error, workspaceId) => [
         { type: 'Workspace', id: `MEMBERS_${workspaceId}` },
       ],
