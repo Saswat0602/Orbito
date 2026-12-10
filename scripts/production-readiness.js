@@ -138,12 +138,28 @@ if (fs.existsSync(envPath)) {
   warnings++;
 }
 
+// Load .env values into process.env if not already defined
+const envFilePath = path.join(ROOT_DIR, '.env');
+if (fs.existsSync(envFilePath)) {
+  for (const rawLine of fs.readFileSync(envFilePath, 'utf8').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIdx = line.indexOf('=');
+    if (eqIdx === -1) continue;
+    const k = line.slice(0, eqIdx).trim();
+    const v = line.slice(eqIdx + 1).trim().replace(/^['"]|['"]$/g, '');
+    if (!(k in process.env)) {
+      process.env[k] = v;
+    }
+  }
+}
+
 // 4. Database Migrations Status
 console.log('\n🗄️  4. Checking Database Migrations...');
 try {
   const migrationStatus = execSync(
-    'npx prisma migrate status --schema=prisma/schema.prisma',
-    { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }
+    'npx --yes prisma@6 migrate status --schema=prisma/schema.prisma',
+    { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], env: process.env }
   );
   const isUpToDate = migrationStatus.includes('Database schema is up to date');
   check('Prisma Database Migrations In Sync', isUpToDate, migrationStatus.trim());
