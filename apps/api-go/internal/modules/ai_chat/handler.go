@@ -210,6 +210,7 @@ func Routes(h *Handler, authMw func(http.Handler) http.Handler) chi.Router {
 	r.Delete("/conversations/{id}", h.DeleteConversation)
 	r.Put("/conversations/{id}/messages", h.UpdateMessages)
 	r.Post("/chat", h.Chat)
+	r.Post("/apply-changes", h.ApplyChanges)
 	r.With(middleware.RequireGlobalRole(middleware.RoleSuperAdmin)).Post("/test-connection", h.TestConnection)
 	r.Post("/generate-description", h.GenerateDescription)
 	r.Delete("/context/{sessionId}", h.ClearContext)

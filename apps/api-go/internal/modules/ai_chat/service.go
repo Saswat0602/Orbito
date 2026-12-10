@@ -39,6 +39,7 @@ type Service interface {
 	TestConnection(ctx context.Context, req TestConnectionRequest) (*TestConnectionResponse, error)
 	GenerateDescription(ctx context.Context, req GenerateDescriptionRequest) (*GenerateDescriptionResponse, error)
 	ClearContext(ctx context.Context, userID uuid.UUID, sessionID string) error
+	ApplyChanges(ctx context.Context, userID uuid.UUID, isSuperAdmin bool, req ApplyChangesRequest) (*ApplyChangesResponse, error)
 }
 
 type service struct {
@@ -48,6 +49,7 @@ type service struct {
 	allowPrivate  bool
 	appURL        string
 	resolveDestFn func(ctx context.Context, rawURL string, opts safehttp.Options) (*safehttp.Destination, error)
+	taskMutator   TaskMutator
 	log           *slog.Logger
 }
 
@@ -234,8 +236,9 @@ func (s *service) Chat(ctx context.Context, userID uuid.UUID, req ChatRequest) (
 	}
 	tone := s.getSetting(ctx, "ai_tone")
 	customSys := s.getSetting(ctx, "ai_system_prompt")
+	scopedData := s.loadScopedSummary(ctx, userID, req)
 
-	msgs := []ChatMessage{{Role: "system", Content: BuildSystemPrompt(tone, customSys)}}
+	msgs := []ChatMessage{{Role: "system", Content: BuildGroundedSystemPrompt(tone, customSys, scopedData)}}
 	msgs = append(msgs, history...)
 	userMsg := req.Message
 	if strings.Contains(userMsg, "Task:") && strings.Contains(userMsg, "Current URL:") {
@@ -252,6 +255,8 @@ func (s *service) Chat(ctx context.Context, userID uuid.UUID, req ChatRequest) (
 		errMsg := callErr.Error()
 		return &ChatResponse{Message: "", Success: false, Error: &errMsg}, nil
 	}
+	cleanReply, refs, proposals := s.processReply(req.Message, reply, scopedData)
+	reply = cleanReply
 
 	if conv != nil {
 		_, _ = s.repo.InsertMessage(ctx, conv.ID, "user", req.Message)
@@ -264,7 +269,7 @@ func (s *service) Chat(ctx context.Context, userID uuid.UUID, req ChatRequest) (
 			_, _ = s.repo.RenameConversation(ctx, conv.ID, userID, title)
 		}
 	}
-	return &ChatResponse{Message: reply, Success: true}, nil
+	return &ChatResponse{Message: reply, Success: true, References: refs, ProposedActions: proposals}, nil
 }
 
 func (s *service) TestConnection(ctx context.Context, req TestConnectionRequest) (*TestConnectionResponse, error) {

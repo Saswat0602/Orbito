@@ -24,8 +24,10 @@ import (
 )
 
 type stubRepo struct {
-	convs map[uuid.UUID]sqlc.Conversation
-	msgs  []sqlc.ChatMessage
+	convs      map[uuid.UUID]sqlc.Conversation
+	msgs       []sqlc.ChatMessage
+	scopedFn   func(ScopedSummaryQuery) *ScopedSummaryData
+	lastQuery  *ScopedSummaryQuery
 }
 
 func (s *stubRepo) ListConversations(_ context.Context, userID uuid.UUID) ([]sqlc.Conversation, error) {
@@ -110,6 +112,13 @@ func (s *stubRepo) ReplaceMessagesTx(_ context.Context, convID uuid.UUID, msgs [
 		_, _ = s.InsertMessage(context.Background(), convID, m.Role, m.Content)
 	}
 	return nil
+}
+func (s *stubRepo) LoadScopedSummaryData(_ context.Context, params ScopedSummaryQuery) (*ScopedSummaryData, error) {
+	s.lastQuery = &params
+	if s.scopedFn != nil {
+		return s.scopedFn(params), nil
+	}
+	return &ScopedSummaryData{}, nil
 }
 
 type stubSettings map[string]string

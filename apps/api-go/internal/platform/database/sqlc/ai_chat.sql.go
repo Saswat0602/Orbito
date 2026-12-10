@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const createConversationRecord = `-- name: CreateConversationRecord :one
@@ -264,6 +265,320 @@ func (q *Queries) ListConversationsByUserID(ctx context.Context, userID uuid.UUI
 			&i.UserID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectStatusesForAI = `-- name: ListProjectStatusesForAI :many
+SELECT
+    p.id AS project_id,
+    ts.id AS status_id,
+    ts.name AS status_name,
+    ts.category::text AS status_category,
+    ts.position
+FROM "projects" p
+JOIN "task_statuses" ts ON ts.workflow_id = p.workflow_id
+WHERE p.id = ANY($1::uuid[])
+  AND ts.deleted_at IS NULL
+ORDER BY ts.position ASC
+`
+
+type ListProjectStatusesForAIRow struct {
+	ProjectID      uuid.UUID `json:"project_id"`
+	StatusID       uuid.UUID `json:"status_id"`
+	StatusName     string    `json:"status_name"`
+	StatusCategory string    `json:"status_category"`
+	Position       int32     `json:"position"`
+}
+
+func (q *Queries) ListProjectStatusesForAI(ctx context.Context, projectIds []uuid.UUID) ([]ListProjectStatusesForAIRow, error) {
+	rows, err := q.db.Query(ctx, listProjectStatusesForAI, projectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectStatusesForAIRow{}
+	for rows.Next() {
+		var i ListProjectStatusesForAIRow
+		if err := rows.Scan(
+			&i.ProjectID,
+			&i.StatusID,
+			&i.StatusName,
+			&i.StatusCategory,
+			&i.Position,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listScopedProjectsForSummary = `-- name: ListScopedProjectsForSummary :many
+SELECT
+    p.id,
+    p.name,
+    p.slug,
+    p.task_prefix,
+    p.visibility::text AS visibility,
+    w.id AS workspace_id,
+    w.name AS workspace_name,
+    w.slug AS workspace_slug,
+    w.organization_id
+FROM "projects" p
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE p.archive = false
+  AND w.archive = false
+  AND o.archive = false
+  AND ($1::uuid IS NULL OR w.organization_id = $1)
+  AND ($2::uuid IS NULL OR p.workspace_id = $2)
+  AND ($3::uuid IS NULL OR p.id = $3)
+  AND (
+      $4::boolean = true
+      OR o.owner_id = $5
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS (SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = $5)
+          OR EXISTS (SELECT 1 FROM "organization_members" om WHERE om.organization_id = w.organization_id AND om.user_id = $5)
+      ))
+      OR (p.visibility = 'INTERNAL' AND EXISTS (SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = p.workspace_id AND wm.user_id = $5))
+      OR EXISTS (SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $5)
+  )
+ORDER BY p.updated_at DESC
+LIMIT 20
+`
+
+type ListScopedProjectsForSummaryParams struct {
+	OrganizationID pgtype.UUID `json:"organization_id"`
+	WorkspaceID    pgtype.UUID `json:"workspace_id"`
+	ProjectID      pgtype.UUID `json:"project_id"`
+	IsAdmin        bool        `json:"is_admin"`
+	UserID         uuid.UUID   `json:"user_id"`
+}
+
+type ListScopedProjectsForSummaryRow struct {
+	ID             uuid.UUID   `json:"id"`
+	Name           string      `json:"name"`
+	Slug           string      `json:"slug"`
+	TaskPrefix     pgtype.Text `json:"task_prefix"`
+	Visibility     string      `json:"visibility"`
+	WorkspaceID    uuid.UUID   `json:"workspace_id"`
+	WorkspaceName  string      `json:"workspace_name"`
+	WorkspaceSlug  string      `json:"workspace_slug"`
+	OrganizationID uuid.UUID   `json:"organization_id"`
+}
+
+func (q *Queries) ListScopedProjectsForSummary(ctx context.Context, arg ListScopedProjectsForSummaryParams) ([]ListScopedProjectsForSummaryRow, error) {
+	rows, err := q.db.Query(ctx, listScopedProjectsForSummary,
+		arg.OrganizationID,
+		arg.WorkspaceID,
+		arg.ProjectID,
+		arg.IsAdmin,
+		arg.UserID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListScopedProjectsForSummaryRow{}
+	for rows.Next() {
+		var i ListScopedProjectsForSummaryRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Slug,
+			&i.TaskPrefix,
+			&i.Visibility,
+			&i.WorkspaceID,
+			&i.WorkspaceName,
+			&i.WorkspaceSlug,
+			&i.OrganizationID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listScopedSprintsForSummary = `-- name: ListScopedSprintsForSummary :many
+SELECT
+    sp.id,
+    sp.name,
+    sp.status::text AS status,
+    sp.start_date,
+    sp.end_date,
+    sp.project_id,
+    p.name AS project_name,
+    p.slug AS project_slug,
+    w.slug AS workspace_slug,
+    (SELECT COUNT(*) FROM "tasks" t WHERE t.sprint_id = sp.id AND t.is_archived = false)::int AS total_tasks,
+    (SELECT COUNT(*) FROM "tasks" t JOIN "task_statuses" ts ON ts.id = t.status_id WHERE t.sprint_id = sp.id AND t.is_archived = false AND ts.category::text = 'DONE')::int AS done_tasks
+FROM "sprints" sp
+JOIN "projects" p ON sp.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+WHERE sp.project_id = ANY($1::uuid[])
+  AND sp.status IN ('ACTIVE'::"SprintStatus", 'PLANNING'::"SprintStatus")
+ORDER BY
+    CASE WHEN sp.status = 'ACTIVE'::"SprintStatus" THEN 0 ELSE 1 END ASC,
+    sp.start_date ASC NULLS LAST
+LIMIT 12
+`
+
+type ListScopedSprintsForSummaryRow struct {
+	ID            uuid.UUID        `json:"id"`
+	Name          string           `json:"name"`
+	Status        string           `json:"status"`
+	StartDate     pgtype.Timestamp `json:"start_date"`
+	EndDate       pgtype.Timestamp `json:"end_date"`
+	ProjectID     uuid.UUID        `json:"project_id"`
+	ProjectName   string           `json:"project_name"`
+	ProjectSlug   string           `json:"project_slug"`
+	WorkspaceSlug string           `json:"workspace_slug"`
+	TotalTasks    int32            `json:"total_tasks"`
+	DoneTasks     int32            `json:"done_tasks"`
+}
+
+func (q *Queries) ListScopedSprintsForSummary(ctx context.Context, projectIds []uuid.UUID) ([]ListScopedSprintsForSummaryRow, error) {
+	rows, err := q.db.Query(ctx, listScopedSprintsForSummary, projectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListScopedSprintsForSummaryRow{}
+	for rows.Next() {
+		var i ListScopedSprintsForSummaryRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Status,
+			&i.StartDate,
+			&i.EndDate,
+			&i.ProjectID,
+			&i.ProjectName,
+			&i.ProjectSlug,
+			&i.WorkspaceSlug,
+			&i.TotalTasks,
+			&i.DoneTasks,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listScopedTasksForSummary = `-- name: ListScopedTasksForSummary :many
+SELECT
+    t.id,
+    t.title,
+    t.slug,
+    t.task_number,
+    t.type::text AS type,
+    t.priority::text AS priority,
+    t.due_date,
+    t.version,
+    t.project_id,
+    p.name AS project_name,
+    p.slug AS project_slug,
+    w.slug AS workspace_slug,
+    ts.id AS status_id,
+    ts.name AS status_name,
+    ts.category::text AS status_category,
+    sp.id AS sprint_id,
+    sp.name AS sprint_name,
+    COALESCE((
+        SELECT string_agg(
+            COALESCE(NULLIF(TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')), ''), u.email),
+            ', '
+        )
+        FROM "task_assignees" ta
+        JOIN "users" u ON u.id = ta.user_id
+        WHERE ta.task_id = t.id
+    ), '')::text AS assignee_names
+FROM "tasks" t
+JOIN "projects" p ON t.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "task_statuses" ts ON t.status_id = ts.id
+LEFT JOIN "sprints" sp ON t.sprint_id = sp.id AND t.project_id = sp.project_id
+WHERE t.project_id = ANY($1::uuid[])
+  AND t.is_archived = false
+  AND p.archive = false
+  AND w.archive = false
+ORDER BY
+    CASE
+        WHEN t.due_date IS NOT NULL AND t.due_date < CURRENT_TIMESTAMP AND ts.category::text != 'DONE' THEN 0
+        ELSE 1
+    END ASC,
+    t.updated_at DESC
+LIMIT 60
+`
+
+type ListScopedTasksForSummaryRow struct {
+	ID             uuid.UUID        `json:"id"`
+	Title          string           `json:"title"`
+	Slug           string           `json:"slug"`
+	TaskNumber     int32            `json:"task_number"`
+	Type           string           `json:"type"`
+	Priority       string           `json:"priority"`
+	DueDate        pgtype.Timestamp `json:"due_date"`
+	Version        int32            `json:"version"`
+	ProjectID      uuid.UUID        `json:"project_id"`
+	ProjectName    string           `json:"project_name"`
+	ProjectSlug    string           `json:"project_slug"`
+	WorkspaceSlug  string           `json:"workspace_slug"`
+	StatusID       uuid.UUID        `json:"status_id"`
+	StatusName     string           `json:"status_name"`
+	StatusCategory string           `json:"status_category"`
+	SprintID       pgtype.UUID      `json:"sprint_id"`
+	SprintName     pgtype.Text      `json:"sprint_name"`
+	AssigneeNames  string           `json:"assignee_names"`
+}
+
+func (q *Queries) ListScopedTasksForSummary(ctx context.Context, projectIds []uuid.UUID) ([]ListScopedTasksForSummaryRow, error) {
+	rows, err := q.db.Query(ctx, listScopedTasksForSummary, projectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListScopedTasksForSummaryRow{}
+	for rows.Next() {
+		var i ListScopedTasksForSummaryRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Slug,
+			&i.TaskNumber,
+			&i.Type,
+			&i.Priority,
+			&i.DueDate,
+			&i.Version,
+			&i.ProjectID,
+			&i.ProjectName,
+			&i.ProjectSlug,
+			&i.WorkspaceSlug,
+			&i.StatusID,
+			&i.StatusName,
+			&i.StatusCategory,
+			&i.SprintID,
+			&i.SprintName,
+			&i.AssigneeNames,
 		); err != nil {
 			return nil, err
 		}

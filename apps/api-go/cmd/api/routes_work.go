@@ -5,6 +5,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/orbito/api-go/internal/modules/ai_chat"
 	"github.com/orbito/api-go/internal/modules/gantt"
 	"github.com/orbito/api-go/internal/modules/invitations"
 	"github.com/orbito/api-go/internal/modules/labels"
@@ -60,6 +61,9 @@ func mountWorkRoutes(r chi.Router, d *platformDeps) (projectsRouter, tasksRouter
 	r.Mount("/api/task-ranks", task_ranks.Routes(task_ranks.NewHandler(tasksSvc), d.authMw))
 	tasks.AttachPhase5Hooks(tasksSvc, d.activitySvc, d.notificationsSvc)
 	tasks.AttachPhase6Hooks(tasksSvc, d.automationSvc)
+	if d.aiChatSvc != nil {
+		ai_chat.AttachTaskMutator(d.aiChatSvc, newAiChatTaskAdapter(tasksSvc))
+	}
 	if d.db != nil && d.queueRt != nil {
 		tasks.RegisterBulkImportProcessor(d.queueRt, tasksSvc, d.appLog)
 	}

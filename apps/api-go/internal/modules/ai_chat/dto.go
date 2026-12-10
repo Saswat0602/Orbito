@@ -26,9 +26,93 @@ type ChatRequest struct {
 
 // ChatResponse matches NestJS ChatResponseDto.
 type ChatResponse struct {
-	Message string  `json:"message"`
-	Success bool    `json:"success"`
-	Error   *string `json:"error,omitempty"`
+	Message         string               `json:"message"`
+	Success         bool                 `json:"success"`
+	Error           *string              `json:"error,omitempty"`
+	References      []ContextReference   `json:"references,omitempty"`
+	ProposedActions []ProposedTaskAction `json:"proposedActions,omitempty"`
+}
+
+// ContextReference links AI summaries and answers back to accessible Orbito entities.
+type ContextReference struct {
+	ID          string `json:"id"`
+	Type        string `json:"type"` // "project" | "task" | "sprint"
+	Key         string `json:"key,omitempty"`
+	Title       string `json:"title"`
+	Subtitle    string `json:"subtitle,omitempty"`
+	URL         string `json:"url"`
+	WorkspaceID string `json:"workspaceId,omitempty"`
+	ProjectID   string `json:"projectId,omitempty"`
+}
+
+// ProposedFieldDiff captures human-readable before/after values for previewing AI edits.
+type ProposedFieldDiff struct {
+	Field  string `json:"field"`
+	Label  string `json:"label"`
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
+// TaskChangeFields carries proposed or confirmed task field modifications.
+type TaskChangeFields struct {
+	Title       *string   `json:"title,omitempty"`
+	Description *string   `json:"description,omitempty"`
+	StatusID    *string   `json:"statusId,omitempty"`
+	StatusName  *string   `json:"statusName,omitempty"`
+	Priority    *string   `json:"priority,omitempty"`
+	Type        *string   `json:"type,omitempty"`
+	DueDate     *string   `json:"dueDate,omitempty"`
+	AssigneeIDs *[]string `json:"assigneeIds,omitempty"`
+	SprintID    *string   `json:"sprintId,omitempty"`
+	SprintName  *string   `json:"sprintName,omitempty"`
+}
+
+// ProposedTaskAction represents a server-validated AI task change awaiting confirmation.
+type ProposedTaskAction struct {
+	ProposalID      string              `json:"proposalId"`
+	ActionType      string              `json:"actionType"` // "UPDATE_TASK" | "CREATE_TASK"
+	TaskID          string              `json:"taskId,omitempty"`
+	TaskKey         string              `json:"taskKey,omitempty"`
+	TaskTitle       string              `json:"taskTitle"`
+	TaskURL         string              `json:"taskUrl,omitempty"`
+	ProjectID       string              `json:"projectId"`
+	ProjectName     string              `json:"projectName,omitempty"`
+	Summary         string              `json:"summary"`
+	ExpectedVersion *int32              `json:"expectedVersion,omitempty"`
+	Changes         TaskChangeFields    `json:"changes"`
+	Diffs           []ProposedFieldDiff `json:"diffs"`
+}
+
+// ConfirmedTaskAction represents a user-confirmed AI proposal submitted for execution.
+type ConfirmedTaskAction struct {
+	ProposalID      string           `json:"proposalId"`
+	ActionType      string           `json:"actionType" validate:"required,oneof=UPDATE_TASK CREATE_TASK"`
+	TaskID          string           `json:"taskId,omitempty"`
+	ProjectID       string           `json:"projectId" validate:"omitempty,uuid"`
+	ExpectedVersion *int32           `json:"expectedVersion,omitempty"`
+	Changes         TaskChangeFields `json:"changes"`
+}
+
+// ApplyChangesRequest executes one or more confirmed AI task proposals under caller RBAC.
+type ApplyChangesRequest struct {
+	Actions []ConfirmedTaskAction `json:"actions" validate:"required,min=1,max=20,dive"`
+}
+
+// AppliedActionResult reports per-action outcomes for AI-assisted changes.
+type AppliedActionResult struct {
+	ProposalID string  `json:"proposalId"`
+	ActionType string  `json:"actionType"`
+	TaskID     string  `json:"taskId,omitempty"`
+	Title      string  `json:"title,omitempty"`
+	TaskURL    string  `json:"taskUrl,omitempty"`
+	Success    bool    `json:"success"`
+	Error      *string `json:"error,omitempty"`
+}
+
+// ApplyChangesResponse returns execution results across confirmed AI proposals.
+type ApplyChangesResponse struct {
+	Success bool                  `json:"success"`
+	Results []AppliedActionResult `json:"results"`
 }
 
 // TestConnectionRequest matches NestJS TestConnectionDto.

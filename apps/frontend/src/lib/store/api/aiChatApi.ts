@@ -1,6 +1,8 @@
 import { apiSlice } from './apiSlice';
 import { ENDPOINTS } from '../../api/endpoint';
 import type {
+  AiApplyChangesRequest,
+  AiApplyChangesResponse,
   AiConversation,
   AiChatMessage,
   AiChatRequest,
@@ -115,6 +117,15 @@ export const aiChatApi = apiSlice.injectEndpoints({
         method: 'DELETE',
       }),
     }),
+
+    applyAiChanges: builder.mutation<AiApplyChangesResponse, AiApplyChangesRequest>({
+      query: (body) => ({
+        url: ENDPOINTS.aiChat.applyChanges,
+        method: 'POST',
+        body,
+      }),
+      invalidatesTags: ['Task', 'Sprint', 'ActivityLog'],
+    }),
   }),
 });
 
@@ -129,4 +140,5 @@ export const {
   useGenerateDescriptionMutation,
   useTestAiConnectionMutation,
   useClearAiContextMutation,
+  useApplyAiChangesMutation,
 } = aiChatApi;

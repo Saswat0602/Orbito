@@ -239,6 +239,7 @@ export const ENDPOINTS = {
   aiChat: {
     config: '/ai-chat/config',
     chat: '/ai-chat/chat',
+    applyChanges: '/ai-chat/apply-changes',
     conversations: '/ai-chat/conversations',
     conversationById: (id: string) => `/ai-chat/conversations/${id}`,
     conversationMessages: (id: string) =>

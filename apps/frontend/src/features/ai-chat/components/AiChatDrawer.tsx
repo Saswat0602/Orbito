@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import Link from 'next/link';
 import ReactMarkdown from 'react-markdown';
 import {
   Sparkles,
@@ -21,6 +22,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { AiProposedChangesCard, AiReferenceLinks } from './AiActionCards';
 
 import { useAppDispatch, useAppSelector } from '@/lib/store/hooks';
 import { setIsAiChatOpen } from '@/lib/store/slices/uiSlice';
@@ -254,7 +256,15 @@ export function AiChatDrawer() {
         }).unwrap();
 
         if (response.success && response.message) {
-          setMessages([...nextMessages, { role: 'assistant', content: response.message }]);
+          setMessages([
+            ...nextMessages,
+            {
+              role: 'assistant',
+              content: response.message,
+              references: response.references,
+              proposedActions: response.proposedActions,
+            },
+          ]);
         } else {
           setMessages([
             ...nextMessages,
@@ -553,10 +563,52 @@ export function AiChatDrawer() {
                       <p className="whitespace-pre-wrap">{msg.content}</p>
                     ) : (
                       <div className="prose prose-invert prose-xs max-w-none space-y-2 [&_p]:leading-relaxed [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4 [&_code]:px-1 [&_code]:py-0.5 [&_code]:bg-zinc-800 [&_code]:rounded-xs [&_code]:font-mono [&_pre]:bg-zinc-950 [&_pre]:p-2 [&_pre]:rounded-md [&_pre]:border [&_pre]:border-zinc-800">
-                        <ReactMarkdown>{msg.content}</ReactMarkdown>
+                        <ReactMarkdown
+                          components={{
+                            a: ({ href, children }: React.ComponentPropsWithoutRef<'a'>) => {
+                              if (href && href.startsWith('/')) {
+                                return (
+                                  <Link
+                                    href={href}
+                                    onClick={() => dispatch(setIsAiChatOpen(false))}
+                                    className="text-emerald-400 underline underline-offset-2 hover:text-emerald-300"
+                                  >
+                                    {children}
+                                  </Link>
+                                );
+                              }
+                              return (
+                                <a
+                                  href={href}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-emerald-400 underline underline-offset-2 hover:text-emerald-300"
+                                >
+                                  {children}
+                                </a>
+                              );
+                            },
+                          }}
+                        >
+                          {msg.content}
+                        </ReactMarkdown>
                       </div>
                     )}
                   </div>
+
+                  {!isUser && msg.references && msg.references.length > 0 && (
+                    <AiReferenceLinks
+                      references={msg.references}
+                      onNavigate={() => dispatch(setIsAiChatOpen(false))}
+                    />
+                  )}
+
+                  {!isUser && msg.proposedActions && msg.proposedActions.length > 0 && (
+                    <AiProposedChangesCard
+                      proposals={msg.proposedActions}
+                      onNavigate={() => dispatch(setIsAiChatOpen(false))}
+                    />
+                  )}
                 </div>
               );
             })

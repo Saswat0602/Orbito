@@ -24,6 +24,7 @@ type Repository interface {
 	DeleteConversationBySession(ctx context.Context, sessionID string, userID uuid.UUID) (int64, error)
 	InsertMessage(ctx context.Context, convID uuid.UUID, role, content string) (sqlc.ChatMessage, error)
 	ReplaceMessagesTx(ctx context.Context, convID uuid.UUID, msgs []ChatMessage) error
+	LoadScopedSummaryData(ctx context.Context, params ScopedSummaryQuery) (*ScopedSummaryData, error)
 }
 
 type pgRepository struct {
