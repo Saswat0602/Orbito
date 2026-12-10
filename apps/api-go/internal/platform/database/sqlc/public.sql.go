@@ -16,11 +16,12 @@ const countPublicProjectTasks = `-- name: CountPublicProjectTasks :one
 SELECT COUNT(*)::bigint
 FROM "tasks" t
 LEFT JOIN "task_statuses" ts ON t.status_id = ts.id
+LEFT JOIN "tasks" pt ON t.parent_task_id = pt.id AND t.project_id = pt.project_id
 WHERE t.project_id = $1::uuid
   AND (
       ($2::text = 'all')
-      OR ($3::uuid IS NOT NULL AND t.parent_task_id = $3::uuid)
-      OR ($2::text IS NULL AND $3::uuid IS NULL AND t.parent_task_id IS NULL)
+      OR ($3::uuid IS NOT NULL AND pt.id = $3::uuid)
+      OR ($2::text IS NULL AND $3::uuid IS NULL AND pt.id IS NULL)
   )
   AND ($4::text IS NULL OR ts.name = $4::text)
   AND ($5::"TaskPriority" IS NULL OR t.priority = $5::"TaskPriority")
@@ -392,7 +393,7 @@ func (q *Queries) GetPublicSprintByID(ctx context.Context, arg GetPublicSprintBy
 const getPublicTaskByIDOrSlug = `-- name: GetPublicTaskByIDOrSlug :one
 SELECT
     t.id, t.title, t.description, t.type, t.priority, t.slug, t.due_date, t.created_at, t.updated_at,
-    t.project_id, t.status_id, sp.id AS sprint_id, t.parent_task_id,
+    t.project_id, t.status_id, sp.id AS sprint_id, pt.id AS parent_task_id,
     ts.id AS status_row_id, ts.name AS status_name, ts.color AS status_color, ts.category AS status_category,
     sp.id AS sprint_row_id, sp.name AS sprint_name, sp.status AS sprint_status, sp.start_date AS sprint_start_date, sp.end_date AS sprint_end_date,
     pt.title AS parent_title, pt.slug AS parent_slug, pt.type AS parent_type,
@@ -405,7 +406,7 @@ JOIN "workspaces" w ON p.workspace_id = w.id
 JOIN "organizations" o ON w.organization_id = o.id
 LEFT JOIN "task_statuses" ts ON t.status_id = ts.id
 LEFT JOIN "sprints" sp ON t.sprint_id = sp.id AND t.project_id = sp.project_id
-LEFT JOIN "tasks" pt ON t.parent_task_id = pt.id
+LEFT JOIN "tasks" pt ON t.parent_task_id = pt.id AND t.project_id = pt.project_id
 WHERE (($1::boolean AND t.id = $2::uuid) OR (NOT $1::boolean AND t.slug = $3::text))
   AND p.visibility = 'PUBLIC'
 LIMIT 1
@@ -854,15 +855,16 @@ func (q *Queries) ListPublicProjectTaskCountsByType(ctx context.Context, project
 
 const listPublicProjectTasks = `-- name: ListPublicProjectTasks :many
 SELECT
-    t.id, t.title, t.description, t.type, t.priority, t.slug, t.due_date, t.created_at, t.parent_task_id,
+    t.id, t.title, t.description, t.type, t.priority, t.slug, t.due_date, t.created_at, pt.id AS parent_task_id,
     ts.id AS status_id, ts.name AS status_name, ts.color AS status_color, ts.category AS status_category
 FROM "tasks" t
 LEFT JOIN "task_statuses" ts ON t.status_id = ts.id
+LEFT JOIN "tasks" pt ON t.parent_task_id = pt.id AND t.project_id = pt.project_id
 WHERE t.project_id = $1::uuid
   AND (
       ($2::text = 'all')
-      OR ($3::uuid IS NOT NULL AND t.parent_task_id = $3::uuid)
-      OR ($2::text IS NULL AND $3::uuid IS NULL AND t.parent_task_id IS NULL)
+      OR ($3::uuid IS NOT NULL AND pt.id = $3::uuid)
+      OR ($2::text IS NULL AND $3::uuid IS NULL AND pt.id IS NULL)
   )
   AND ($4::text IS NULL OR ts.name = $4::text)
   AND ($5::"TaskPriority" IS NULL OR t.priority = $5::"TaskPriority")
@@ -1016,6 +1018,7 @@ FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
 LEFT JOIN "task_statuses" ts ON t.status_id = ts.id
 WHERE t.parent_task_id = ANY($1::uuid[]) AND p.visibility = 'PUBLIC'
+  AND EXISTS (SELECT 1 FROM "tasks" pt WHERE pt.id = t.parent_task_id AND pt.project_id = t.project_id)
 ORDER BY t.created_at ASC
 `
 

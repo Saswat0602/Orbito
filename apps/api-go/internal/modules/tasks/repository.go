@@ -101,7 +101,7 @@ type Repository interface {
 	GetStatusForProject(ctx context.Context, projectID, statusID uuid.UUID) (sqlc.GetTaskStatusForProjectRow, error)
 	ResolveTaskIDBySlug(ctx context.Context, slug string) (uuid.UUID, error)
 	CheckUsersExist(ctx context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error)
-	UpdateTaskTx(ctx context.Context, params sqlc.UpdateTaskCoreByIDParams, assigneeIDs, reporterIDs *[]uuid.UUID) error
+	UpdateTaskTx(ctx context.Context, params sqlc.UpdateTaskCoreByIDParams, parentTaskRaw *string, assigneeIDs, reporterIDs *[]uuid.UUID) error
 	DeleteTaskByID(ctx context.Context, id uuid.UUID) (int64, error)
 	BulkDeleteByIDs(ctx context.Context, ids []uuid.UUID) (int64, error)
 	CreateQuickComment(ctx context.Context, taskID, authorID uuid.UUID, content string) (*CommentBrief, error)
@@ -200,7 +200,7 @@ func getTaskStatusForProject(ctx context.Context, q *sqlc.Queries, projectID, st
 func (r *pgRepository) CreateTaskTx(ctx context.Context, in CreateTxInput) (uuid.UUID, error) {
 	var createdID uuid.UUID
 	err := r.db.WithTx(ctx, func(q *sqlc.Queries) error {
-		lockInfo, err := q.LockProjectRowForTaskNumber(ctx, in.ProjectID)
+		lockInfo, err := q.LockProjectForTaskWrite(ctx, in.ProjectID)
 		if err != nil {
 			return apperror.NotFound("Project not found")
 		}
@@ -223,17 +223,9 @@ func (r *pgRepository) CreateTaskTx(ctx context.Context, in CreateTxInput) (uuid
 			return err
 		}
 
-		var parentUUID pgtype.UUID
-		if in.ParentTaskRaw != nil && *in.ParentTaskRaw != "" {
-			if pid, pErr := uuid.Parse(*in.ParentTaskRaw); pErr == nil {
-				parentUUID = pgtype.UUID{Bytes: pid, Valid: true}
-			} else {
-				resolvedID, rErr := q.ResolveTaskIDBySlug(ctx, *in.ParentTaskRaw)
-				if rErr != nil {
-					return apperror.NotFound(fmt.Sprintf("Parent task with slug %s not found", *in.ParentTaskRaw))
-				}
-				parentUUID = pgtype.UUID{Bytes: resolvedID, Valid: true}
-			}
+		parentUUID, err := lockParentTaskForProject(ctx, q, in.ProjectID, in.ParentTaskRaw)
+		if err != nil {
+			return err
 		}
 
 		t, err := q.CreateTaskRecord(ctx, sqlc.CreateTaskRecordParams{
@@ -297,7 +289,7 @@ func (r *pgRepository) BulkCreateTasksTx(ctx context.Context, projectID, statusI
 		return ids, nil
 	}
 	err := r.db.WithTx(ctx, func(q *sqlc.Queries) error {
-		lockInfo, err := q.LockProjectRowForTaskNumber(ctx, projectID)
+		lockInfo, err := q.LockProjectForTaskWrite(ctx, projectID)
 		if err != nil {
 			return apperror.NotFound("Project not found")
 		}
@@ -478,8 +470,52 @@ func (r *pgRepository) CheckUsersExist(ctx context.Context, userIDs []uuid.UUID)
 	return r.queries.CheckUsersExistByIDs(ctx, userIDs)
 }
 
-func (r *pgRepository) UpdateTaskTx(ctx context.Context, params sqlc.UpdateTaskCoreByIDParams, assigneeIDs, reporterIDs *[]uuid.UUID) error {
+func lockParentTaskForProject(ctx context.Context, q *sqlc.Queries, projectID uuid.UUID, parentTaskRaw *string) (pgtype.UUID, error) {
+	if parentTaskRaw == nil || *parentTaskRaw == "" {
+		return pgtype.UUID{}, nil
+	}
+	params := sqlc.LockParentTaskForProjectParams{ProjectID: projectID}
+	if id, err := uuid.Parse(*parentTaskRaw); err == nil {
+		params.ParentID = pgtype.UUID{Bytes: id, Valid: true}
+	} else {
+		params.ParentSlug = pgtype.Text{String: *parentTaskRaw, Valid: true}
+	}
+	parentID, err := q.LockParentTaskForProject(ctx, params)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return pgtype.UUID{}, apperror.BadRequest("Parent task must belong to the same project")
+	}
+	return pgtype.UUID{Bytes: parentID, Valid: err == nil}, err
+}
+
+func validateTaskParentChange(ctx context.Context, q *sqlc.Queries, projectID, taskID uuid.UUID, parentTaskRaw *string) (pgtype.UUID, error) {
+	// Serialize hierarchy changes so concurrent links cannot jointly create a cycle.
+	if _, err := q.LockProjectForTaskWrite(ctx, projectID); err != nil {
+		return pgtype.UUID{}, err
+	}
+	parent, err := lockParentTaskForProject(ctx, q, projectID, parentTaskRaw)
+	if err != nil {
+		return pgtype.UUID{}, err
+	}
+	cycle, err := q.WouldCreateTaskParentCycle(ctx, sqlc.WouldCreateTaskParentCycleParams{
+		ProjectID: projectID,
+		TaskID:    taskID,
+		ParentID:  uuid.UUID(parent.Bytes),
+	})
+	if cycle {
+		return pgtype.UUID{}, apperror.BadRequest("Parent task would create a circular hierarchy")
+	}
+	return parent, err
+}
+
+func (r *pgRepository) UpdateTaskTx(ctx context.Context, params sqlc.UpdateTaskCoreByIDParams, parentTaskRaw *string, assigneeIDs, reporterIDs *[]uuid.UUID) error {
 	return r.db.WithTx(ctx, func(q *sqlc.Queries) error {
+		if !params.ClearParentTaskID && parentTaskRaw != nil && *parentTaskRaw != "" {
+			parent, err := validateTaskParentChange(ctx, q, params.ProjectID, params.ID, parentTaskRaw)
+			if err != nil {
+				return err
+			}
+			params.ParentTaskID = parent
+		}
 		if params.StatusID.Valid {
 			status, err := getTaskStatusForProject(ctx, q, params.ProjectID, uuid.UUID(params.StatusID.Bytes))
 			if err != nil {
@@ -727,6 +763,10 @@ func sprintFilter(b *argBuilder, sprintID uuid.UUID) string {
 	)`, b.add(sprintID))
 }
 
+const noProjectParent = `NOT EXISTS (
+	SELECT 1 FROM "tasks" pt WHERE pt.id = t.parent_task_id AND pt.project_id = t.project_id
+)`
+
 func buildDynamicTaskWhere(
 	b *argBuilder,
 	orgID uuid.UUID,
@@ -756,16 +796,19 @@ func buildDynamicTaskWhere(
 		switch *q.ParentTaskID {
 		case "all":
 		case "", "null":
-			conds = append(conds, "t.parent_task_id IS NULL")
+			conds = append(conds, noProjectParent)
 		default:
+			var predicate string
 			if pid, err := uuid.Parse(*q.ParentTaskID); err == nil {
-				conds = append(conds, fmt.Sprintf("t.parent_task_id = %s", b.add(pid)))
+				predicate = "pt.id = " + b.add(pid)
 			} else {
-				conds = append(conds, fmt.Sprintf("t.parent_task_id = COALESCE((SELECT id FROM \"tasks\" WHERE slug = %s LIMIT 1), '00000000-0000-0000-0000-000000000000'::uuid)", b.add(*q.ParentTaskID)))
+				predicate = "pt.slug = " + b.add(*q.ParentTaskID)
 			}
+			conds = append(conds, `EXISTS (SELECT 1 FROM "tasks" pt
+				WHERE pt.id = t.parent_task_id AND pt.project_id = t.project_id AND `+predicate+`)`)
 		}
 	} else if defaultTopLevel {
-		conds = append(conds, "t.parent_task_id IS NULL")
+		conds = append(conds, noProjectParent)
 	}
 
 	if len(q.Priorities) > 0 {
@@ -1000,7 +1043,7 @@ func (r *pgRepository) QueryColumnTasks(ctx context.Context, projectID, statusID
 		conds = append(conds, sprintFilter(b, *sprintID))
 	}
 	if !includeSubtasks {
-		conds = append(conds, "t.parent_task_id IS NULL")
+		conds = append(conds, noProjectParent)
 	}
 	if restrictedToUser {
 		uRef := b.add(userID)

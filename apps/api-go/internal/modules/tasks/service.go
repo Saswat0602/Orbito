@@ -580,19 +580,7 @@ func (s *service) Update(ctx context.Context, idOrSlug string, req UpdateTaskReq
 		params.SprintID = pgtype.UUID{Bytes: sid, Valid: true}
 	}
 
-	if req.ClearParentTaskID {
-		params.ClearParentTaskID = true
-	} else if req.ParentTaskID != nil && *req.ParentTaskID != "" {
-		if pid, pErr := uuid.Parse(*req.ParentTaskID); pErr == nil {
-			params.ParentTaskID = pgtype.UUID{Bytes: pid, Valid: true}
-		} else {
-			resolvedID, rErr := s.repo.ResolveTaskIDBySlug(ctx, *req.ParentTaskID)
-			if rErr != nil {
-				return nil, apperror.NotFound(fmt.Sprintf("Parent task with slug %s not found", *req.ParentTaskID))
-			}
-			params.ParentTaskID = pgtype.UUID{Bytes: resolvedID, Valid: true}
-		}
-	}
+	params.ClearParentTaskID = req.ClearParentTaskID
 
 	var assigneeUUIDs *[]uuid.UUID
 	if req.AssigneeIDs != nil {
@@ -611,7 +599,7 @@ func (s *service) Update(ctx context.Context, idOrSlug string, req UpdateTaskReq
 		reporterUUIDs = &ids
 	}
 
-	if uErr := s.repo.UpdateTaskTx(ctx, params, assigneeUUIDs, reporterUUIDs); uErr != nil {
+	if uErr := s.repo.UpdateTaskTx(ctx, params, req.ParentTaskID, assigneeUUIDs, reporterUUIDs); uErr != nil {
 		return nil, fmt.Errorf("update task: %w", uErr)
 	}
 	res, err := s.FindOne(ctx, taskRow.ID.String(), userID, true)

@@ -97,7 +97,7 @@ func (s *stubRepo) ResolveTaskIDBySlug(_ context.Context, _ string) (uuid.UUID, 
 func (s *stubRepo) CheckUsersExist(_ context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error) {
 	return userIDs, nil
 }
-func (s *stubRepo) UpdateTaskTx(_ context.Context, _ sqlc.UpdateTaskCoreByIDParams, _, _ *[]uuid.UUID) error {
+func (s *stubRepo) UpdateTaskTx(_ context.Context, _ sqlc.UpdateTaskCoreByIDParams, _ *string, _, _ *[]uuid.UUID) error {
 	return nil
 }
 func (s *stubRepo) DeleteTaskByID(_ context.Context, _ uuid.UUID) (int64, error)    { return 1, nil }
@@ -224,6 +224,21 @@ func TestTaskDetailOmitsSprintOutsideProject(t *testing.T) {
 	assert.Equal(t, sprintID.String(), *resp.SprintID)
 	require.NotNil(t, resp.Sprint)
 	assert.Equal(t, "Iteration 1", resp.Sprint.Name)
+}
+
+func TestTaskDetailOmitsParentOutsideProject(t *testing.T) {
+	parentID := uuid.New()
+	row := sqlc.GetTaskFullByIDRow{ParentTaskID: pgtype.UUID{Bytes: parentID, Valid: true}}
+	resp := mapTaskRowBase(&row)
+	assert.Nil(t, resp.ParentTaskID)
+	assert.Nil(t, resp.ParentTask)
+
+	row.ParentTitle = pgtype.Text{String: "Design review", Valid: true}
+	resp = mapTaskRowBase(&row)
+	require.NotNil(t, resp.ParentTaskID)
+	assert.Equal(t, parentID.String(), *resp.ParentTaskID)
+	require.NotNil(t, resp.ParentTask)
+	assert.Equal(t, "Design review", resp.ParentTask.Title)
 }
 
 func TestExplicitProjectViewerCannotWriteTaskContent(t *testing.T) {

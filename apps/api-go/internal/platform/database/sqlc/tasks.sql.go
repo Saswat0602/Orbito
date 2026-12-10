@@ -636,7 +636,7 @@ SELECT
     sp.name AS sprint_name, sp.slug AS sprint_slug, sp.status AS sprint_status, sp.start_date AS sprint_start_date, sp.end_date AS sprint_end_date,
     pt.title AS parent_title, pt.slug AS parent_slug, pt.type AS parent_type,
     cu.first_name AS creator_first_name, cu.last_name AS creator_last_name,
-    (SELECT COUNT(*) FROM "tasks" ct WHERE ct.parent_task_id = t.id) AS child_task_count,
+    (SELECT COUNT(*) FROM "tasks" ct WHERE ct.parent_task_id = t.id AND ct.project_id = t.project_id) AS child_task_count,
     (SELECT COUNT(*) FROM "task_comments" tc WHERE tc.task_id = t.id) AS comment_count,
     (SELECT COUNT(*) FROM "task_attachments" tat WHERE tat.task_id = t.id) AS attachment_count,
     (SELECT COUNT(*) FROM "task_watchers" tw WHERE tw.task_id = t.id) AS watcher_count,
@@ -647,7 +647,7 @@ JOIN "workspaces" w ON p.workspace_id = w.id
 JOIN "organizations" o ON w.organization_id = o.id
 JOIN "task_statuses" ts ON t.status_id = ts.id
 LEFT JOIN "sprints" sp ON t.sprint_id = sp.id AND t.project_id = sp.project_id
-LEFT JOIN "tasks" pt ON t.parent_task_id = pt.id
+LEFT JOIN "tasks" pt ON t.parent_task_id = pt.id AND t.project_id = pt.project_id
 LEFT JOIN "users" cu ON t.created_by_id = cu.id
 WHERE t.id = $1
 `
@@ -1185,6 +1185,7 @@ SELECT t.id, t.title, t.slug, t.type, t.priority, t.created_by_id,
        ts.name AS status_name, ts.color AS status_color, ts.category AS status_category
 FROM "tasks" t
 JOIN "task_statuses" ts ON t.status_id = ts.id
+JOIN "tasks" pt ON t.parent_task_id = pt.id AND t.project_id = pt.project_id
 WHERE t.parent_task_id = $1
 `
 
@@ -1469,22 +1470,44 @@ func (q *Queries) ListTaskWatchersByTaskID(ctx context.Context, taskID uuid.UUID
 	return items, nil
 }
 
-const lockProjectRowForTaskNumber = `-- name: LockProjectRowForTaskNumber :one
+const lockParentTaskForProject = `-- name: LockParentTaskForProject :one
+SELECT id
+FROM "tasks"
+WHERE project_id = $1
+  AND (id = $2::uuid OR slug = $3::text)
+LIMIT 1
+FOR KEY SHARE
+`
+
+type LockParentTaskForProjectParams struct {
+	ProjectID  uuid.UUID   `json:"project_id"`
+	ParentID   pgtype.UUID `json:"parent_id"`
+	ParentSlug pgtype.Text `json:"parent_slug"`
+}
+
+func (q *Queries) LockParentTaskForProject(ctx context.Context, arg LockParentTaskForProjectParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockParentTaskForProject, arg.ProjectID, arg.ParentID, arg.ParentSlug)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockProjectForTaskWrite = `-- name: LockProjectForTaskWrite :one
 SELECT slug, task_prefix, workflow_id
 FROM "projects"
 WHERE id = $1
 FOR UPDATE
 `
 
-type LockProjectRowForTaskNumberRow struct {
+type LockProjectForTaskWriteRow struct {
 	Slug       string      `json:"slug"`
 	TaskPrefix pgtype.Text `json:"task_prefix"`
 	WorkflowID uuid.UUID   `json:"workflow_id"`
 }
 
-func (q *Queries) LockProjectRowForTaskNumber(ctx context.Context, id uuid.UUID) (LockProjectRowForTaskNumberRow, error) {
-	row := q.db.QueryRow(ctx, lockProjectRowForTaskNumber, id)
-	var i LockProjectRowForTaskNumberRow
+func (q *Queries) LockProjectForTaskWrite(ctx context.Context, id uuid.UUID) (LockProjectForTaskWriteRow, error) {
+	row := q.db.QueryRow(ctx, lockProjectForTaskWrite, id)
+	var i LockProjectForTaskWriteRow
 	err := row.Scan(&i.Slug, &i.TaskPrefix, &i.WorkflowID)
 	return i, err
 }
@@ -1718,4 +1741,29 @@ func (q *Queries) UpdateTaskCoreByID(ctx context.Context, arg UpdateTaskCoreByID
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const wouldCreateTaskParentCycle = `-- name: WouldCreateTaskParentCycle :one
+WITH RECURSIVE ancestors AS (
+    SELECT t.id, t.parent_task_id FROM "tasks" t
+    WHERE t.id = $2 AND t.project_id = $3
+    UNION
+    SELECT t.id, t.parent_task_id FROM "tasks" t
+    JOIN ancestors a ON t.id = a.parent_task_id
+    WHERE t.project_id = $3
+)
+SELECT EXISTS (SELECT 1 FROM ancestors a WHERE a.id = $1::uuid)
+`
+
+type WouldCreateTaskParentCycleParams struct {
+	TaskID    uuid.UUID `json:"task_id"`
+	ParentID  uuid.UUID `json:"parent_id"`
+	ProjectID uuid.UUID `json:"project_id"`
+}
+
+func (q *Queries) WouldCreateTaskParentCycle(ctx context.Context, arg WouldCreateTaskParentCycleParams) (bool, error) {
+	row := q.db.QueryRow(ctx, wouldCreateTaskParentCycle, arg.TaskID, arg.ParentID, arg.ProjectID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }

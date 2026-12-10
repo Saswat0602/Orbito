@@ -128,7 +128,7 @@ SELECT
     t.start_date, t.due_date, t.completed_at, t.story_points, t.original_estimate, t.remaining_estimate,
     t.project_id, t.status_id, t.sprint_id, t.parent_task_id, t.created_at, t.updated_at, t.is_archived,
     ts.name AS status_name, ts.color AS status_color, ts.category AS status_category,
-    (SELECT COUNT(*) FROM "tasks" ct WHERE ct.parent_task_id = t.id) AS child_task_count,
+    (SELECT COUNT(*) FROM "tasks" ct WHERE ct.parent_task_id = t.id AND ct.project_id = t.project_id) AS child_task_count,
     (SELECT COUNT(*) FROM "task_comments" tc WHERE tc.task_id = t.id) AS comment_count
 FROM "tasks" t
 JOIN "task_statuses" ts ON t.status_id = ts.id

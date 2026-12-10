@@ -267,7 +267,7 @@ func (s *service) BulkUpdateTasksStatus(ctx context.Context, req BulkUpdateTasks
 			StatusID:    pgtype.UUID{Bytes: appliedStatus.ID, Valid: true},
 			UpdatedByID: pgtype.UUID{Bytes: userID, Valid: true},
 		}
-		if uErr := s.repo.UpdateTaskTx(ctx, params, nil, nil); uErr != nil {
+		if uErr := s.repo.UpdateTaskTx(ctx, params, nil, nil, nil); uErr != nil {
 			failed = append(failed, FailedTaskItem{ID: tid.String(), Reason: uErr.Error()})
 			continue
 		}

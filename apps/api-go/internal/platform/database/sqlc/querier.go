@@ -474,7 +474,8 @@ type Querier interface {
 	ListWorkspaceTree(ctx context.Context, organizationID uuid.UUID) ([]ListWorkspaceTreeRow, error)
 	ListWorkspaceValidLabelIDs(ctx context.Context, arg ListWorkspaceValidLabelIDsParams) ([]uuid.UUID, error)
 	ListWorkspacesForUser(ctx context.Context, arg ListWorkspacesForUserParams) ([]ListWorkspacesForUserRow, error)
-	LockProjectRowForTaskNumber(ctx context.Context, id uuid.UUID) (LockProjectRowForTaskNumberRow, error)
+	LockParentTaskForProject(ctx context.Context, arg LockParentTaskForProjectParams) (uuid.UUID, error)
+	LockProjectForTaskWrite(ctx context.Context, id uuid.UUID) (LockProjectForTaskWriteRow, error)
 	LockSprintForTaskAssignment(ctx context.Context, arg LockSprintForTaskAssignmentParams) (uuid.UUID, error)
 	MarkAllNotificationsAsRead(ctx context.Context, arg MarkAllNotificationsAsReadParams) (int64, error)
 	MarkCommentSentAsEmail(ctx context.Context, arg MarkCommentSentAsEmailParams) error
@@ -559,6 +560,7 @@ type Querier interface {
 	UpsertWorkspaceLabelForTaskLabel(ctx context.Context, arg UpsertWorkspaceLabelForTaskLabelParams) error
 	WorkspaceProjectStatusStats(ctx context.Context, workspaceID uuid.UUID) ([]WorkspaceProjectStatusStatsRow, error)
 	WorkspaceTaskPriorityStats(ctx context.Context, workspaceID uuid.UUID) ([]WorkspaceTaskPriorityStatsRow, error)
+	WouldCreateTaskParentCycle(ctx context.Context, arg WouldCreateTaskParentCycleParams) (bool, error)
 }
 
 var _ Querier = (*Queries)(nil)

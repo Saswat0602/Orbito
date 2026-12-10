@@ -114,8 +114,10 @@ func mapTaskRowBase(r *sqlc.GetTaskFullByIDRow) TaskResponse {
 	}
 
 	var parentBrief *ParentTaskBrief
-	if r.ParentTaskID.Valid {
+	var parentID *string
+	if r.ParentTaskID.Valid && r.ParentTitle.Valid {
 		pid := uuid.UUID(r.ParentTaskID.Bytes).String()
+		parentID = &pid
 		parentBrief = &ParentTaskBrief{
 			ID:    pid,
 			Title: r.ParentTitle.String,
@@ -152,7 +154,7 @@ func mapTaskRowBase(r *sqlc.GetTaskFullByIDRow) TaskResponse {
 		ProjectID:         r.ProjectID.String(),
 		StatusID:          r.StatusID.String(),
 		SprintID:          sprintID,
-		ParentTaskID:      pgUUIDPtr(r.ParentTaskID),
+		ParentTaskID:      parentID,
 		CreatedBy:         pgUUIDPtr(r.CreatedByID),
 		CreatedAt:         formatTS(r.CreatedAt),
 		UpdatedAt:         formatTS(r.UpdatedAt),
