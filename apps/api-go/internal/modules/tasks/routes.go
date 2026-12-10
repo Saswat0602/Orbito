@@ -15,6 +15,7 @@ func Routes(h *Handler, authMw func(http.Handler) http.Handler) chi.Router {
 	r.Post("/bulk-create", h.BulkCreate)
 	r.Post("/bulk-delete", h.BulkDelete)
 	r.Post("/bulk-status-update", h.BulkStatusUpdate)
+	r.Post("/bulk-update", h.BulkUpdateFields)
 	r.Post("/bulk-assign", h.BulkAssign)
 	r.Post("/create-task-attachment", h.CreateWithAttachments)
 

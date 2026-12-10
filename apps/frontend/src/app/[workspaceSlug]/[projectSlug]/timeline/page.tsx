@@ -10,6 +10,7 @@ import { useGetTasksQuery } from '@/lib/store/api/tasksApi';
 import { TaskGanttView, CreateTaskModal } from '@/features/tasks';
 import { CalendarTimelineSkeleton } from '@/components/skeletons';
 import { Button } from '@/components/ui/button';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 
 export default function ProjectTimelinePage() {
   const params = useParams<{ workspaceSlug: string; projectSlug: string }>();
@@ -17,13 +18,24 @@ export default function ProjectTimelinePage() {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [createCategory, setCreateCategory] = useState('TODO');
 
-  const { data: project, isLoading: isProjectLoading } = useGetProjectBySlugQuery(
-    projectSlug || '',
-    { skip: !projectSlug }
-  );
+  const {
+    data: project,
+    isLoading: isProjectLoading,
+    isError: isProjectError,
+    error: projectError,
+    refetch: refetchProject,
+    isFetching: isFetchingProject,
+  } = useGetProjectBySlugQuery(projectSlug || '', { skip: !projectSlug });
   const { canEdit } = useProjectRbac(project?.id, project);
 
-  const { data: tasks = [], isLoading: isTasksLoading } = useGetTasksQuery(
+  const {
+    data: tasks = [],
+    isLoading: isTasksLoading,
+    isError: isTasksError,
+    error: tasksError,
+    refetch: refetchTasks,
+    isFetching: isFetchingTasks,
+  } = useGetTasksQuery(
     project?.id ? { projectId: project.id } : undefined,
     { skip: !project?.id }
   );
@@ -37,11 +49,27 @@ export default function ProjectTimelinePage() {
     return <CalendarTimelineSkeleton view="timeline" />;
   }
 
-  if (!project) {
+  if (isProjectError || !project) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-[#09090b] text-xs text-zinc-500">
-        Project not found.
-      </div>
+      <QueryErrorState
+        error={projectError}
+        title="Unable to Load Project"
+        onRetry={() => void refetchProject()}
+        isRetrying={isFetchingProject}
+        backHref={`/${workspaceSlug}`}
+        backLabel="Back to Workspace"
+      />
+    );
+  }
+
+  if (isTasksError) {
+    return (
+      <QueryErrorState
+        error={tasksError}
+        title="Unable to Load Timeline Tasks"
+        onRetry={() => void refetchTasks()}
+        isRetrying={isFetchingTasks}
+      />
     );
   }
 
@@ -86,6 +114,7 @@ export default function ProjectTimelinePage() {
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
         projectId={project.id}
+        workspaceId={project.workspaceId}
         defaultCategory={createCategory}
       />
     </div>

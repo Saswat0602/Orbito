@@ -43,6 +43,7 @@ type Service interface {
 	BulkCreate(ctx context.Context, req BulkCreateTasksRequest, userID uuid.UUID, isSuperAdmin bool) (*BulkCreateResponse, error)
 	BulkDeleteTasks(ctx context.Context, req BulkDeleteTasksRequest, userID uuid.UUID, isSuperAdmin bool) (*BulkDeleteResponse, error)
 	BulkUpdateTasksStatus(ctx context.Context, req BulkUpdateTasksStatusRequest, userID uuid.UUID, isSuperAdmin bool) (*BulkUpdateStatusResponse, error)
+	BulkUpdateTasksFields(ctx context.Context, req BulkUpdateTasksFieldsRequest, userID uuid.UUID, isSuperAdmin bool) (*BulkUpdateStatusResponse, error)
 	BulkAssignTasks(ctx context.Context, req BulkAssignTasksRequest, userID uuid.UUID, isSuperAdmin bool) (*BulkAssignResponse, error)
 	CompleteOccurrenceAndGenerateNext(ctx context.Context, taskIDOrSlug string, userID uuid.UUID, isSuperAdmin bool) (*CompleteOccurrenceResponse, error)
 	AddRecurrence(ctx context.Context, taskIDOrSlug string, req RecurrenceConfigRequest, userID uuid.UUID, isSuperAdmin bool) (*RecurrenceResponse, error)

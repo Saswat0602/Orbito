@@ -47,6 +47,7 @@ import { Badge } from '@/components/ui/badge';
 import { SprintsSkeleton } from '@/components/skeletons';
 import { Input } from '@/components/ui/input';
 import { Card } from '@/components/ui/card';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -75,18 +76,33 @@ export default function DedicatedSprintBoardPage() {
   const [createCategory, setCreateCategory] = useState('TODO');
 
   // Queries
-  const { data: project, isLoading: isProjectLoading } = useGetProjectBySlugQuery(
-    projectSlug || '',
-    { skip: !projectSlug }
-  );
+  const {
+    data: project,
+    isLoading: isProjectLoading,
+    isError: isProjectError,
+    error: projectError,
+    refetch: refetchProject,
+    isFetching: isFetchingProject,
+  } = useGetProjectBySlugQuery(projectSlug || '', { skip: !projectSlug });
   const { canEdit } = useProjectRbac(project?.id, project);
 
-  const { data: sprint, isLoading: isSprintLoading } = useGetSprintQuery(
-    sprintId || '',
-    { skip: !sprintId }
-  );
+  const {
+    data: sprint,
+    isLoading: isSprintLoading,
+    isError: isSprintError,
+    error: sprintError,
+    refetch: refetchSprint,
+    isFetching: isFetchingSprint,
+  } = useGetSprintQuery(sprintId || '', { skip: !sprintId });
 
-  const { data: allProjectTasks = [], isLoading: isTasksLoading } = useGetTasksQuery(
+  const {
+    data: allProjectTasks = [],
+    isLoading: isTasksLoading,
+    isError: isTasksError,
+    error: tasksError,
+    refetch: refetchTasks,
+    isFetching: isFetchingTasks,
+  } = useGetTasksQuery(
     project?.id ? { projectId: project.id } : undefined,
     { skip: !project?.id }
   );
@@ -149,20 +165,40 @@ export default function DedicatedSprintBoardPage() {
     return <SprintsSkeleton />;
   }
 
-  if (!project || !sprint) {
+  if (isProjectError || !project) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center bg-[#09090b] p-6 text-center space-y-3">
-        <AlertCircle className="h-8 w-8 text-zinc-600" />
-        <h2 className="text-sm font-semibold text-zinc-300">Sprint Not Found</h2>
-        <p className="text-xs text-zinc-500">
-          The requested sprint could not be loaded or may have been deleted.
-        </p>
-        <Link href={`/${workspaceSlug}/${projectSlug}/sprints`}>
-          <Button variant="outline" size="sm" className="text-xs border-zinc-800">
-            Back to Sprint Planning
-          </Button>
-        </Link>
-      </div>
+      <QueryErrorState
+        error={projectError}
+        title="Unable to Load Project"
+        onRetry={() => void refetchProject()}
+        isRetrying={isFetchingProject}
+        backHref={`/${workspaceSlug}/${projectSlug}/sprints`}
+        backLabel="Back to Sprint Planning"
+      />
+    );
+  }
+
+  if (isSprintError || !sprint) {
+    return (
+      <QueryErrorState
+        error={sprintError}
+        title="Sprint Not Found"
+        onRetry={() => void refetchSprint()}
+        isRetrying={isFetchingSprint}
+        backHref={`/${workspaceSlug}/${projectSlug}/sprints`}
+        backLabel="Back to Sprint Planning"
+      />
+    );
+  }
+
+  if (isTasksError) {
+    return (
+      <QueryErrorState
+        error={tasksError}
+        title="Unable to Load Sprint Tasks"
+        onRetry={() => void refetchTasks()}
+        isRetrying={isFetchingTasks}
+      />
     );
   }
 
@@ -543,7 +579,10 @@ export default function DedicatedSprintBoardPage() {
         isOpen={isCreateTaskOpen}
         onClose={() => setIsCreateTaskOpen(false)}
         projectId={project.id}
+        workspaceId={project.workspaceId}
         defaultCategory={createCategory}
+        defaultSprintId={sprint.id}
+        statuses={projectStatuses}
       />
 
       {/* CSV Import Modal with sprintId */}

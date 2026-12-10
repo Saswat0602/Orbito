@@ -8,9 +8,12 @@ import {
   CheckCircle,
   ChevronDown,
   UserPlus,
-  Check,
+  UserMinus,
+  Flag,
+  Layers,
   Loader2,
   AlertTriangle,
+  RefreshCw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -33,6 +36,7 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { toast } from 'sonner';
 import {
   useBulkUpdateTasksStatusMutation,
+  useBulkUpdateTasksFieldsMutation,
   useBulkAssignTasksMutation,
   useBulkDeleteTasksMutation,
 } from '@/lib/store/api/tasksApi';
@@ -57,6 +61,17 @@ interface BulkStatus {
   category?: string;
 }
 
+interface BulkSprint {
+  id: string;
+  name: string;
+  status?: string;
+}
+
+interface FailedTaskRecord {
+  id: string;
+  reason: string;
+}
+
 interface BulkActionsBarProps {
   selectedCount: number;
   totalCount: number;
@@ -64,9 +79,29 @@ interface BulkActionsBarProps {
   projectId: string;
   availableStatuses?: BulkStatus[];
   availableMembers?: BulkMember[];
+  availableSprints?: BulkSprint[];
   onSelectAll?: () => void;
+  onUpdateSelection?: (nextIds: string[]) => void;
   onClearSelection: () => void;
   canManage?: boolean;
+}
+
+const PRIORITY_OPTIONS = [
+  { value: 'HIGHEST', label: 'Highest' },
+  { value: 'HIGH', label: 'High' },
+  { value: 'MEDIUM', label: 'Medium' },
+  { value: 'LOW', label: 'Low' },
+  { value: 'LOWEST', label: 'Lowest' },
+] as const;
+
+function extractBulkErrorMessage(err: unknown, fallback: string): string {
+  if (err && typeof err === 'object' && 'data' in err) {
+    const data = (err as { data?: { message?: unknown } }).data;
+    if (typeof data?.message === 'string' && data.message.trim()) {
+      return data.message;
+    }
+  }
+  return fallback;
 }
 
 export const BulkActionsBar: React.FC<BulkActionsBarProps> = ({
@@ -76,120 +111,222 @@ export const BulkActionsBar: React.FC<BulkActionsBarProps> = ({
   projectId,
   availableStatuses = [],
   availableMembers = [],
+  availableSprints = [],
   onSelectAll,
+  onUpdateSelection,
   onClearSelection,
   canManage = true,
 }) => {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [failedState, setFailedState] = useState<{
+    message: string;
+    failedTasks: FailedTaskRecord[];
+    retryFn: (() => Promise<void>) | null;
+  } | null>(null);
 
   const [bulkUpdateStatus, { isLoading: isUpdatingStatus }] = useBulkUpdateTasksStatusMutation();
+  const [bulkUpdateFields, { isLoading: isUpdatingFields }] = useBulkUpdateTasksFieldsMutation();
   const [bulkAssign, { isLoading: isAssigning }] = useBulkAssignTasksMutation();
   const [bulkDelete, { isLoading: isDeleting }] = useBulkDeleteTasksMutation();
 
-  if (!canManage || selectedCount === 0) return null;
+  const isBusy = isUpdatingStatus || isUpdatingFields || isAssigning || isDeleting;
 
-  const isAllSelected = selectedCount >= totalCount;
+  if (!canManage || (selectedCount === 0 && !failedState)) return null;
 
-  const handleStatusSelect = async (statusId: string) => {
-    try {
-      const res = await bulkUpdateStatus({
-        taskIds: selectedTaskIds,
-        statusId,
-        projectId,
-      }).unwrap();
-
-      toast.success(`Updated status for ${res.updatedCount || selectedCount} tasks`);
-      onClearSelection();
-    } catch (err: unknown) {
-      let message = 'Failed to update tasks status';
-      if (err && typeof err === 'object' && 'data' in err) {
-        const data = (err as { data?: { message?: string } }).data;
-        if (data?.message && typeof data.message === 'string') {
-          message = data.message;
-        }
+  const handleBulkOutcome = (
+    successCount: number,
+    failedTasks: FailedTaskRecord[],
+    noun: string,
+    retryFn: () => Promise<void>
+  ) => {
+    if (failedTasks.length > 0) {
+      const failedIds = failedTasks.map((f) => f.id);
+      if (onUpdateSelection) {
+        onUpdateSelection(failedIds);
       }
-      toast.error(message);
+      const summary =
+        successCount > 0
+          ? `${successCount} ${noun} updated; ${failedTasks.length} failed`
+          : `Failed to update ${failedTasks.length} selected ${noun}`;
+      toast.error(`${summary}: ${failedTasks[0].reason}`);
+      setFailedState({
+        message: summary,
+        failedTasks,
+        retryFn,
+      });
+      return;
+    }
+
+    setFailedState(null);
+    toast.success(`Updated ${successCount} ${successCount === 1 ? 'task' : noun}`);
+    onClearSelection();
+  };
+
+  const runWithRecovery = async (
+    action: () => Promise<{ succeeded: number; failed: FailedTaskRecord[] }>,
+    noun: string,
+    fallbackError: string
+  ) => {
+    setFailedState(null);
+    const retryTarget = async () => runWithRecovery(action, noun, fallbackError);
+    try {
+      const { succeeded, failed } = await action();
+      handleBulkOutcome(succeeded, failed, noun, retryTarget);
+    } catch (err) {
+      const msg = extractBulkErrorMessage(err, fallbackError);
+      toast.error(msg);
+      setFailedState({
+        message: msg,
+        failedTasks: [],
+        retryFn: retryTarget,
+      });
     }
   };
 
-  const handleAssignSelect = async (userId: string) => {
-    try {
-      const res = await bulkAssign({
-        taskIds: selectedTaskIds,
-        assigneeIds: [userId],
-        projectId,
-      }).unwrap();
+  const handleStatusSelect = (statusId: string) =>
+    void runWithRecovery(
+      async () => {
+        const res = await bulkUpdateStatus({
+          taskIds: selectedTaskIds,
+          statusId,
+          projectId,
+        }).unwrap();
+        return { succeeded: res.updatedCount, failed: res.failedTasks || [] };
+      },
+      'tasks',
+      'Failed to update task statuses'
+    );
 
-      toast.success(`Assigned ${res.assignedCount || selectedCount} tasks`);
-      onClearSelection();
-    } catch (err: unknown) {
-      let message = 'Failed to assign tasks';
-      if (err && typeof err === 'object' && 'data' in err) {
-        const data = (err as { data?: { message?: string } }).data;
-        if (data?.message && typeof data.message === 'string') {
-          message = data.message;
-        }
-      }
-      toast.error(message);
-    }
-  };
+  const handlePrioritySelect = (priority: string) =>
+    void runWithRecovery(
+      async () => {
+        const res = await bulkUpdateFields({
+          taskIds: selectedTaskIds,
+          projectId,
+          priority,
+        }).unwrap();
+        return { succeeded: res.updatedCount, failed: res.failedTasks || [] };
+      },
+      'tasks',
+      'Failed to update task priority'
+    );
+
+  const handleSprintSelect = (sprintIdValue: string) =>
+    void runWithRecovery(
+      async () => {
+        const res = await bulkUpdateFields({
+          taskIds: selectedTaskIds,
+          projectId,
+          ...(sprintIdValue === 'none' ? { clearSprint: true } : { sprintId: sprintIdValue }),
+        }).unwrap();
+        return { succeeded: res.updatedCount, failed: res.failedTasks || [] };
+      },
+      'tasks',
+      'Failed to move tasks across sprints'
+    );
+
+  const handleAssignSelect = (userId: string | null) =>
+    void runWithRecovery(
+      async () => {
+        const res = await bulkAssign({
+          taskIds: selectedTaskIds,
+          assigneeIds: userId ? [userId] : [],
+          projectId,
+        }).unwrap();
+        return { succeeded: res.assignedCount, failed: res.failedTasks || [] };
+      },
+      'tasks',
+      'Failed to update task assignees'
+    );
 
   const handleConfirmDelete = async () => {
+    setFailedState(null);
+    const retryTarget = async () => handleConfirmDelete();
     try {
       const res = await bulkDelete({
         taskIds: selectedTaskIds,
         projectId,
       }).unwrap();
-
-      toast.success(`Deleted ${res.deletedCount || selectedCount} tasks`);
       setShowDeleteConfirm(false);
-      onClearSelection();
-    } catch (err: unknown) {
-      let message = 'Failed to delete tasks';
-      if (err && typeof err === 'object' && 'data' in err) {
-        const data = (err as { data?: { message?: string } }).data;
-        if (data?.message && typeof data.message === 'string') {
-          message = data.message;
-        }
-      }
-      toast.error(message);
+      handleBulkOutcome(res.deletedCount, res.failedTasks || [], 'tasks', retryTarget);
+    } catch (err) {
+      const msg = extractBulkErrorMessage(err, 'Failed to delete selected tasks');
+      toast.error(msg);
+      setFailedState({
+        message: msg,
+        failedTasks: [],
+        retryFn: retryTarget,
+      });
     }
   };
 
   return (
     <>
-      <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 animate-in slide-in-from-bottom-6 duration-200">
-        <div className="bg-zinc-900/95 border border-zinc-800 rounded-xl shadow-2xl backdrop-blur-md px-3 py-2 flex items-center gap-3 text-xs text-zinc-200">
-          {/* Count Badge & Select All */}
-          <div className="flex items-center gap-2 pr-3 border-r border-zinc-800">
-            <span className="flex items-center justify-center bg-zinc-100 text-zinc-950 text-[11px] font-bold h-5 px-1.5 rounded-sm">
-              {selectedCount}
-            </span>
-            <span className="font-medium text-zinc-300">
-              {selectedCount === 1 ? 'task selected' : 'tasks selected'}
-            </span>
-
-            {onSelectAll && totalCount > selectedCount && (
-              <button
-                type="button"
-                onClick={onSelectAll}
-                className="text-[11px] text-indigo-400 hover:text-indigo-300 font-medium ml-1 transition-colors cursor-pointer"
-              >
-                Select all {totalCount}
-              </button>
+      <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 max-w-[95vw]">
+        {failedState && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-2.5 rounded-md border border-rose-800/70 bg-zinc-950/95 px-3 py-2 text-xs text-rose-200 shadow-xl backdrop-blur-md"
+          >
+            <AlertTriangle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
+            <span className="font-medium">{failedState.message}</span>
+            {failedState.failedTasks[0]?.reason && (
+              <span className="text-[11px] text-rose-300/80">
+                ({failedState.failedTasks[0].reason})
+              </span>
             )}
+            {failedState.retryFn && selectedCount > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isBusy}
+                onClick={() => void failedState.retryFn?.()}
+                className="h-6 px-2 gap-1 text-[11px] border-rose-700/70 bg-rose-950/50 text-rose-100 hover:bg-rose-900/70"
+              >
+                <RefreshCw className={`h-3 w-3 ${isBusy ? 'animate-spin' : ''}`} />
+                <span>Retry</span>
+              </Button>
+            )}
+            <button
+              type="button"
+              onClick={() => setFailedState(null)}
+              className="p-0.5 text-zinc-400 hover:text-zinc-200 cursor-pointer"
+              title="Dismiss error"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
+        )}
 
-          {/* Action Buttons */}
-          <div className="flex items-center gap-1.5">
-            {/* Update Status Dropdown */}
-            {canManage && (
+        {selectedCount > 0 && (
+          <div className="bg-zinc-900/95 border border-zinc-800 rounded-md shadow-2xl backdrop-blur-md px-3 py-2 flex flex-wrap items-center gap-2 text-xs text-zinc-200">
+            <div className="flex items-center gap-2 pr-2 border-r border-zinc-800">
+              <span className="flex items-center justify-center bg-zinc-100 text-zinc-950 text-[11px] font-bold h-5 px-1.5 rounded-sm">
+                {selectedCount}
+              </span>
+              <span className="font-medium text-zinc-300">
+                {selectedCount === 1 ? 'task selected' : 'tasks selected'}
+              </span>
+
+              {onSelectAll && totalCount > selectedCount && (
+                <button
+                  type="button"
+                  onClick={onSelectAll}
+                  className="text-[11px] text-indigo-400 hover:text-indigo-300 font-medium ml-1 transition-colors cursor-pointer"
+                >
+                  Select all {totalCount}
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant="ghost"
                     size="sm"
-                    disabled={isUpdatingStatus}
+                    disabled={isBusy}
                     className="h-8 px-2.5 gap-1.5 text-xs text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer"
                   >
                     {isUpdatingStatus ? (
@@ -231,16 +368,87 @@ export const BulkActionsBar: React.FC<BulkActionsBarProps> = ({
                   </div>
                 </DropdownMenuContent>
               </DropdownMenu>
-            )}
 
-            {/* Assign Member Dropdown */}
-            {canManage && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant="ghost"
                     size="sm"
-                    disabled={isAssigning}
+                    disabled={isBusy}
+                    className="h-8 px-2.5 gap-1.5 text-xs text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer"
+                  >
+                    <Flag className="h-3.5 w-3.5 text-zinc-400" />
+                    <span>Priority</span>
+                    <ChevronDown className="h-3 w-3 opacity-60" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="center"
+                  className="w-40 bg-zinc-900 border-zinc-800 text-zinc-200 p-1 rounded-md shadow-xl"
+                >
+                  <DropdownMenuLabel className="text-[10px] uppercase font-bold text-zinc-500 tracking-wider px-2 py-1">
+                    Set Priority
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator className="bg-zinc-800" />
+                  {PRIORITY_OPTIONS.map((opt) => (
+                    <DropdownMenuItem
+                      key={opt.value}
+                      onClick={() => handlePrioritySelect(opt.value)}
+                      className="px-2 py-1.5 rounded text-xs text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 cursor-pointer"
+                    >
+                      {opt.label}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              {availableSprints.length > 0 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={isBusy}
+                      className="h-8 px-2.5 gap-1.5 text-xs text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer"
+                    >
+                      <Layers className="h-3.5 w-3.5 text-zinc-400" />
+                      <span>Sprint</span>
+                      <ChevronDown className="h-3 w-3 opacity-60" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="center"
+                    className="w-52 bg-zinc-900 border-zinc-800 text-zinc-200 p-1 rounded-md shadow-xl"
+                  >
+                    <DropdownMenuLabel className="text-[10px] uppercase font-bold text-zinc-500 tracking-wider px-2 py-1">
+                      Move to Sprint
+                    </DropdownMenuLabel>
+                    <DropdownMenuSeparator className="bg-zinc-800" />
+                    <DropdownMenuItem
+                      onClick={() => handleSprintSelect('none')}
+                      className="px-2 py-1.5 rounded text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 cursor-pointer"
+                    >
+                      Backlog (No Sprint)
+                    </DropdownMenuItem>
+                    {availableSprints.map((sp) => (
+                      <DropdownMenuItem
+                        key={sp.id}
+                        onClick={() => handleSprintSelect(sp.id)}
+                        className="px-2 py-1.5 rounded text-xs text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 cursor-pointer truncate"
+                      >
+                        {sp.name}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={isBusy}
                     className="h-8 px-2.5 gap-1.5 text-xs text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer"
                   >
                     {isAssigning ? (
@@ -259,6 +467,14 @@ export const BulkActionsBar: React.FC<BulkActionsBarProps> = ({
                   <DropdownMenuLabel className="text-[10px] uppercase font-bold text-zinc-500 tracking-wider px-2 py-1">
                     Assign To Member
                   </DropdownMenuLabel>
+                  <DropdownMenuSeparator className="bg-zinc-800" />
+                  <DropdownMenuItem
+                    onClick={() => handleAssignSelect(null)}
+                    className="flex items-center gap-2 px-2 py-1.5 rounded text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 cursor-pointer"
+                  >
+                    <UserMinus className="h-3.5 w-3.5" />
+                    <span>Unassign all</span>
+                  </DropdownMenuItem>
                   <DropdownMenuSeparator className="bg-zinc-800" />
                   <div className="max-h-56 overflow-y-auto py-1 space-y-0.5">
                     {availableMembers.map((member) => {
@@ -292,37 +508,35 @@ export const BulkActionsBar: React.FC<BulkActionsBarProps> = ({
                   </div>
                 </DropdownMenuContent>
               </DropdownMenu>
-            )}
 
-            {/* Bulk Delete Button */}
-            {canManage && (
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={() => setShowDeleteConfirm(true)}
-                disabled={isDeleting}
+                disabled={isBusy}
                 className="h-8 px-2.5 gap-1.5 text-xs text-rose-400 hover:text-rose-300 hover:bg-rose-950/30 cursor-pointer"
                 title="Delete selected tasks"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>Delete</span>
               </Button>
-            )}
 
-            {/* Deselect / Close Button */}
-            <button
-              type="button"
-              onClick={onClearSelection}
-              className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 cursor-pointer transition-colors ml-1"
-              title="Clear selection"
-            >
-              <X className="h-4 w-4" />
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFailedState(null);
+                  onClearSelection();
+                }}
+                className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 cursor-pointer transition-colors ml-1"
+                title="Clear selection"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
-      {/* Delete Confirmation Modal */}
       <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
         <DialogContent className="sm:max-w-md bg-zinc-950 border-zinc-800 text-zinc-200">
           <DialogHeader>
@@ -366,4 +580,3 @@ export const BulkActionsBar: React.FC<BulkActionsBarProps> = ({
     </>
   );
 };
-

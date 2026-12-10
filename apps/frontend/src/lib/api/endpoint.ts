@@ -121,6 +121,7 @@ export const ENDPOINTS = {
     bulkCreate: '/tasks/bulk-create',
     bulkImport: '/tasks/bulk-import',
     bulkStatus: '/tasks/bulk-status-update',
+    bulkUpdate: '/tasks/bulk-update',
     bulkAssign: '/tasks/bulk-assign',
     bulkDelete: '/tasks/bulk-delete',
     today: '/tasks/today',

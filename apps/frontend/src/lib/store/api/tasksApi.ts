@@ -192,7 +192,15 @@ export const tasksApi = apiSlice.injectEndpoints({
       },
     }),
 
-    createTask: builder.mutation<Task, Partial<Task>>({
+    createTask: builder.mutation<
+      Task,
+      Partial<Task> & {
+        type?: TaskType;
+        assigneeIds?: string[];
+        reporterIds?: string[];
+        parentTaskId?: string | null;
+      }
+    >({
       query: (task) => ({
         url: ENDPOINTS.tasks.create,
         method: 'POST',
@@ -628,6 +636,28 @@ export const tasksApi = apiSlice.injectEndpoints({
       invalidatesTags: [{ type: 'Task', id: 'LIST' }],
     }),
 
+    bulkUpdateTasksFields: builder.mutation<
+      { updatedCount: number; updatedTasks: Task[]; failedTasks: Array<{ id: string; reason: string }> },
+      {
+        taskIds?: string[];
+        projectId?: string;
+        workspaceId?: string;
+        all?: boolean;
+        excludedIds?: string[];
+        priority?: string;
+        sprintId?: string;
+        clearSprint?: boolean;
+        statusId?: string;
+      }
+    >({
+      query: (body) => ({
+        url: ENDPOINTS.tasks.bulkUpdate,
+        method: 'POST',
+        body,
+      }),
+      invalidatesTags: [{ type: 'Task', id: 'LIST' }],
+    }),
+
     bulkAssignTasks: builder.mutation<
       { assignedCount: number; updatedTasks: Task[]; failedTasks: Array<{ id: string; reason: string }> },
       { taskIds?: string[]; assigneeIds?: string[]; projectId?: string; all?: boolean; excludedIds?: string[] }
@@ -703,6 +733,7 @@ export const {
   useDeleteTaskDependencyMutation,
   useBulkCreateTasksMutation,
   useBulkUpdateTasksStatusMutation,
+  useBulkUpdateTasksFieldsMutation,
   useBulkAssignTasksMutation,
   useBulkDeleteTasksMutation,
   useGetTodaysTasksQuery,

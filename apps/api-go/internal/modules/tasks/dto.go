@@ -160,6 +160,19 @@ type BulkAssignTasksRequest struct {
 	SprintID       *string  `json:"sprintId" validate:"omitempty,uuid"`
 }
 
+// BulkUpdateTasksFieldsRequest represents POST /api/tasks/bulk-update.
+type BulkUpdateTasksFieldsRequest struct {
+	TaskIDs     []string `json:"taskIds" validate:"omitempty,dive,uuid"`
+	ProjectID   *string  `json:"projectId" validate:"omitempty,uuid"`
+	WorkspaceID *string  `json:"workspaceId" validate:"omitempty,uuid"`
+	All         bool     `json:"all"`
+	ExcludedIDs []string `json:"excludedIds" validate:"omitempty,dive,uuid"`
+	Priority    *string  `json:"priority" validate:"omitempty,oneof=LOWEST LOW MEDIUM HIGH HIGHEST"`
+	SprintID    *string  `json:"sprintId" validate:"omitempty,uuid"`
+	ClearSprint bool     `json:"clearSprint"`
+	StatusID    *string  `json:"statusId" validate:"omitempty,uuid"`
+}
+
 // CreateShareLinkRequest represents POST /api/task-shares.
 type CreateShareLinkRequest struct {
 	TaskID        string `json:"taskId" validate:"required,min=1"`

@@ -33,6 +33,8 @@ import {
   useGetTodaysTasksQuery,
 } from '@/lib/store/api/tasksApi';
 import { useGetWorkspaceMembersQuery } from '@/lib/store/api/workspacesApi';
+import { useGetSprintsQuery } from '@/lib/store/api/sprintsApi';
+import { QueryErrorState } from '@/components/ui/QueryErrorState';
 import {
   KanbanBoard,
   CreateTaskModal,
@@ -109,14 +111,29 @@ export default function ProjectTasksPage() {
     data: project,
     isLoading: isProjectLoading,
     isError: isProjectError,
+    error: projectError,
+    refetch: refetchProject,
+    isFetching: isFetchingProject,
   } = useGetProjectBySlugQuery(projectSlug || '', {
     skip: !projectSlug,
   });
   const { canEdit } = useProjectRbac(project?.id, project);
 
   // Fetch Tasks for Project
-  const { data: tasks = [], isLoading: isTasksLoading } = useGetTasksQuery(
+  const {
+    data: tasks = [],
+    isLoading: isTasksLoading,
+    isError: isTasksError,
+    error: tasksError,
+    refetch: refetchTasks,
+    isFetching: isFetchingTasks,
+  } = useGetTasksQuery(
     project?.id ? { projectId: project.id } : undefined,
+    { skip: !project?.id }
+  );
+
+  const { data: projectSprints = [] } = useGetSprintsQuery(
+    { projectId: project?.id },
     { skip: !project?.id }
   );
 
@@ -361,9 +378,25 @@ export default function ProjectTasksPage() {
 
   if (isProjectError || !project) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-[#09090b] text-xs text-zinc-500">
-        Project not found.
-      </div>
+      <QueryErrorState
+        error={projectError}
+        title="Unable to Load Project"
+        onRetry={() => void refetchProject()}
+        isRetrying={isFetchingProject}
+        backHref={`/${workspaceSlug}`}
+        backLabel="Back to Workspace"
+      />
+    );
+  }
+
+  if (isTasksError) {
+    return (
+      <QueryErrorState
+        error={tasksError}
+        title="Unable to Load Tasks"
+        onRetry={() => void refetchTasks()}
+        isRetrying={isFetchingTasks}
+      />
     );
   }
 
@@ -916,7 +949,9 @@ export default function ProjectTasksPage() {
           projectId={project.id}
           availableStatuses={projectStatuses}
           availableMembers={workspaceMembers}
+          availableSprints={projectSprints}
           onSelectAll={handleSelectAllVisible}
+          onUpdateSelection={setSelectedTaskIds}
           onClearSelection={() => setSelectedTaskIds([])}
           canManage={canEdit}
         />
@@ -936,7 +971,9 @@ export default function ProjectTasksPage() {
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
         projectId={project.id}
+        workspaceId={project.workspaceId}
         defaultCategory={createCategory}
+        statuses={projectStatuses}
       />
 
       {/* CSV Task Importer Modal */}

@@ -652,6 +652,26 @@ func (h *Handler) BulkStatusUpdate(w http.ResponseWriter, r *http.Request) {
 	httpx.RespondJSON(w, http.StatusOK, res)
 }
 
+// BulkUpdateFields handles POST /api/tasks/bulk-update.
+func (h *Handler) BulkUpdateFields(w http.ResponseWriter, r *http.Request) {
+	userID, isSuperAdmin, err := extractAuth(r)
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
+	var req BulkUpdateTasksFieldsRequest
+	if bErr := httpx.BindJSON(r, &req); bErr != nil {
+		httpx.RespondError(w, r, bErr)
+		return
+	}
+	res, err := h.service.BulkUpdateTasksFields(r.Context(), req, userID, isSuperAdmin)
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
+	httpx.RespondJSON(w, http.StatusOK, res)
+}
+
 // BulkAssign handles POST /api/tasks/bulk-assign.
 func (h *Handler) BulkAssign(w http.ResponseWriter, r *http.Request) {
 	userID, isSuperAdmin, err := extractAuth(r)

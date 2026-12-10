@@ -320,6 +320,7 @@ export default function ScopedSprintsPage() {
         isOpen={isCreateTaskOpen}
         onClose={() => setIsCreateTaskOpen(false)}
         projectId={project.id}
+        workspaceId={project.workspaceId}
         defaultCategory="TODO"
       />
     </div>

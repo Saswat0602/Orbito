@@ -284,6 +284,102 @@ func (s *service) BulkUpdateTasksStatus(ctx context.Context, req BulkUpdateTasks
 	}, nil
 }
 
+func (s *service) BulkUpdateTasksFields(ctx context.Context, req BulkUpdateTasksFieldsRequest, userID uuid.UUID, isSuperAdmin bool) (*BulkUpdateStatusResponse, error) {
+	if len(req.TaskIDs) == 0 && !req.All {
+		return nil, apperror.BadRequest(`No task IDs provided and "all" flag not set`)
+	}
+	if req.Priority == nil && req.SprintID == nil && !req.ClearSprint && req.StatusID == nil {
+		return nil, apperror.BadRequest("At least one field (priority, sprintId, clearSprint, or statusId) must be specified")
+	}
+
+	explicitIDs, err := parseUUIDSlice(req.TaskIDs)
+	if err != nil {
+		return nil, err
+	}
+	excludedIDs, err := parseUUIDSlice(req.ExcludedIDs)
+	if err != nil {
+		return nil, err
+	}
+	projID, err := parseOptUUID(req.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	wsID, err := parseOptUUID(req.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	targetStatusID, err := parseOptUUID(req.StatusID)
+	if err != nil {
+		return nil, err
+	}
+	targetSprintID, err := parseOptUUID(req.SprintID)
+	if err != nil {
+		return nil, err
+	}
+
+	targetIDs, err := s.repo.ResolveBulkTaskIDs(
+		ctx, req.All, explicitIDs, excludedIDs, projID, wsID, nil,
+		"", nil, nil, nil, nil, nil,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("resolve bulk update targets: %w", err)
+	}
+
+	updatedIDs := make([]uuid.UUID, 0, len(targetIDs))
+	failed := make([]FailedTaskItem, 0)
+	for _, tid := range targetIDs {
+		taskRow, acc, aErr := s.requireTaskAccess(ctx, tid.String(), userID, isSuperAdmin)
+		if aErr != nil {
+			failed = append(failed, FailedTaskItem{ID: tid.String(), Reason: aErr.Error()})
+			continue
+		}
+		if !acc.canChange {
+			failed = append(failed, FailedTaskItem{ID: tid.String(), Reason: "Insufficient permissions to update this task"})
+			continue
+		}
+
+		params := sqlc.UpdateTaskCoreByIDParams{
+			ID:          tid,
+			ProjectID:   taskRow.ProjectID,
+			UpdatedByID: pgtype.UUID{Bytes: userID, Valid: true},
+		}
+		if req.Priority != nil {
+			params.Priority = sqlc.NullTaskPriority{TaskPriority: sqlc.TaskPriority(*req.Priority), Valid: true}
+		}
+		if req.ClearSprint {
+			params.ClearSprintID = true
+		} else if targetSprintID != nil {
+			params.SprintID = pgtype.UUID{Bytes: *targetSprintID, Valid: true}
+		}
+		if targetStatusID != nil {
+			appliedStatus, sErr := s.repo.FindStatusInWorkflowByIDOrName(ctx, taskRow.ProjectID, targetStatusID)
+			if sErr != nil {
+				failed = append(failed, FailedTaskItem{ID: tid.String(), Reason: "Target status is not valid for this project workflow"})
+				continue
+			}
+			params.StatusID = pgtype.UUID{Bytes: appliedStatus.ID, Valid: true}
+		}
+
+		if uErr := s.repo.UpdateTaskTx(ctx, params, nil, nil, nil); uErr != nil {
+			failed = append(failed, FailedTaskItem{ID: tid.String(), Reason: uErr.Error()})
+			continue
+		}
+		updatedIDs = append(updatedIDs, tid)
+	}
+
+	updatedTasks, _ := s.hydrateTaskListByIDs(ctx, updatedIDs)
+	if s.emitter != nil {
+		for i := range updatedTasks {
+			s.emitter.EmitTaskUpdated(updatedTasks[i].ProjectID, updatedTasks[i].ID, updatedTasks[i])
+		}
+	}
+	return &BulkUpdateStatusResponse{
+		UpdatedCount: len(updatedTasks),
+		UpdatedTasks: updatedTasks,
+		FailedTasks:  failed,
+	}, nil
+}
+
 func (s *service) BulkAssignTasks(ctx context.Context, req BulkAssignTasksRequest, userID uuid.UUID, isSuperAdmin bool) (*BulkAssignResponse, error) {
 	if len(req.TaskIDs) == 0 && !req.All {
 		return nil, apperror.BadRequest(`No task IDs provided and "all" flag not set`)
