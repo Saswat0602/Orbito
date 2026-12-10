@@ -9,7 +9,9 @@ SELECT
     p.workspace_id,
     w.organization_id,
     o.archive AS org_archived,
-    EXISTS(SELECT 1 FROM "users" u WHERE u.id = sqlc.arg(user_id)::uuid) AS user_exists,
+    p.visibility,
+    (u.id IS NOT NULL)::boolean AS user_exists,
+    COALESCE(u.role = 'SUPER_ADMIN' OR o.owner_id = u.id, false)::boolean AS privileged,
     pm.role AS project_role,
     wm.role AS workspace_role,
     om.role AS organization_role
@@ -17,11 +19,13 @@ FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 JOIN "organizations" o ON w.organization_id = o.id
+LEFT JOIN "users" u ON u.id = sqlc.arg(user_id)::uuid AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
 LEFT JOIN "project_members" pm ON pm.project_id = t.project_id AND pm.user_id = sqlc.arg(user_id)::uuid
 LEFT JOIN "workspace_members" wm ON wm.workspace_id = p.workspace_id AND wm.user_id = sqlc.arg(user_id)::uuid
 LEFT JOIN "organization_members" om ON om.organization_id = w.organization_id AND om.user_id = sqlc.arg(user_id)::uuid
-WHERE (sqlc.arg(is_uuid)::boolean = true AND t.id = sqlc.narg(task_uuid)::uuid)
-   OR (sqlc.arg(is_uuid)::boolean = false AND t.slug = sqlc.arg(task_slug)::text)
+WHERE NOT p.archive AND NOT w.archive
+  AND ((sqlc.arg(is_uuid)::boolean = true AND t.id = sqlc.narg(task_uuid)::uuid)
+    OR (sqlc.arg(is_uuid)::boolean = false AND t.slug = sqlc.arg(task_slug)::text))
 LIMIT 1;
 
 -- name: GetCommentBasicByID :one

@@ -208,6 +208,26 @@ func TestRecurrenceMathAndMemberRBAC(t *testing.T) {
 	assert.Contains(t, share.ShareURL, "http://localhost:3001/public/task/")
 }
 
+func TestExplicitProjectViewerCannotWriteTaskContent(t *testing.T) {
+	user, task := uuid.New(), uuid.New()
+	row := &sqlc.GetTaskAccessDetailsRow{
+		ID: task, IsAssignee: true, Visibility: sqlc.ProjectVisibilityINTERNAL,
+		ProjectRole: sqlc.NullRole{Role: sqlc.RoleVIEWER, Valid: true},
+		WsRole:      sqlc.NullRole{Role: sqlc.RoleMANAGER, Valid: true},
+	}
+	svc := NewService(&stubRepo{accessRow: row}, nil, nil, nil, "")
+	ctx := context.Background()
+	capabilities, err := svc.Capabilities(ctx, task.String(), user, false)
+	require.NoError(t, err)
+	require.Equal(t, TaskCapabilities{}, capabilities)
+	_, err = svc.AddComment(ctx, task.String(), "text", user, false)
+	require.ErrorContains(t, err, "read-only")
+	row.ProjectRole.Role = sqlc.RoleMEMBER
+	capabilities, err = svc.Capabilities(ctx, task.String(), user, false)
+	require.NoError(t, err)
+	require.True(t, capabilities.CanCollaborate)
+}
+
 func TestTasksHandler_Validation(t *testing.T) {
 	h := NewHandler(NewService(&stubRepo{}, nil, nil, nil, "http://localhost:3001"))
 	router := Routes(h, func(next http.Handler) http.Handler {

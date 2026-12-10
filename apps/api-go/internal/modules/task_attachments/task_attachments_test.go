@@ -170,6 +170,21 @@ func TestTaskAttachments_UploadPreviewDownloadDelete(t *testing.T) {
 	router.ServeHTTP(rrDelOther, reqDelOther)
 	assert.Equal(t, http.StatusForbidden, rrDelOther.Code)
 
+	memberAccess := repo.access[taskID.String()]
+	viewerAccess := memberAccess
+	viewerAccess.ProjectRole.Role = sqlc.RoleVIEWER
+	repo.access[taskID.String()] = viewerAccess
+	currentUser = userID
+	viewerPreview := httptest.NewRecorder()
+	router.ServeHTTP(viewerPreview, httptest.NewRequest(http.MethodGet, "/"+created.ID+"/preview", nil))
+	require.Equal(t, http.StatusOK, viewerPreview.Code)
+	viewerRemove := httptest.NewRecorder()
+	router.ServeHTTP(viewerRemove, httptest.NewRequest(http.MethodDelete, "/"+created.ID, nil))
+	require.Equal(t, http.StatusForbidden, viewerRemove.Code)
+	_, err = h.service.Upload(context.Background(), taskID.String(), userID, "note.txt", "text/plain", []byte("note"))
+	require.ErrorContains(t, err, "read-only")
+	repo.access[taskID.String()] = memberAccess
+
 	// Creator deletes cleanly (204)
 	currentUser = userID
 	reqDel := httptest.NewRequest(http.MethodDelete, "/"+created.ID, nil)

@@ -41,6 +41,7 @@ func Routes(h *Handler, authMw func(http.Handler) http.Handler) chi.Router {
 	r.Delete("/{id}/recurrence", h.StopRecurrence)
 
 	r.Get("/{id}", h.FindOne)
+	r.Get("/{id}/capabilities", h.GetCapabilities)
 	r.Patch("/{id}", h.Update)
 	r.Delete("/{id}", h.Remove)
 

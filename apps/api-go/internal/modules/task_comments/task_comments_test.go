@@ -150,6 +150,19 @@ func TestTaskComments_SanitizeEditAuthAndRateLimit(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "your own comments")
 
+	readOnly := acc
+	readOnly.ProjectRole.Role = sqlc.RoleVIEWER
+	readOnly.WorkspaceRole = sqlc.NullRole{Role: sqlc.RoleMANAGER, Valid: true}
+	repo.access[taskID.String()] = readOnly
+	_, err = svc.FindOne(ctx, cid, authorID)
+	require.NoError(t, err)
+	_, err = svc.Create(ctx, CreateRequest{Content: "Read-only comment", TaskID: taskID.String()}, authorID)
+	require.ErrorContains(t, err, "read-only")
+	_, err = svc.Update(ctx, cid, UpdateRequest{Content: "Edited"}, authorID)
+	require.ErrorContains(t, err, "read-only")
+	require.ErrorContains(t, svc.Remove(ctx, cid, authorID), "read-only")
+	repo.access[taskID.String()] = acc
+
 	// Author deletes cleanly
 	require.NoError(t, svc.Remove(ctx, cid, authorID))
 

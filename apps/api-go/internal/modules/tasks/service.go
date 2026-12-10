@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/modules/task_ranks"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/platform/storage"
@@ -34,6 +35,7 @@ type Service interface {
 	FindTodaysTasks(ctx context.Context, orgRaw string, page, limit int, userID uuid.UUID, isSuperAdmin bool) (*TodayTasksResponse, error)
 	FindByOrganization(ctx context.Context, orgID uuid.UUID, priority, search string, page, limit int, userID uuid.UUID, isSuperAdmin bool) (*TodayTasksResponse, error)
 	FindOne(ctx context.Context, idOrSlug string, userID uuid.UUID, isSuperAdmin bool) (*TaskResponse, error)
+	Capabilities(ctx context.Context, identifier string, userID uuid.UUID, isSuperAdmin bool) (TaskCapabilities, error)
 	FindByKey(ctx context.Context, key string, userID uuid.UUID, isSuperAdmin bool) (*TaskResponse, error)
 	Update(ctx context.Context, idOrSlug string, req UpdateTaskRequest, userID uuid.UUID, isSuperAdmin bool) (*TaskResponse, error)
 	Remove(ctx context.Context, idOrSlug string, userID uuid.UUID, isSuperAdmin bool) (*TaskResponse, error)
@@ -734,6 +736,9 @@ func (s *service) AddComment(ctx context.Context, idOrSlug string, comment strin
 	taskRow, _, err := s.requireTaskAccess(ctx, idOrSlug, userID, isSuperAdmin)
 	if err != nil {
 		return nil, err
+	}
+	if middleware.RoleRank[taskContentRole(taskRow, userID, isSuperAdmin)] < middleware.RoleRank[middleware.RoleMember] {
+		return nil, apperror.Forbidden("This task is read-only for you")
 	}
 	return s.repo.CreateQuickComment(ctx, taskRow.ID, userID, sanitize.HTML(comment))
 }

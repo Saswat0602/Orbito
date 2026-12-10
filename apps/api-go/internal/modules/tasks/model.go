@@ -59,6 +59,9 @@ func evaluateTaskAccess(row *sqlc.GetTaskAccessDetailsRow, userID uuid.UUID, isS
 	if row.OrgOwnerID == userID && !row.OrgArchived {
 		return effectiveAccess{role: middleware.RoleOwner, isElevated: true, canChange: true}, nil
 	}
+	if row.ProjectRole.Valid && row.ProjectRole.Role == sqlc.RoleVIEWER {
+		return effectiveAccess{role: middleware.RoleViewer}, nil
+	}
 	if row.OrgRole.Valid && (row.OrgRole.Role == sqlc.RoleMANAGER || row.OrgRole.Role == sqlc.RoleOWNER) {
 		return effectiveAccess{role: middleware.Role(row.OrgRole.Role), isElevated: true, canChange: !row.OrgArchived}, nil
 	}
@@ -85,7 +88,7 @@ func evaluateTaskAccess(row *sqlc.GetTaskAccessDetailsRow, userID uuid.UUID, isS
 
 	isCreator := row.CreatedByID.Valid && uuid.UUID(row.CreatedByID.Bytes) == userID
 	isElevated := eff == middleware.RoleManager || eff == middleware.RoleOwner
-	canChange := !row.OrgArchived && (isElevated || isCreator || row.IsAssignee || row.IsReporter)
+	canChange := !row.OrgArchived && eff != middleware.RoleViewer && (isElevated || isCreator || row.IsAssignee || row.IsReporter)
 
 	return effectiveAccess{
 		role:       eff,

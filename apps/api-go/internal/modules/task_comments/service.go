@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/google/uuid"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/shared/apperror"
 	"github.com/orbito/api-go/internal/shared/sanitize"
@@ -71,17 +72,14 @@ func (s *service) checkAccess(ctx context.Context, userID uuid.UUID, taskIdentif
 	if !row.UserExists {
 		return nil, apperror.NotFound("User not found")
 	}
-	if !row.ProjectRole.Valid && !row.WorkspaceRole.Valid && !row.OrganizationRole.Valid {
+	if middleware.RoleRank[commentRole(row)] < middleware.RoleRank[middleware.RoleViewer] {
 		return nil, apperror.Forbidden("You do not have access to this task")
 	}
 	return row, nil
 }
 
-func isAdminRole(role sqlc.NullRole) bool {
-	if !role.Valid {
-		return false
-	}
-	return role.Role == sqlc.RoleOWNER || role.Role == sqlc.RoleMANAGER || role.Role == sqlc.RoleSUPERADMIN
+func commentRole(row *sqlc.CheckCommentAccessTaskAndUserRow) middleware.Role {
+	return middleware.ProjectContentRole(row.Visibility, row.ProjectRole, row.WorkspaceRole, row.OrganizationRole, row.Privileged)
 }
 
 func safeInt32(n int) int32 {
@@ -128,6 +126,9 @@ func (s *service) Create(ctx context.Context, req CreateRequest, userID uuid.UUI
 	}
 	if acc.IsArchived {
 		return nil, apperror.Forbidden("Cannot add comments to an archived task")
+	}
+	if middleware.RoleRank[commentRole(acc)] < middleware.RoleRank[middleware.RoleMember] {
+		return nil, apperror.Forbidden("This task is read-only for you")
 	}
 
 	var parentUUID *uuid.UUID
@@ -428,6 +429,9 @@ func (s *service) Update(ctx context.Context, id uuid.UUID, req UpdateRequest, u
 	if acc.IsArchived {
 		return nil, apperror.Forbidden("Cannot update comments on an archived task")
 	}
+	if middleware.RoleRank[commentRole(acc)] < middleware.RoleRank[middleware.RoleMember] {
+		return nil, apperror.Forbidden("This task is read-only for you")
+	}
 	if existing.AuthorID != userID {
 		return nil, apperror.Forbidden("You can only edit your own comments")
 	}
@@ -459,7 +463,11 @@ func (s *service) Remove(ctx context.Context, id, userID uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	isAdmin := isAdminRole(acc.ProjectRole) || isAdminRole(acc.WorkspaceRole) || isAdminRole(acc.OrganizationRole)
+	role := middleware.RoleRank[commentRole(acc)]
+	if acc.IsArchived || role < middleware.RoleRank[middleware.RoleMember] {
+		return apperror.Forbidden("This task is read-only for you")
+	}
+	isAdmin := role >= middleware.RoleRank[middleware.RoleManager]
 	if existing.AuthorID != userID && !isAdmin {
 		return apperror.Forbidden("You can only delete your own comments")
 	}

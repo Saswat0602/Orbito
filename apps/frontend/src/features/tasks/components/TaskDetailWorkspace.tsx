@@ -36,9 +36,9 @@ import { toast } from 'sonner';
 import type { Task, TaskPriority, TaskType, TaskStatus } from '@orbito/types';
 import { useAppDispatch, useAppSelector } from '@/lib/store/hooks';
 import { setTaskDrawerId } from '@/lib/store/slices/uiSlice';
-import { useAuthRbac } from '@/lib/hooks/useAuthRbac';
 import {
   useGetTaskQuery,
+  useGetTaskCapabilitiesQuery,
   useUpdateTaskMutation,
   useDeleteTaskMutation,
   useGetTaskCommentsQuery,
@@ -151,10 +151,14 @@ export function TaskDetailWorkspace({
   const authProjectSlug = useAppSelector((state) => state.auth.activeProjectSlug);
   const activeWorkspaceId = useAppSelector((state) => state.auth.activeWorkspaceId);
   const currentUser = useAppSelector((state) => state.auth.user);
-  const { isViewer, isManager, isOwner, isSuperAdmin } = useAuthRbac();
-
-  const canEdit = !isViewer;
-  const canDelete = isManager || isOwner || isSuperAdmin;
+  const { currentData: capabilities } = useGetTaskCapabilitiesQuery(taskId, {
+    skip: !taskId,
+    refetchOnMountOrArgChange: true,
+  });
+  const canEdit = capabilities?.canEdit === true;
+  const canDelete = capabilities?.canDelete === true;
+  const canCollaborate = capabilities?.canCollaborate === true;
+  const canModerate = capabilities?.canModerate === true;
 
   // Task Query
   const {
@@ -173,7 +177,7 @@ export function TaskDetailWorkspace({
 
   // Comments & Activities
   const { data: comments = [], isLoading: isCommentsLoading } =
-    useGetTaskCommentsQuery(taskId, { skip: !taskId });
+    useGetTaskCommentsQuery(task?.id ?? '', { skip: !task?.id });
 
   const [bottomTab, setBottomTab] = useState<'comments' | 'activity'>('comments');
 
@@ -507,7 +511,7 @@ export function TaskDetailWorkspace({
 
   const handleCommentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!commentText.trim() || !task) return;
+    if (!canCollaborate || !commentText.trim() || !task) return;
     try {
       await createComment({
         taskId: task.id,
@@ -911,13 +915,13 @@ export function TaskDetailWorkspace({
             <TaskDependencies
               taskId={task.id}
               projectId={task.projectId}
-              canEdit={canEdit}
+              canEdit={canCollaborate}
             />
           </div>
 
           {/* Task Attachments Section */}
           <div className="p-4 rounded-md bg-zinc-950/40 border border-zinc-800">
-            <TaskAttachments taskId={task.id} canEdit={canEdit} />
+            <TaskAttachments taskId={task.id} canEdit={canCollaborate} />
           </div>
 
           {/* Comments & Activity Feed Tabs */}
@@ -1012,7 +1016,7 @@ export function TaskDetailWorkspace({
                               </span>
                             </div>
 
-                            {(isOwnComment || canDelete) && (
+                            {(canModerate || (isOwnComment && canCollaborate)) && (
                               <button
                                 type="button"
                                 onClick={() => setCommentToDelete(c.id)}
@@ -1036,7 +1040,7 @@ export function TaskDetailWorkspace({
                 </div>
 
                 {/* Comment Input Box */}
-                {canEdit && (
+                {canCollaborate && (
                   <form onSubmit={handleCommentSubmit} className="flex gap-2 pt-2">
                     <div className="relative flex-1">
                       <MentionAutocomplete

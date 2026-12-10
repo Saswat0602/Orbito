@@ -120,6 +120,7 @@ export const ENDPOINTS = {
     bulkDelete: '/tasks/bulk-delete',
     today: '/tasks/today',
     byId: (idOrSlug: string) => `/tasks/${idOrSlug}`,
+    capabilities: (idOrSlug: string) => `/tasks/${idOrSlug}/capabilities`,
     share: (taskId: string) => `/tasks/${taskId}/share`,
     recurrence: (taskId: string) => `/tasks/${taskId}/recurrence`,
     completeOccurrence: (taskId: string) => `/tasks/${taskId}/complete-occurrence`,

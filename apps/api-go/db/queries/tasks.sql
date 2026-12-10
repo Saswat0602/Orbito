@@ -87,7 +87,7 @@ INSERT INTO "task_attachments" (
 -- name: GetTaskAccessDetails :one
 SELECT
     t.id, t.project_id, t.created_by_id, t.start_date, t.due_date, t.status_id,
-    p.visibility, p.workspace_id,
+    t.is_archived, p.visibility, p.workspace_id, p.archive AS project_archived, w.archive AS workspace_archived,
     w.organization_id, o.owner_id AS org_owner_id, o.archive AS org_archived,
     om.role AS org_role, wm.role AS ws_role, pm.role AS project_role,
     EXISTS(SELECT 1 FROM "task_assignees" ta WHERE ta.task_id = t.id AND ta.user_id = sqlc.arg(user_id)::uuid) AS is_assignee,

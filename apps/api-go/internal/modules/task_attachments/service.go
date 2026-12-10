@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/platform/storage"
 	"github.com/orbito/api-go/internal/shared/apperror"
@@ -72,17 +73,14 @@ func (s *service) checkAccess(ctx context.Context, userID uuid.UUID, taskIdentif
 	if !acc.UserExists {
 		return nil, apperror.NotFound("User not found")
 	}
-	if !acc.ProjectRole.Valid && !acc.WorkspaceRole.Valid && !acc.OrganizationRole.Valid {
+	if middleware.RoleRank[attachmentRole(acc)] < middleware.RoleRank[middleware.RoleViewer] {
 		return nil, apperror.Forbidden("You do not have access to this task")
 	}
 	return acc, nil
 }
 
-func isAdminRole(role sqlc.NullRole) bool {
-	if !role.Valid {
-		return false
-	}
-	return role.Role == sqlc.RoleOWNER || role.Role == sqlc.RoleMANAGER || role.Role == sqlc.RoleSUPERADMIN
+func attachmentRole(acc *sqlc.CheckAttachmentAccessTaskAndUserRow) middleware.Role {
+	return middleware.ProjectContentRole(acc.Visibility, acc.ProjectRole, acc.WorkspaceRole, acc.OrganizationRole, acc.Privileged)
 }
 
 func safeInt32(n int64) int32 {
@@ -120,6 +118,9 @@ func (s *service) Upload(ctx context.Context, taskIdentifier string, userID uuid
 	acc, err := s.checkAccess(ctx, userID, taskIdentifier)
 	if err != nil {
 		return nil, err
+	}
+	if acc.IsArchived || middleware.RoleRank[attachmentRole(acc)] < middleware.RoleRank[middleware.RoleMember] {
+		return nil, apperror.Forbidden("This task is read-only for you")
 	}
 
 	folder := fmt.Sprintf("tasks/%s", acc.TaskID.String())
@@ -278,7 +279,11 @@ func (s *service) Remove(ctx context.Context, id, userID uuid.UUID) (*Attachment
 	if err != nil {
 		return nil, err
 	}
-	isAdmin := isAdminRole(acc.ProjectRole) || isAdminRole(acc.WorkspaceRole) || isAdminRole(acc.OrganizationRole)
+	role := middleware.RoleRank[attachmentRole(acc)]
+	if acc.IsArchived || role < middleware.RoleRank[middleware.RoleMember] {
+		return nil, apperror.Forbidden("This task is read-only for you")
+	}
+	isAdmin := role >= middleware.RoleRank[middleware.RoleManager]
 	isOwner := detail.CreatedByID.Valid && uuid.UUID(detail.CreatedByID.Bytes) == userID
 	if !isOwner && !isAdmin {
 		return nil, apperror.Forbidden("You do not have permission to delete this attachment")

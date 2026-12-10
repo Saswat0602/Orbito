@@ -113,6 +113,16 @@ export const tasksApi = apiSlice.injectEndpoints({
       providesTags: [{ type: 'Task', id: 'LIST' }],
     }),
 
+    getTaskCapabilities: builder.query<{
+      canEdit: boolean;
+      canDelete: boolean;
+      canCollaborate: boolean;
+      canModerate: boolean;
+    }, string>({
+      query: (id) => ENDPOINTS.tasks.capabilities(id),
+      providesTags: (_result, _err, id) => [{ type: 'Task', id }],
+    }),
+
     getTask: builder.query<Task, string>({
       query: (id) => ENDPOINTS.tasks.byId(id),
       providesTags: (_result, _err, id) => [{ type: 'Task', id }],
@@ -642,6 +652,7 @@ export const {
   useGetTasksQuery,
   useGetGroupedTasksQuery,
   useGetTaskQuery,
+  useGetTaskCapabilitiesQuery,
   useCreateTaskMutation,
   useUpdateTaskMutation,
   useReorderTaskMutation,

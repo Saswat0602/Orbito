@@ -23,7 +23,9 @@ SELECT
     p.workspace_id,
     w.organization_id,
     o.archive AS org_archived,
-    EXISTS(SELECT 1 FROM "users" u WHERE u.id = $1::uuid) AS user_exists,
+    p.visibility,
+    (u.id IS NOT NULL)::boolean AS user_exists,
+    COALESCE(u.role = 'SUPER_ADMIN' OR o.owner_id = u.id, false)::boolean AS privileged,
     pm.role AS project_role,
     wm.role AS workspace_role,
     om.role AS organization_role
@@ -31,11 +33,13 @@ FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 JOIN "organizations" o ON w.organization_id = o.id
+LEFT JOIN "users" u ON u.id = $1::uuid AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
 LEFT JOIN "project_members" pm ON pm.project_id = t.project_id AND pm.user_id = $1::uuid
 LEFT JOIN "workspace_members" wm ON wm.workspace_id = p.workspace_id AND wm.user_id = $1::uuid
 LEFT JOIN "organization_members" om ON om.organization_id = w.organization_id AND om.user_id = $1::uuid
-WHERE ($2::boolean = true AND t.id = $3::uuid)
-   OR ($2::boolean = false AND t.slug = $4::text)
+WHERE NOT p.archive AND NOT w.archive
+  AND (($2::boolean = true AND t.id = $3::uuid)
+    OR ($2::boolean = false AND t.slug = $4::text))
 LIMIT 1
 `
 
@@ -47,19 +51,21 @@ type CheckCommentAccessTaskAndUserParams struct {
 }
 
 type CheckCommentAccessTaskAndUserRow struct {
-	TaskID            uuid.UUID `json:"task_id"`
-	TaskTitle         string    `json:"task_title"`
-	TaskSlug          string    `json:"task_slug"`
-	IsArchived        bool      `json:"is_archived"`
-	AllowEmailReplies bool      `json:"allow_email_replies"`
-	ProjectID         uuid.UUID `json:"project_id"`
-	WorkspaceID       uuid.UUID `json:"workspace_id"`
-	OrganizationID    uuid.UUID `json:"organization_id"`
-	OrgArchived       bool      `json:"org_archived"`
-	UserExists        bool      `json:"user_exists"`
-	ProjectRole       NullRole  `json:"project_role"`
-	WorkspaceRole     NullRole  `json:"workspace_role"`
-	OrganizationRole  NullRole  `json:"organization_role"`
+	TaskID            uuid.UUID         `json:"task_id"`
+	TaskTitle         string            `json:"task_title"`
+	TaskSlug          string            `json:"task_slug"`
+	IsArchived        bool              `json:"is_archived"`
+	AllowEmailReplies bool              `json:"allow_email_replies"`
+	ProjectID         uuid.UUID         `json:"project_id"`
+	WorkspaceID       uuid.UUID         `json:"workspace_id"`
+	OrganizationID    uuid.UUID         `json:"organization_id"`
+	OrgArchived       bool              `json:"org_archived"`
+	Visibility        ProjectVisibility `json:"visibility"`
+	UserExists        bool              `json:"user_exists"`
+	Privileged        bool              `json:"privileged"`
+	ProjectRole       NullRole          `json:"project_role"`
+	WorkspaceRole     NullRole          `json:"workspace_role"`
+	OrganizationRole  NullRole          `json:"organization_role"`
 }
 
 func (q *Queries) CheckCommentAccessTaskAndUser(ctx context.Context, arg CheckCommentAccessTaskAndUserParams) (CheckCommentAccessTaskAndUserRow, error) {
@@ -80,7 +86,9 @@ func (q *Queries) CheckCommentAccessTaskAndUser(ctx context.Context, arg CheckCo
 		&i.WorkspaceID,
 		&i.OrganizationID,
 		&i.OrgArchived,
+		&i.Visibility,
 		&i.UserExists,
+		&i.Privileged,
 		&i.ProjectRole,
 		&i.WorkspaceRole,
 		&i.OrganizationRole,

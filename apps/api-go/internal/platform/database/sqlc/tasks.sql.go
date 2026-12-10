@@ -562,7 +562,7 @@ func (q *Queries) GetRecurringTaskConfigByTaskID(ctx context.Context, taskID uui
 const getTaskAccessDetails = `-- name: GetTaskAccessDetails :one
 SELECT
     t.id, t.project_id, t.created_by_id, t.start_date, t.due_date, t.status_id,
-    p.visibility, p.workspace_id,
+    t.is_archived, p.visibility, p.workspace_id, p.archive AS project_archived, w.archive AS workspace_archived,
     w.organization_id, o.owner_id AS org_owner_id, o.archive AS org_archived,
     om.role AS org_role, wm.role AS ws_role, pm.role AS project_role,
     EXISTS(SELECT 1 FROM "task_assignees" ta WHERE ta.task_id = t.id AND ta.user_id = $1::uuid) AS is_assignee,
@@ -587,22 +587,25 @@ type GetTaskAccessDetailsParams struct {
 }
 
 type GetTaskAccessDetailsRow struct {
-	ID             uuid.UUID         `json:"id"`
-	ProjectID      uuid.UUID         `json:"project_id"`
-	CreatedByID    pgtype.UUID       `json:"created_by_id"`
-	StartDate      pgtype.Timestamp  `json:"start_date"`
-	DueDate        pgtype.Timestamp  `json:"due_date"`
-	StatusID       uuid.UUID         `json:"status_id"`
-	Visibility     ProjectVisibility `json:"visibility"`
-	WorkspaceID    uuid.UUID         `json:"workspace_id"`
-	OrganizationID uuid.UUID         `json:"organization_id"`
-	OrgOwnerID     uuid.UUID         `json:"org_owner_id"`
-	OrgArchived    bool              `json:"org_archived"`
-	OrgRole        NullRole          `json:"org_role"`
-	WsRole         NullRole          `json:"ws_role"`
-	ProjectRole    NullRole          `json:"project_role"`
-	IsAssignee     bool              `json:"is_assignee"`
-	IsReporter     bool              `json:"is_reporter"`
+	ID                uuid.UUID         `json:"id"`
+	ProjectID         uuid.UUID         `json:"project_id"`
+	CreatedByID       pgtype.UUID       `json:"created_by_id"`
+	StartDate         pgtype.Timestamp  `json:"start_date"`
+	DueDate           pgtype.Timestamp  `json:"due_date"`
+	StatusID          uuid.UUID         `json:"status_id"`
+	IsArchived        bool              `json:"is_archived"`
+	Visibility        ProjectVisibility `json:"visibility"`
+	WorkspaceID       uuid.UUID         `json:"workspace_id"`
+	ProjectArchived   bool              `json:"project_archived"`
+	WorkspaceArchived bool              `json:"workspace_archived"`
+	OrganizationID    uuid.UUID         `json:"organization_id"`
+	OrgOwnerID        uuid.UUID         `json:"org_owner_id"`
+	OrgArchived       bool              `json:"org_archived"`
+	OrgRole           NullRole          `json:"org_role"`
+	WsRole            NullRole          `json:"ws_role"`
+	ProjectRole       NullRole          `json:"project_role"`
+	IsAssignee        bool              `json:"is_assignee"`
+	IsReporter        bool              `json:"is_reporter"`
 }
 
 func (q *Queries) GetTaskAccessDetails(ctx context.Context, arg GetTaskAccessDetailsParams) (GetTaskAccessDetailsRow, error) {
@@ -620,8 +623,11 @@ func (q *Queries) GetTaskAccessDetails(ctx context.Context, arg GetTaskAccessDet
 		&i.StartDate,
 		&i.DueDate,
 		&i.StatusID,
+		&i.IsArchived,
 		&i.Visibility,
 		&i.WorkspaceID,
+		&i.ProjectArchived,
+		&i.WorkspaceArchived,
 		&i.OrganizationID,
 		&i.OrgOwnerID,
 		&i.OrgArchived,
