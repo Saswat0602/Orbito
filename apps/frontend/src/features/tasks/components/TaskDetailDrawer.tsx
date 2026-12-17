@@ -26,7 +26,7 @@ export function TaskDetailDrawer() {
       />
 
       {/* Drawer Container */}
-      <div className="relative w-full max-w-4xl bg-zinc-900 border-l border-zinc-800 h-full flex flex-col shadow-2xl z-10 overflow-hidden">
+      <div className="relative w-full max-w-5xl bg-zinc-900 border-l border-zinc-800 h-full flex flex-col shadow-2xl z-10 overflow-hidden">
         <TaskDetailWorkspace
           taskId={taskDrawerId}
           workspaceSlug={activeWorkspaceSlug || undefined}

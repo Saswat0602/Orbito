@@ -73,7 +73,7 @@ export function StartSprintModal({
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
               required
-              className="bg-zinc-950 border-zinc-800 text-xs text-zinc-200"
+              className="bg-zinc-950 border-zinc-800 text-xs text-zinc-200 [color-scheme:dark]"
             />
           </div>
 
@@ -87,7 +87,7 @@ export function StartSprintModal({
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
               required
-              className="bg-zinc-950 border-zinc-800 text-xs text-zinc-200"
+              className="bg-zinc-950 border-zinc-800 text-xs text-zinc-200 [color-scheme:dark]"
             />
           </div>
         </div>

@@ -24,6 +24,7 @@ import {
   useGetTaskRecurrenceQuery,
 } from '@/lib/store/api/tasksApi';
 import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Input } from '@/components/ui/input';
 import {
   Select,
@@ -184,47 +185,45 @@ export function TaskRecurrenceSelector({
   }, [isRecurring, serverRecurrence, initialConfig, recurrenceType, interval]);
 
   return (
-    <div className="relative">
+    <Popover open={isOpen} onOpenChange={setIsOpen}>
       {/* Trigger Button */}
-      <button
-        type="button"
-        disabled={!canEdit}
-        onClick={() => setIsOpen((prev) => !prev)}
-        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs border transition-colors cursor-pointer ${
-          isRecurring || !!serverRecurrence || !!initialConfig
-            ? 'bg-cyan-950/40 border-cyan-800/60 text-cyan-300 hover:bg-cyan-900/40'
-            : 'bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60'
-        }`}
-        title="Configure Task Recurrence"
-      >
-        <Repeat className="w-3.5 h-3.5 text-cyan-400" />
-        <span className="font-medium">{summaryText}</span>
-        <ChevronDown className="w-3 h-3 text-zinc-500 ml-0.5" />
-      </button>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          disabled={!canEdit}
+          className={`flex max-w-full items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+            isRecurring || !!serverRecurrence || !!initialConfig
+              ? 'bg-cyan-950/40 border-cyan-800/60 text-cyan-300 hover:bg-cyan-900/40'
+              : 'bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60'
+          }`}
+          title="Configure Task Recurrence"
+        >
+          <Repeat className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
+          <span className="font-medium truncate">{summaryText}</span>
+          <ChevronDown className="w-3 h-3 shrink-0 text-zinc-500 ml-0.5" />
+        </button>
+      </PopoverTrigger>
 
       {/* Popover Card */}
-      {isOpen && (
-        <>
-          <div
-            className="fixed inset-0 z-40"
+      <PopoverContent
+        align="end"
+        side="top"
+        collisionPadding={12}
+        className="w-[300px] sm:w-80 max-w-[calc(100vw-2rem)] max-h-[80vh] overflow-y-auto border-zinc-800 bg-[#09090b] shadow-2xl p-3.5 space-y-3.5 text-xs text-zinc-300"
+      >
+        <div className="flex items-center justify-between pb-2 border-b border-zinc-800/80">
+          <div className="flex items-center gap-1.5 font-semibold text-zinc-100">
+            <Repeat className="w-3.5 h-3.5 text-cyan-400" />
+            <span>Repeat Task</span>
+          </div>
+          <button
+            type="button"
             onClick={() => setIsOpen(false)}
-            aria-hidden="true"
-          />
-
-          <div className="absolute left-0 top-9 z-50 w-72 sm:w-80 rounded-md border border-zinc-800 bg-[#09090b] shadow-2xl p-3.5 space-y-3.5 text-xs text-zinc-300 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between pb-2 border-b border-zinc-800/80">
-              <div className="flex items-center gap-1.5 font-semibold text-zinc-100">
-                <Repeat className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Repeat Task</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsOpen(false)}
-                className="text-zinc-500 hover:text-zinc-300 p-0.5"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            className="text-zinc-500 hover:text-zinc-300 p-0.5 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
 
             {/* Recurrence Frequency */}
             <div className="space-y-1">
@@ -275,7 +274,7 @@ export function TaskRecurrenceSelector({
             {recurrenceType === RecurrenceType.WEEKLY && (
               <div className="space-y-1.5">
                 <label className="text-[11px] font-medium text-zinc-400">Repeat on</label>
-                <div className="flex items-center justify-between gap-1">
+                <div className="grid grid-cols-7 gap-1">
                   {DAYS_OF_WEEK.map((day) => {
                     const isSelected = daysOfWeek.includes(day.value);
                     return (
@@ -283,7 +282,7 @@ export function TaskRecurrenceSelector({
                         key={day.value}
                         type="button"
                         onClick={() => toggleDay(day.value)}
-                        className={`h-7 w-8 rounded-sm text-[11px] font-medium transition-colors cursor-pointer border ${
+                        className={`h-7 w-full rounded-sm text-[11px] font-medium transition-colors cursor-pointer border ${
                           isSelected
                             ? 'bg-cyan-600 border-cyan-500 text-white'
                             : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
@@ -326,7 +325,7 @@ export function TaskRecurrenceSelector({
                       type="date"
                       value={endDate}
                       onChange={(e) => setEndDate(e.target.value)}
-                      className="h-7 bg-zinc-900 border-zinc-800 text-xs py-0 px-2"
+                      className="h-7 bg-zinc-900 border-zinc-800 text-xs py-0 px-2 [color-scheme:dark]"
                     />
                   )}
                 </div>
@@ -393,9 +392,7 @@ export function TaskRecurrenceSelector({
                 </Button>
               </div>
             </div>
-          </div>
-        </>
-      )}
-    </div>
+      </PopoverContent>
+    </Popover>
   );
 }

@@ -131,8 +131,8 @@ export const TaskTimeTracking = React.memo(function TaskTimeTracking({ taskId, e
 
       {/* Stopwatch Live Timer Bar */}
       {canEdit && (
-        <div className="p-2.5 rounded-md bg-zinc-950/80 border border-zinc-800 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+        <div className="p-2.5 rounded-md bg-zinc-950/80 border border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <span
               className={`h-2.5 w-2.5 rounded-full ${
                 isTimerRunning
@@ -147,7 +147,7 @@ export const TaskTimeTracking = React.memo(function TaskTimeTracking({ taskId, e
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 ml-auto">
             {!isTimerRunning && elapsedSeconds === 0 ? (
               <Button
                 type="button"
@@ -222,16 +222,16 @@ export const TaskTimeTracking = React.memo(function TaskTimeTracking({ taskId, e
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 gap-3 p-3 rounded-md bg-zinc-950/60 border border-zinc-850 text-xs">
-        <div>
-          <span className="text-[10px] uppercase font-mono text-zinc-500">Logged Time</span>
-          <div className="text-sm font-bold text-zinc-100 font-mono mt-0.5">
+        <div className="min-w-0">
+          <span className="text-[10px] uppercase font-mono text-zinc-500 block">Logged Time</span>
+          <div className="text-xs font-bold text-zinc-100 font-mono mt-1 truncate">
             {totalHours}h {totalMins}m
           </div>
         </div>
 
-        <div>
-          <span className="text-[10px] uppercase font-mono text-zinc-500">Estimated</span>
-          <div className="text-sm font-bold text-zinc-400 font-mono mt-0.5">
+        <div className="min-w-0">
+          <span className="text-[10px] uppercase font-mono text-zinc-500 block">Estimated</span>
+          <div className="text-xs font-semibold text-zinc-400 font-mono mt-1 truncate">
             {estimatedHours ? `${estimatedHours}h` : 'No estimate'}
           </div>
         </div>

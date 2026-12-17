@@ -129,10 +129,11 @@ const TASK_PRIORITIES: Array<{
   label: string;
   dotColor: string;
 }> = [
+  { value: 'LOWEST' as TaskPriority, label: 'Lowest', dotColor: 'bg-zinc-400' },
   { value: 'LOW' as TaskPriority, label: 'Low', dotColor: 'bg-blue-400' },
   { value: 'MEDIUM' as TaskPriority, label: 'Medium', dotColor: 'bg-amber-400' },
   { value: 'HIGH' as TaskPriority, label: 'High', dotColor: 'bg-orange-400' },
-  { value: 'URGENT' as TaskPriority, label: 'Urgent', dotColor: 'bg-rose-500' },
+  { value: 'HIGHEST' as TaskPriority, label: 'Highest', dotColor: 'bg-rose-500' },
 ];
 
 const STORY_POINTS_OPTIONS: Array<number | null> = [null, 1, 2, 3, 5, 8, 13, 21];
@@ -753,11 +754,11 @@ export function TaskDetailWorkspace({
       {/* Main Workspace Layout (2-Column Split) */}
       <div
         className={`grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8 ${
-          mode === 'drawer' ? 'p-6 overflow-y-auto flex-1' : ''
+          mode === 'drawer' ? 'p-6 overflow-y-auto overflow-x-hidden flex-1' : ''
         }`}
       >
         {/* Left Column (2/3 Main Canvas) */}
-        <div className="lg:col-span-2 space-y-6">
+        <div className="lg:col-span-2 min-w-0 space-y-6">
           {/* Parent Task Link (if present) */}
           {task.parentTask && (
             <div className="flex items-center gap-2 p-2.5 rounded-md bg-zinc-950/60 border border-zinc-850 text-xs text-zinc-400">
@@ -1156,7 +1157,7 @@ export function TaskDetailWorkspace({
         </div>
 
         {/* Right Column (1/3 Metadata Inspector Panel) */}
-        <div className="lg:col-span-1 space-y-5">
+        <div className="lg:col-span-1 min-w-0 space-y-5">
           <div className="p-4 sm:p-5 rounded-md bg-zinc-950/60 border border-zinc-800 space-y-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400 border-b border-zinc-850 pb-2">
               Task Details
@@ -1319,7 +1320,7 @@ export function TaskDetailWorkspace({
                   disabled={!canEdit}
                   value={task.startDate ? task.startDate.slice(0, 10) : ''}
                   onChange={(e) => handleStartDateChange(e.target.value)}
-                  className="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 rounded px-2.5 py-1 text-xs outline-none focus:border-zinc-700 cursor-pointer disabled:cursor-not-allowed"
+                  className="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 rounded px-2.5 py-1 text-xs outline-none focus:border-zinc-700 cursor-pointer disabled:cursor-not-allowed [color-scheme:dark]"
                 />
               </div>
 
@@ -1343,7 +1344,7 @@ export function TaskDetailWorkspace({
                   disabled={!canEdit}
                   value={task.dueDate ? task.dueDate.slice(0, 10) : ''}
                   onChange={(e) => handleDueDateChange(e.target.value)}
-                  className="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 rounded px-2.5 py-1 text-xs outline-none focus:border-zinc-700 cursor-pointer disabled:cursor-not-allowed"
+                  className="w-full bg-zinc-900 border border-zinc-800 text-zinc-200 rounded px-2.5 py-1 text-xs outline-none focus:border-zinc-700 cursor-pointer disabled:cursor-not-allowed [color-scheme:dark]"
                 />
               </div>
             </div>
