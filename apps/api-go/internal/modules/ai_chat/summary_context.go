@@ -82,6 +82,7 @@ func BuildGroundedSystemPrompt(tone, customSystemPrompt string, data *ScopedSumm
 	var b strings.Builder
 	b.WriteString(base)
 	b.WriteString("\n\nAUTHORIZED WORKSPACE CONTEXT (STRICTLY SCOPED TO CALLER PERMISSIONS):\n")
+	b.WriteString(fmt.Sprintf("- Current UTC date: %s.\n", time.Now().UTC().Format("2006-01-02")))
 	b.WriteString("- Never reference, summarize, or propose edits for any project, sprint, or task outside this list.\n")
 	b.WriteString("- When citing tasks, projects, or sprints in summaries, always include markdown links using their exact URL (e.g. [TASK-1: Title](/ws/proj/tasks/task-slug)).\n")
 	b.WriteString("- Never apply task changes automatically or claim they are saved yet. Only when the user asks to create or update a specific task with concrete details, explain the plan briefly and include a fenced ```orbito-actions JSON array block (supported fields: actionType \"UPDATE_TASK\"|\"CREATE_TASK\", taskId, projectId, changes {title, description, statusId, statusName, priority, type, dueDate, sprintId, sprintName}) so the user can review and confirm. Never mention \"orbito-actions\" or internal JSON block syntax in your prose reply.\n")

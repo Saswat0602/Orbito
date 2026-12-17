@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -87,6 +88,30 @@ func (s *service) getSetting(ctx context.Context, key string) string {
 		return ""
 	}
 	return *val
+}
+
+func (s *service) getIntSetting(ctx context.Context, key string, fallback, minVal, maxVal int) int {
+	raw := strings.TrimSpace(s.getSetting(ctx, key))
+	if raw == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(raw)
+	if err != nil || parsed < minVal || parsed > maxVal {
+		return fallback
+	}
+	return parsed
+}
+
+func (s *service) getFloatSetting(ctx context.Context, key string, fallback, minVal, maxVal float64) float64 {
+	raw := strings.TrimSpace(s.getSetting(ctx, key))
+	if raw == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseFloat(raw, 64)
+	if err != nil || parsed < minVal || parsed > maxVal {
+		return fallback
+	}
+	return parsed
 }
 
 func (s *service) GetPublicConfig(ctx context.Context) (*PublicAIConfigResponse, error) {
@@ -236,6 +261,8 @@ func (s *service) Chat(ctx context.Context, userID uuid.UUID, req ChatRequest) (
 	}
 	tone := s.getSetting(ctx, "ai_tone")
 	customSys := s.getSetting(ctx, "ai_system_prompt")
+	maxTokens := s.getIntSetting(ctx, "ai_max_tokens", 2048, 256, 8192)
+	temperature := s.getFloatSetting(ctx, "ai_temperature", 0.7, 0.0, 2.0)
 	scopedData := s.loadScopedSummary(ctx, userID, req)
 
 	msgs := []ChatMessage{{Role: "system", Content: BuildGroundedSystemPrompt(tone, customSys, scopedData)}}
@@ -250,9 +277,13 @@ func (s *service) Chat(ctx context.Context, userID uuid.UUID, req ChatRequest) (
 	msgs = append(msgs, ChatMessage{Role: "user", Content: userMsg})
 
 	normalized := NormalizeMessages(msgs)
-	reply, callErr := s.callProvider(ctx, dest, provider, apiKey, model, normalized, 1500, 0.7, true)
+	reply, callErr := s.callProvider(ctx, dest, provider, apiKey, model, normalized, maxTokens, temperature, true)
 	if callErr != nil {
 		errMsg := callErr.Error()
+		return &ChatResponse{Message: "", Success: false, Error: &errMsg}, nil
+	}
+	if strings.TrimSpace(reply) == "" {
+		errMsg := "AI provider returned an empty response. Try increasing Max Tokens or switching to a faster model in Administration Settings."
 		return &ChatResponse{Message: "", Success: false, Error: &errMsg}, nil
 	}
 	cleanReply, refs, proposals := s.processReply(req.Message, reply, scopedData)

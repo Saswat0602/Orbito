@@ -283,7 +283,10 @@ export function AiChatDrawer() {
             ...nextMessages,
             {
               role: 'assistant',
-              content: response.message || 'I could not generate a response. Please check AI settings.',
+              content:
+                response.error ||
+                response.message ||
+                'I could not generate a response. Please check AI settings.',
             },
           ]);
         }
