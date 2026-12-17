@@ -117,11 +117,20 @@ export function AiChatDrawer() {
   const {
     isListening,
     transcript,
+    interimTranscript,
     isSupported: isSpeechSupported,
+    error: speechError,
     startListening,
     stopListening,
     resetTranscript,
   } = useSpeechRecognition();
+
+  // Surface speech recognition errors to the user
+  useEffect(() => {
+    if (speechError) {
+      toast.error(speechError);
+    }
+  }, [speechError]);
 
   // Sync transcript to input
   useEffect(() => {
@@ -246,9 +255,13 @@ export function AiChatDrawer() {
       setInputValue('');
 
       try {
+        const cleanHistory = messages
+          .filter((msg) => msg.content.trim().length > 0)
+          .map(({ role, content }) => ({ role, content }));
+
         const response = await sendChatMessage({
           message: text.trim(),
-          history: messages,
+          history: cleanHistory,
           workspaceId: activeWorkspace?.id,
           projectId: activeProject?.id,
           sessionId: currentSessionId,
@@ -275,8 +288,12 @@ export function AiChatDrawer() {
           ]);
         }
       } catch (err: unknown) {
+        const rawMessage = (err as { data?: { message?: string | string[] } })?.data?.message;
+        const formattedMessage = Array.isArray(rawMessage)
+          ? rawMessage.join(', ')
+          : rawMessage;
         const errorMsg =
-          (err as { data?: { message?: string } })?.data?.message ||
+          formattedMessage ||
           'Failed to communicate with AI Copilot. Ensure AI is enabled in Administration Settings.';
         setMessages([
           ...nextMessages,
@@ -628,15 +645,17 @@ export function AiChatDrawer() {
         <div className="p-3 border-t border-zinc-800/80 bg-[#09090b]/90 backdrop-blur-md space-y-2">
           {/* Active Voice Listening Banner */}
           {isListening && (
-            <div className="flex items-center justify-between px-2.5 py-1.5 rounded-md bg-rose-950/40 border border-rose-800/50 text-[11px] text-rose-300 animate-pulse">
-              <div className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-                <span>Listening to voice query... Speak now</span>
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-rose-950/40 border border-rose-800/50 text-[11px] text-rose-300 animate-pulse">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping shrink-0" />
+                <span className="truncate">
+                  {interimTranscript || 'Listening to voice query... Speak now'}
+                </span>
               </div>
               <button
                 type="button"
                 onClick={stopListening}
-                className="text-xs font-semibold text-rose-400 hover:underline"
+                className="text-xs font-semibold text-rose-400 hover:underline shrink-0"
               >
                 Done
               </button>

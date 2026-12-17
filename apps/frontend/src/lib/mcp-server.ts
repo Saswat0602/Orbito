@@ -242,7 +242,8 @@ class MCPServer {
       conv.updatedAt = new Date().toISOString();
       try {
         if (!conv.id.startsWith("chat_")) {
-          await api.put(`/ai-chat/conversations/${conv.id}/messages`, { messages });
+          const cleanMessages = messages.map(({ role, content }) => ({ role, content }));
+          await api.put(`/ai-chat/conversations/${conv.id}/messages`, { messages: cleanMessages });
         }
       } catch (e) {
         console.warn("Failed to sync messages to backend", e);

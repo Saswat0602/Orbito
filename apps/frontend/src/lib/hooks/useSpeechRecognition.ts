@@ -36,6 +36,7 @@ interface IWindowWithSpeech extends Window {
 export interface UseSpeechRecognitionReturn {
   isListening: boolean;
   transcript: string;
+  interimTranscript: string;
   isSupported: boolean;
   error: string | null;
   startListening: () => void;
@@ -43,9 +44,25 @@ export interface UseSpeechRecognitionReturn {
   resetTranscript: () => void;
 }
 
+function formatSpeechError(code: string): string {
+  switch (code) {
+    case 'not-allowed':
+      return 'Microphone permission denied. Please allow microphone access in your browser settings.';
+    case 'audio-capture':
+      return 'No microphone detected. Please connect a microphone and try again.';
+    case 'network':
+      return 'Voice recognition failed due to a network error with the browser speech service.';
+    case 'service-not-allowed':
+      return 'Voice recognition is blocked or unavailable in this browser.';
+    default:
+      return `Voice recognition error: ${code}`;
+  }
+}
+
 export function useSpeechRecognition(): UseSpeechRecognitionReturn {
   const [isListening, setIsListening] = useState<boolean>(false);
   const [transcript, setTranscript] = useState<string>('');
+  const [interimTranscript, setInterimTranscript] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [isSupported, setIsSupported] = useState<boolean>(false);
 
@@ -71,26 +88,35 @@ export function useSpeechRecognition(): UseSpeechRecognitionReturn {
         };
 
         recognition.onresult = (event: SpeechRecognitionEvent) => {
-          let currentTranscript = '';
-          for (let i = 0; i < event.results.length; i++) {
+          let finalChunk = '';
+          let interimChunk = '';
+          for (let i = event.resultIndex; i < event.results.length; i++) {
             const result = event.results[i];
-            if (result && result[0]) {
-              currentTranscript += result[0].transcript;
+            const piece = result?.[0]?.transcript;
+            if (!piece) continue;
+            if (result.isFinal) {
+              finalChunk += piece;
+            } else {
+              interimChunk += piece;
             }
           }
-          setTranscript(currentTranscript);
+          setInterimTranscript(interimChunk.trim());
+          if (finalChunk.trim()) {
+            setTranscript(finalChunk.trim());
+          }
         };
 
         recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
-          console.warn('SpeechRecognition error:', event.error);
-          // Don't treat user abort or no-speech as fatal errors
+          // Don't treat user abort or silence timeout as fatal errors
           if (event.error !== 'no-speech' && event.error !== 'aborted') {
-            setError(`Speech recognition error: ${event.error}`);
+            setError(formatSpeechError(event.error));
           }
+          setInterimTranscript('');
           setIsListening(false);
         };
 
         recognition.onend = () => {
+          setInterimTranscript('');
           setIsListening(false);
         };
 
@@ -123,11 +149,16 @@ export function useSpeechRecognition(): UseSpeechRecognitionReturn {
 
     try {
       setError(null);
+      setInterimTranscript('');
       recognitionRef.current.start();
-      setIsListening(true);
     } catch (err: unknown) {
-      // In some browsers calling start() when already started throws an InvalidStateError
-      console.warn('Speech recognition start failed or already active:', err);
+      const errName = err instanceof DOMException ? err.name : '';
+      if (errName === 'InvalidStateError') {
+        setIsListening(true);
+        return;
+      }
+      setIsListening(false);
+      setError('Could not start voice recognition. Please check microphone permissions.');
     }
   }, [isSupported]);
 
@@ -135,6 +166,7 @@ export function useSpeechRecognition(): UseSpeechRecognitionReturn {
     if (!recognitionRef.current) return;
     try {
       recognitionRef.current.stop();
+      setInterimTranscript('');
       setIsListening(false);
     } catch {
       // ignore
@@ -148,6 +180,7 @@ export function useSpeechRecognition(): UseSpeechRecognitionReturn {
   return {
     isListening,
     transcript,
+    interimTranscript,
     isSupported,
     error,
     startListening,

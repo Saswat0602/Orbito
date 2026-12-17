@@ -216,3 +216,33 @@ func TestApplyChangesEnforcesCallerRBAC(t *testing.T) {
 	assert.Contains(t, mgrRec.Body.String(), `/acme/core/tasks/core-1`)
 }
 
+func TestSelectResponseReferencesDoesNotTriggerOnGenericTaskWord(t *testing.T) {
+	projID := uuid.New()
+	taskID := uuid.New()
+	data := &ScopedSummaryData{
+		Projects: []ScopedProjectInfo{{
+			ID: projID, Name: "Orbito Core", Slug: "orbito-core", TaskPrefix: "ORB",
+			WorkspaceName: "Engineering", WorkspaceSlug: "engineering",
+		}},
+		Tasks: []ScopedTaskInfo{{
+			ID: taskID, Title: "Configure PostgreSQL", Slug: "orb-4", Key: "ORB-4",
+			ProjectID: projID, ProjectName: "Orbito Core", ProjectSlug: "orbito-core",
+			WorkspaceSlug: "engineering", StatusName: "Done", Priority: "HIGH",
+		}},
+	}
+
+	refs := selectResponseReferences(
+		"can you execute a task for me",
+		"Please let me know which project and task details you would like to create or update.",
+		data,
+	)
+	assert.Empty(t, refs, "generic mention of 'task' must not dump all workspace items")
+
+	summaryRefs := selectResponseReferences(
+		"how many tasks and projects do I have?",
+		"You have 1 project and 1 task.",
+		data,
+	)
+	assert.Len(t, summaryRefs, 2)
+}
+

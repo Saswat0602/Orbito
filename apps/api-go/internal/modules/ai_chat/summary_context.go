@@ -84,7 +84,7 @@ func BuildGroundedSystemPrompt(tone, customSystemPrompt string, data *ScopedSumm
 	b.WriteString("\n\nAUTHORIZED WORKSPACE CONTEXT (STRICTLY SCOPED TO CALLER PERMISSIONS):\n")
 	b.WriteString("- Never reference, summarize, or propose edits for any project, sprint, or task outside this list.\n")
 	b.WriteString("- When citing tasks, projects, or sprints in summaries, always include markdown links using their exact URL (e.g. [TASK-1: Title](/ws/proj/tasks/task-slug)).\n")
-	b.WriteString("- Never apply task changes automatically or claim they are saved yet. When the user asks to create or update tasks, explain the plan briefly and emit a fenced ```orbito-actions JSON array block (supported fields: actionType \"UPDATE_TASK\"|\"CREATE_TASK\", taskId, projectId, changes {title, description, statusId, statusName, priority, type, dueDate, sprintId, sprintName}) so the user can review and confirm.\n")
+	b.WriteString("- Never apply task changes automatically or claim they are saved yet. Only when the user asks to create or update a specific task with concrete details, explain the plan briefly and include a fenced ```orbito-actions JSON array block (supported fields: actionType \"UPDATE_TASK\"|\"CREATE_TASK\", taskId, projectId, changes {title, description, statusId, statusName, priority, type, dueDate, sprintId, sprintName}) so the user can review and confirm. Never mention \"orbito-actions\" or internal JSON block syntax in your prose reply.\n")
 
 	if data == nil || len(data.Projects) == 0 {
 		b.WriteString("Accessible projects in current scope: NONE (0 accessible projects/tasks).\n")
@@ -189,13 +189,25 @@ func selectResponseReferences(userPrompt, reply string, data *ScopedSummaryData)
 		}
 	}
 
-	// Include top accessible tasks/projects when the user requests a summary or overview.
-	summaryIntent := strings.Contains(lowerReply, "summar") ||
-		strings.Contains(lowerReply, "status") ||
-		strings.Contains(lowerReply, "overview") ||
-		strings.Contains(lowerReply, "overdue") ||
-		strings.Contains(lowerReply, "sprint") ||
-		strings.Contains(lowerReply, "task")
+	// Include top accessible tasks/projects only when the user explicitly asks for a summary, overview, or list.
+	lowerPrompt := strings.ToLower(userPrompt)
+	summaryIntent := strings.Contains(lowerPrompt, "summar") ||
+		strings.Contains(lowerPrompt, "overview") ||
+		strings.Contains(lowerPrompt, "overdue") ||
+		strings.Contains(lowerPrompt, "backlog") ||
+		strings.Contains(lowerPrompt, "how many task") ||
+		strings.Contains(lowerPrompt, "how many project") ||
+		strings.Contains(lowerPrompt, "how many workspace") ||
+		strings.Contains(lowerPrompt, "list task") ||
+		strings.Contains(lowerPrompt, "list all task") ||
+		strings.Contains(lowerPrompt, "show task") ||
+		strings.Contains(lowerPrompt, "what task") ||
+		strings.Contains(lowerPrompt, "which task") ||
+		strings.Contains(lowerPrompt, "list project") ||
+		strings.Contains(lowerPrompt, "show project") ||
+		strings.Contains(lowerPrompt, "sprint progress") ||
+		strings.Contains(lowerPrompt, "sprint status") ||
+		strings.Contains(lowerPrompt, "project status")
 	if summaryIntent {
 		for _, t := range data.Tasks {
 			addRef(ContextReference{
