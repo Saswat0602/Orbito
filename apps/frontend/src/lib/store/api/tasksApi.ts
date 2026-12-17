@@ -1,5 +1,6 @@
 import { apiSlice } from './apiSlice';
 import type {
+  CreateTaskDto,
   Task,
   TaskQueryParams,
   TaskGroupedResponse,
@@ -194,11 +195,10 @@ export const tasksApi = apiSlice.injectEndpoints({
 
     createTask: builder.mutation<
       Task,
-      Partial<Task> & {
-        type?: TaskType;
-        assigneeIds?: string[];
-        reporterIds?: string[];
-        parentTaskId?: string | null;
+      Omit<CreateTaskDto, 'labels'> & {
+        assigneeId?: string;
+        isRecurring?: boolean;
+        recurrenceConfig?: Partial<TaskRecurrence>;
       }
     >({
       query: (task) => ({

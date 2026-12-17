@@ -151,7 +151,6 @@ export function CreateTaskModal({
       await createTask({
         title: title.trim(),
         description: description.trim() || undefined,
-        taskType,
         type: taskType,
         priority,
         projectId,
@@ -160,7 +159,7 @@ export function CreateTaskModal({
         assigneeIds: assigneeId && assigneeId !== 'unassigned' ? [assigneeId] : undefined,
         dueDate: dueDate ? new Date(dueDate).toISOString() : undefined,
         isRecurring: Boolean(recurrenceConfig),
-        recurringConfig: (recurrenceConfig as TaskRecurrence | null) || undefined,
+        recurrenceConfig: recurrenceConfig || undefined,
       }).unwrap();
 
       toast.success('Task created successfully');
