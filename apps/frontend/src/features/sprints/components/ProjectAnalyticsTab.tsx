@@ -46,9 +46,11 @@ const STATUS_COLORS: Record<string, string> = {
 
 const PRIORITY_COLORS: Record<string, string> = {
   URGENT: '#f43f5e',
+  HIGHEST: '#f43f5e',
   HIGH: '#f59e0b',
   MEDIUM: '#38bdf8',
   LOW: '#71717a',
+  LOWEST: '#52525b',
 };
 
 const TYPE_COLORS: Record<string, string> = {
@@ -56,6 +58,7 @@ const TYPE_COLORS: Record<string, string> = {
   BUG: '#f43f5e',
   STORY: '#10b981',
   EPIC: '#a855f7',
+  SUBTASK: '#f59e0b',
 };
 
 export const ProjectAnalyticsTab: React.FC<ProjectAnalyticsTabProps> = ({
@@ -70,26 +73,36 @@ export const ProjectAnalyticsTab: React.FC<ProjectAnalyticsTabProps> = ({
   );
 
   const kpis: ProjectKPIMetrics | undefined = chartResponse?.['kpi-metrics'];
-  const statusFlow: TaskStatusFlow[] = (chartResponse?.['task-status'] as TaskStatusFlow[]) || [];
-  const priorityDistribution: TaskPriorityCount[] =
-    (chartResponse?.['task-priority'] as TaskPriorityCount[]) || [];
-  const typeDistribution: TaskTypeCount[] =
-    (chartResponse?.['task-type'] as TaskTypeCount[]) || [];
+  const statusFlow: TaskStatusFlow[] = useMemo(
+    () => (Array.isArray(chartResponse?.['task-status']) ? chartResponse['task-status'] : []),
+    [chartResponse]
+  );
+  const priorityDistribution: TaskPriorityCount[] = useMemo(
+    () => (Array.isArray(chartResponse?.['task-priority']) ? chartResponse['task-priority'] : []),
+    [chartResponse]
+  );
+  const typeDistribution: TaskTypeCount[] = useMemo(
+    () => (Array.isArray(chartResponse?.['task-type']) ? chartResponse['task-type'] : []),
+    [chartResponse]
+  );
 
   // Formatted data for Status Donut
   const statusChartData = useMemo(() => {
-    return statusFlow.map((item) => ({
-      name: item.status.name,
-      value: item.count,
-      color: item.status.color || STATUS_COLORS[item.status.category] || '#71717a',
-    }));
+    return statusFlow.map((item) => {
+      const category = item.status?.category || item.category || 'TODO';
+      return {
+        name: item.status?.name || item.statusName || 'Unknown',
+        value: Number(item.count ?? 0),
+        color: item.status?.color || STATUS_COLORS[category] || '#71717a',
+      };
+    });
   }, [statusFlow]);
 
   // Formatted data for Priority Bar
   const priorityChartData = useMemo(() => {
     return priorityDistribution.map((item) => ({
       name: item.priority,
-      count: item._count.priority,
+      count: Number(item._count?.priority ?? item.count ?? 0),
       color: PRIORITY_COLORS[item.priority] || '#71717a',
     }));
   }, [priorityDistribution]);
@@ -98,7 +111,7 @@ export const ProjectAnalyticsTab: React.FC<ProjectAnalyticsTabProps> = ({
   const typeChartData = useMemo(() => {
     return typeDistribution.map((item) => ({
       name: item.type,
-      value: item._count.type,
+      value: Number(item._count?.type ?? item.count ?? 0),
       color: TYPE_COLORS[item.type] || '#71717a',
     }));
   }, [typeDistribution]);

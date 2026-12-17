@@ -325,10 +325,10 @@ export function DualModeEditor({
           <button
             type="button"
             onClick={() => setActiveTab('write')}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded-xs text-[11px] font-medium transition-colors ${
+            className={`flex items-center gap-1 px-2 py-0.5 rounded-xs text-[11px] transition-colors cursor-pointer ${
               activeTab === 'write'
-                ? 'bg-zinc-800 text-zinc-100 shadow-xs'
-                : 'text-zinc-400 hover:text-zinc-200'
+                ? 'bg-zinc-100 text-zinc-950 font-semibold shadow-xs'
+                : 'text-zinc-400 hover:text-zinc-200 font-medium'
             }`}
           >
             <Edit3 className="w-3 h-3" />
@@ -337,10 +337,10 @@ export function DualModeEditor({
           <button
             type="button"
             onClick={() => setActiveTab('preview')}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded-xs text-[11px] font-medium transition-colors ${
+            className={`flex items-center gap-1 px-2 py-0.5 rounded-xs text-[11px] transition-colors cursor-pointer ${
               activeTab === 'preview'
-                ? 'bg-zinc-800 text-zinc-100 shadow-xs'
-                : 'text-zinc-400 hover:text-zinc-200'
+                ? 'bg-zinc-100 text-zinc-950 font-semibold shadow-xs'
+                : 'text-zinc-400 hover:text-zinc-200 font-medium'
             }`}
           >
             <Eye className="w-3 h-3" />

@@ -10,13 +10,15 @@ export interface ProjectKPIMetrics {
 
 export interface TaskStatusFlow {
   statusId: string;
+  statusName?: string;
+  category?: string;
   count: number;
-  status: {
+  status?: {
     id: string;
     name: string;
-    color: string;
+    color?: string;
     category: string;
-    position: number;
+    position?: number;
   };
 }
 
@@ -30,15 +32,17 @@ export interface SprintVelocity {
 
 export interface TaskTypeCount {
   type: string;
-  _count: {
-    type: number;
+  count?: number;
+  _count?: {
+    type?: number;
   };
 }
 
 export interface TaskPriorityCount {
   priority: string;
-  _count: {
-    priority: number;
+  count?: number;
+  _count?: {
+    priority?: number;
   };
 }
 

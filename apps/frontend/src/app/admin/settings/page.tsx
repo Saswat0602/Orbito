@@ -452,10 +452,10 @@ export default function AdminSettingsPage() {
         {/* Unified Tabs Layout */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6 max-w-4xl">
           {/* Flat Horizontal Tabs Bar */}
-          <TabsList className="bg-zinc-900/60 p-1 rounded-lg border border-zinc-800/80 flex flex-wrap h-auto gap-1">
+          <TabsList className="bg-zinc-950 p-1 rounded-md border border-zinc-800 flex flex-wrap h-auto gap-1">
             <TabsTrigger
               value="general"
-              className="data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-100 text-zinc-400 rounded-md text-xs font-medium px-3.5 py-1.5 transition-all flex items-center gap-2 cursor-pointer"
+              className="rounded-sm text-xs px-3.5 py-1.5 flex items-center gap-2"
             >
               <Globe className="h-3.5 w-3.5" />
               <span>General & Access</span>
@@ -463,7 +463,7 @@ export default function AdminSettingsPage() {
 
             <TabsTrigger
               value="sso"
-              className="data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-100 text-zinc-400 rounded-md text-xs font-medium px-3.5 py-1.5 transition-all flex items-center gap-2 cursor-pointer"
+              className="rounded-sm text-xs px-3.5 py-1.5 flex items-center gap-2"
             >
               <KeyRound className="h-3.5 w-3.5" />
               <span>Security & SSO</span>
@@ -471,7 +471,7 @@ export default function AdminSettingsPage() {
 
             <TabsTrigger
               value="ai"
-              className="data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-100 text-zinc-400 rounded-md text-xs font-medium px-3.5 py-1.5 transition-all flex items-center gap-2 cursor-pointer"
+              className="rounded-sm text-xs px-3.5 py-1.5 flex items-center gap-2"
             >
               <Sparkles className="h-3.5 w-3.5" />
               <span>AI Copilot & LLM</span>
@@ -479,7 +479,7 @@ export default function AdminSettingsPage() {
 
             <TabsTrigger
               value="email"
-              className="data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-100 text-zinc-400 rounded-md text-xs font-medium px-3.5 py-1.5 transition-all flex items-center gap-2 cursor-pointer"
+              className="rounded-sm text-xs px-3.5 py-1.5 flex items-center gap-2"
             >
               <Mail className="h-3.5 w-3.5" />
               <span>Mail & SMTP</span>
@@ -487,7 +487,7 @@ export default function AdminSettingsPage() {
 
             <TabsTrigger
               value="storage"
-              className="data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-100 text-zinc-400 rounded-md text-xs font-medium px-3.5 py-1.5 transition-all flex items-center gap-2 cursor-pointer"
+              className="rounded-sm text-xs px-3.5 py-1.5 flex items-center gap-2"
             >
               <HardDrive className="h-3.5 w-3.5" />
               <span>Storage & Assets</span>

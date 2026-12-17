@@ -112,14 +112,14 @@ export function AutomationsTab({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="inline-flex rounded-sm border border-zinc-800 bg-zinc-950 p-0.5">
+          <div className="inline-flex rounded-md border border-zinc-800 bg-zinc-950 p-1 gap-1">
             <button
               type="button"
               onClick={() => setActiveView('rules')}
               className={`px-2.5 py-1 text-xs rounded-sm transition-colors cursor-pointer ${
                 activeView === 'rules'
-                  ? 'bg-zinc-800 text-zinc-100 font-medium'
-                  : 'text-zinc-400 hover:text-zinc-200'
+                  ? 'bg-zinc-100 text-zinc-950 font-semibold shadow-xs'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/70'
               }`}
             >
               Rules
@@ -129,8 +129,8 @@ export function AutomationsTab({
               onClick={() => setActiveView('history')}
               className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-sm transition-colors cursor-pointer ${
                 activeView === 'history'
-                  ? 'bg-zinc-800 text-zinc-100 font-medium'
-                  : 'text-zinc-400 hover:text-zinc-200'
+                  ? 'bg-zinc-100 text-zinc-950 font-semibold shadow-xs'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/70'
               }`}
             >
               <History className="h-3 w-3" />

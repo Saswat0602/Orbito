@@ -45,6 +45,39 @@ func (q *Queries) CheckProjectSlugExists(ctx context.Context, arg CheckProjectSl
 	return count, err
 }
 
+const countProjectActiveSprints = `-- name: CountProjectActiveSprints :one
+SELECT count(*) FROM sprints
+WHERE project_id = $1 AND status = 'ACTIVE' AND archive = false
+`
+
+func (q *Queries) CountProjectActiveSprints(ctx context.Context, projectID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countProjectActiveSprints, projectID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countProjectBugStats = `-- name: CountProjectBugStats :one
+SELECT
+    count(*) AS total_bugs,
+    COALESCE(SUM(CASE WHEN ts.category = 'DONE' THEN 1 ELSE 0 END), 0)::bigint AS resolved_bugs
+FROM tasks t
+JOIN task_statuses ts ON t.status_id = ts.id
+WHERE t.project_id = $1 AND t.is_archived = false AND t.type = 'BUG'
+`
+
+type CountProjectBugStatsRow struct {
+	TotalBugs    int64 `json:"total_bugs"`
+	ResolvedBugs int64 `json:"resolved_bugs"`
+}
+
+func (q *Queries) CountProjectBugStats(ctx context.Context, projectID uuid.UUID) (CountProjectBugStatsRow, error) {
+	row := q.db.QueryRow(ctx, countProjectBugStats, projectID)
+	var i CountProjectBugStatsRow
+	err := row.Scan(&i.TotalBugs, &i.ResolvedBugs)
+	return i, err
+}
+
 const countProjectCompletedTasks = `-- name: CountProjectCompletedTasks :one
 SELECT count(*) FROM tasks t
 JOIN task_statuses ts ON t.status_id = ts.id
@@ -1082,18 +1115,21 @@ func (q *Queries) ProjectTaskPriorityStats(ctx context.Context, projectID uuid.U
 }
 
 const projectTaskStatusStats = `-- name: ProjectTaskStatusStats :many
-SELECT ts.id AS status_id, ts.name AS status_name, ts.category, count(t.id) AS task_count
+SELECT ts.id AS status_id, ts.name AS status_name, ts.color, ts.category, ts.position, count(t.id) AS task_count
 FROM task_statuses ts
 LEFT JOIN tasks t ON t.status_id = ts.id AND t.project_id = $1 AND t.is_archived = false
 WHERE ts.workflow_id = (SELECT workflow_id FROM projects WHERE id = $1)
-GROUP BY ts.id, ts.name, ts.category, ts.position
+  AND ts.deleted_at IS NULL
+GROUP BY ts.id, ts.name, ts.color, ts.category, ts.position
 ORDER BY ts.position ASC
 `
 
 type ProjectTaskStatusStatsRow struct {
 	StatusID   uuid.UUID      `json:"status_id"`
 	StatusName string         `json:"status_name"`
+	Color      string         `json:"color"`
 	Category   StatusCategory `json:"category"`
+	Position   int32          `json:"position"`
 	TaskCount  int64          `json:"task_count"`
 }
 
@@ -1109,9 +1145,43 @@ func (q *Queries) ProjectTaskStatusStats(ctx context.Context, projectID uuid.UUI
 		if err := rows.Scan(
 			&i.StatusID,
 			&i.StatusName,
+			&i.Color,
 			&i.Category,
+			&i.Position,
 			&i.TaskCount,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const projectTaskTypeStats = `-- name: ProjectTaskTypeStats :many
+SELECT t.type, count(t.id) AS task_count
+FROM tasks t
+WHERE t.project_id = $1 AND t.is_archived = false
+GROUP BY t.type
+`
+
+type ProjectTaskTypeStatsRow struct {
+	Type      TaskType `json:"type"`
+	TaskCount int64    `json:"task_count"`
+}
+
+func (q *Queries) ProjectTaskTypeStats(ctx context.Context, projectID uuid.UUID) ([]ProjectTaskTypeStatsRow, error) {
+	rows, err := q.db.Query(ctx, projectTaskTypeStats, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ProjectTaskTypeStatsRow{}
+	for rows.Next() {
+		var i ProjectTaskTypeStatsRow
+		if err := rows.Scan(&i.Type, &i.TaskCount); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

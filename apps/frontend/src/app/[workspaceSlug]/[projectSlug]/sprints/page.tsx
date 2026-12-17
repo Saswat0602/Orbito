@@ -156,14 +156,14 @@ export default function ScopedSprintsPage() {
       </div>
 
       {/* Agile Mode Navigation Tabs */}
-      <div className="flex items-center gap-1.5 bg-zinc-950 border border-zinc-850 p-1 rounded-md w-fit overflow-x-auto max-w-full">
+      <div className="flex items-center gap-1.5 bg-zinc-950 border border-zinc-800 p-1 rounded-md w-fit overflow-x-auto max-w-full">
         <button
           type="button"
           onClick={() => setActiveTab('planning')}
-          className={`flex items-center gap-2 px-3 py-1.5 rounded text-xs font-medium transition ${
+          className={`flex items-center gap-2 px-3 py-1.5 rounded-sm text-xs transition cursor-pointer ${
             activeTab === 'planning'
-              ? 'bg-zinc-800 text-zinc-100 shadow-xs'
-              : 'text-zinc-400 hover:text-zinc-200'
+              ? 'bg-zinc-100 text-zinc-950 font-semibold shadow-xs'
+              : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/70 font-medium'
           }`}
         >
           <Layers className="h-3.5 w-3.5" />
@@ -173,10 +173,10 @@ export default function ScopedSprintsPage() {
         <button
           type="button"
           onClick={() => setActiveTab('burndown')}
-          className={`flex items-center gap-2 px-3 py-1.5 rounded text-xs font-medium transition ${
+          className={`flex items-center gap-2 px-3 py-1.5 rounded-sm text-xs transition cursor-pointer ${
             activeTab === 'burndown'
-              ? 'bg-zinc-800 text-zinc-100 shadow-xs'
-              : 'text-zinc-400 hover:text-zinc-200'
+              ? 'bg-zinc-100 text-zinc-950 font-semibold shadow-xs'
+              : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/70 font-medium'
           }`}
         >
           <TrendingDown className="h-3.5 w-3.5" />
@@ -186,10 +186,10 @@ export default function ScopedSprintsPage() {
         <button
           type="button"
           onClick={() => setActiveTab('velocity')}
-          className={`flex items-center gap-2 px-3 py-1.5 rounded text-xs font-medium transition ${
+          className={`flex items-center gap-2 px-3 py-1.5 rounded-sm text-xs transition cursor-pointer ${
             activeTab === 'velocity'
-              ? 'bg-zinc-800 text-zinc-100 shadow-xs'
-              : 'text-zinc-400 hover:text-zinc-200'
+              ? 'bg-zinc-100 text-zinc-950 font-semibold shadow-xs'
+              : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/70 font-medium'
           }`}
         >
           <Zap className="h-3.5 w-3.5" />
@@ -199,10 +199,10 @@ export default function ScopedSprintsPage() {
         <button
           type="button"
           onClick={() => setActiveTab('analytics')}
-          className={`flex items-center gap-2 px-3 py-1.5 rounded text-xs font-medium transition ${
+          className={`flex items-center gap-2 px-3 py-1.5 rounded-sm text-xs transition cursor-pointer ${
             activeTab === 'analytics'
-              ? 'bg-zinc-800 text-zinc-100 shadow-xs'
-              : 'text-zinc-400 hover:text-zinc-200'
+              ? 'bg-zinc-100 text-zinc-950 font-semibold shadow-xs'
+              : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/70 font-medium'
           }`}
         >
           <BarChart2 className="h-3.5 w-3.5" />

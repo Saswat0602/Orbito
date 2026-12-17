@@ -209,7 +209,7 @@ export default function SettingsPage() {
 
       {/* Tabs */}
       <Tabs defaultValue="profile" className="space-y-6">
-        <TabsList className="bg-zinc-900 border border-zinc-800 p-1 rounded-md flex-wrap h-auto gap-1">
+        <TabsList className="bg-zinc-950 border border-zinc-800 p-1 rounded-md flex-wrap h-auto gap-1">
           <TabsTrigger value="profile" className="gap-2 text-xs">
             <User className="h-3.5 w-3.5" />
             <span>Profile</span>
@@ -219,7 +219,7 @@ export default function SettingsPage() {
             <span>Security & Password</span>
           </TabsTrigger>
           <TabsTrigger value="ai" className="gap-2 text-xs">
-            <Bot className="h-3.5 w-3.5 text-indigo-400" />
+            <Bot className="h-3.5 w-3.5 text-indigo-500" />
             <span>AI Assistant</span>
           </TabsTrigger>
           <TabsTrigger value="preferences" className="gap-2 text-xs">

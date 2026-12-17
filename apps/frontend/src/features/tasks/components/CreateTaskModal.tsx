@@ -185,8 +185,9 @@ export function CreateTaskModal({
       onClose={onClose}
       title="Create New Task"
       description="Add an issue or backlog item with status, owner, sprint, and schedule."
+      className="max-w-2xl"
     >
-      <form onSubmit={handleSubmit} className="space-y-4 pt-2">
+      <form onSubmit={handleSubmit} className="space-y-5 pt-1">
         {submitError && (
           <div
             role="alert"
@@ -211,7 +212,7 @@ export function CreateTaskModal({
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           <div className="space-y-1.5">
             <Label htmlFor="task-status" className="text-xs text-zinc-300">
               Status
@@ -278,7 +279,7 @@ export function CreateTaskModal({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
             <Label htmlFor="task-assignee" className="text-xs text-zinc-300">
               Assignee
@@ -314,7 +315,7 @@ export function CreateTaskModal({
             <Select value={sprintId} onValueChange={setSprintId}>
               <SelectTrigger
                 id="task-sprint"
-                className="w-full bg-zinc-950 border-zinc-800 text-zinc-200 text-xs h-9"
+                className="w-full bg-zinc-950 border-zinc-800 text-zinc-200 text-xs h-9 whitespace-nowrap"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -328,7 +329,9 @@ export function CreateTaskModal({
               </SelectContent>
             </Select>
           </div>
+        </div>
 
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
           <div className="space-y-1.5">
             <Label htmlFor="task-due-date" className="text-xs text-zinc-300">
               Due Date
@@ -338,17 +341,19 @@ export function CreateTaskModal({
               type="date"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
-              className="bg-zinc-950 border-zinc-800 text-xs text-zinc-100 h-9"
+              className="bg-zinc-950 border-zinc-800 text-xs text-zinc-100 h-9 [color-scheme:dark]"
             />
           </div>
-        </div>
 
-        <div className="space-y-1.5">
-          <Label className="text-xs text-zinc-300">Repeat Task</Label>
-          <TaskRecurrenceSelector
-            initialConfig={recurrenceConfig}
-            onChange={setRecurrenceConfig}
-          />
+          <div className="space-y-1.5">
+            <Label className="text-xs text-zinc-300">Repeat Task</Label>
+            <div>
+              <TaskRecurrenceSelector
+                initialConfig={recurrenceConfig}
+                onChange={setRecurrenceConfig}
+              />
+            </div>
+          </div>
         </div>
 
         <div className="space-y-1.5">

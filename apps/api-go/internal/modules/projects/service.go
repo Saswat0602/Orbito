@@ -920,6 +920,12 @@ func (s *service) GetCharts(ctx context.Context, slug string, currentUserID uuid
 	if totalTasks > 0 {
 		rate = math.Round((float64(completedTasks)/float64(totalTasks)*100)*100) / 100
 	}
+	activeSprints, _ := s.repo.CountActiveSprints(ctx, proj.ID)
+	bugStats, _ := s.repo.CountBugStats(ctx, proj.ID)
+	bugRate := float64(0)
+	if bugStats.TotalBugs > 0 {
+		bugRate = math.Round((float64(bugStats.ResolvedBugs)/float64(bugStats.TotalBugs)*100)*100) / 100
+	}
 
 	statusRows, _ := s.repo.TaskStatusStats(ctx, proj.ID)
 	statusData := make([]map[string]any, 0, len(statusRows))
@@ -929,16 +935,49 @@ func (s *service) GetCharts(ctx context.Context, slug string, currentUserID uuid
 			"statusName": sr.StatusName,
 			"category":   string(sr.Category),
 			"count":      sr.TaskCount,
+			"status": map[string]any{
+				"id":       sr.StatusID,
+				"name":     sr.StatusName,
+				"color":    sr.Color,
+				"category": string(sr.Category),
+				"position": sr.Position,
+			},
+		})
+	}
+
+	prioRows, _ := s.repo.TaskPriorityStats(ctx, proj.ID)
+	prioData := make([]map[string]any, 0, len(prioRows))
+	for _, pr := range prioRows {
+		prioData = append(prioData, map[string]any{
+			"priority": string(pr.Priority),
+			"count":    pr.TaskCount,
+			"_count":   map[string]any{"priority": pr.TaskCount},
+		})
+	}
+
+	typeRows, _ := s.repo.TaskTypeStats(ctx, proj.ID)
+	typeData := make([]map[string]any, 0, len(typeRows))
+	for _, tr := range typeRows {
+		typeData = append(typeData, map[string]any{
+			"type":   string(tr.Type),
+			"count":  tr.TaskCount,
+			"_count": map[string]any{"type": tr.TaskCount},
 		})
 	}
 
 	return map[string]any{
 		"kpi-metrics": map[string]any{
-			"totalTasks":     totalTasks,
-			"completedTasks": completedTasks,
-			"completionRate": rate,
+			"totalTasks":        totalTasks,
+			"completedTasks":    completedTasks,
+			"completionRate":    rate,
+			"activeSprints":     activeSprints,
+			"totalBugs":         bugStats.TotalBugs,
+			"resolvedBugs":      bugStats.ResolvedBugs,
+			"bugResolutionRate": bugRate,
 		},
-		"task-status": statusData,
+		"task-status":   statusData,
+		"task-priority": prioData,
+		"task-type":     typeData,
 	}, nil
 }
 

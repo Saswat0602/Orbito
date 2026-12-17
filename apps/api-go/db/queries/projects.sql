@@ -256,11 +256,12 @@ SELECT count(*) FROM project_members
 WHERE project_id = $1;
 
 -- name: ProjectTaskStatusStats :many
-SELECT ts.id AS status_id, ts.name AS status_name, ts.category, count(t.id) AS task_count
+SELECT ts.id AS status_id, ts.name AS status_name, ts.color, ts.category, ts.position, count(t.id) AS task_count
 FROM task_statuses ts
 LEFT JOIN tasks t ON t.status_id = ts.id AND t.project_id = $1 AND t.is_archived = false
 WHERE ts.workflow_id = (SELECT workflow_id FROM projects WHERE id = $1)
-GROUP BY ts.id, ts.name, ts.category, ts.position
+  AND ts.deleted_at IS NULL
+GROUP BY ts.id, ts.name, ts.color, ts.category, ts.position
 ORDER BY ts.position ASC;
 
 -- name: ProjectTaskPriorityStats :many
@@ -268,3 +269,21 @@ SELECT t.priority, count(t.id) AS task_count
 FROM tasks t
 WHERE t.project_id = $1 AND t.is_archived = false
 GROUP BY t.priority;
+
+-- name: ProjectTaskTypeStats :many
+SELECT t.type, count(t.id) AS task_count
+FROM tasks t
+WHERE t.project_id = $1 AND t.is_archived = false
+GROUP BY t.type;
+
+-- name: CountProjectActiveSprints :one
+SELECT count(*) FROM sprints
+WHERE project_id = $1 AND status = 'ACTIVE' AND archive = false;
+
+-- name: CountProjectBugStats :one
+SELECT
+    count(*) AS total_bugs,
+    COALESCE(SUM(CASE WHEN ts.category = 'DONE' THEN 1 ELSE 0 END), 0)::bigint AS resolved_bugs
+FROM tasks t
+JOIN task_statuses ts ON t.status_id = ts.id
+WHERE t.project_id = $1 AND t.is_archived = false AND t.type = 'BUG';

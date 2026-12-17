@@ -106,7 +106,7 @@ export function CreateProjectModal({
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Scope, objectives, and deliverables..."
-            className="bg-zinc-950 border-zinc-800 text-xs text-zinc-200 resize-none"
+            className="w-full min-h-[84px] rounded-md border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 resize-y"
           />
         </div>
 

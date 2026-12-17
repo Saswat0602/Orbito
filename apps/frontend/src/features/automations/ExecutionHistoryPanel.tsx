@@ -75,8 +75,8 @@ export function ExecutionHistoryPanel({
                 onClick={() => handleFilterChange(tab.key)}
                 className={`px-2.5 py-1 text-xs rounded-sm transition-colors cursor-pointer ${
                   statusFilter === tab.key
-                    ? 'bg-zinc-800 text-zinc-100 font-medium'
-                    : 'text-zinc-400 hover:text-zinc-200'
+                    ? 'bg-zinc-100 text-zinc-950 font-semibold shadow-xs'
+                    : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/70'
                 }`}
               >
                 {tab.label}

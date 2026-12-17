@@ -206,18 +206,18 @@ export default function WorkspacesDirectoryPage() {
           onValueChange={(val: string) => setActiveTab(val as 'active' | 'archived')}
           className="w-auto"
         >
-          <TabsList className="bg-zinc-900 border border-zinc-800 p-1 rounded-md h-9 gap-1">
+          <TabsList className="bg-zinc-950 border border-zinc-800 p-1 rounded-md h-auto gap-1">
             <TabsTrigger value="active" className="text-xs gap-1.5 px-3">
-              <Briefcase className="h-3.5 w-3.5 text-zinc-400" />
+              <Briefcase className="h-3.5 w-3.5 opacity-75" />
               <span>Active Workspaces</span>
-              <span className="text-[10px] font-mono text-zinc-500">
+              <span className="text-[10px] font-mono opacity-70">
                 ({activeWorkspaces.length})
               </span>
             </TabsTrigger>
             <TabsTrigger value="archived" className="text-xs gap-1.5 px-3">
-              <Archive className="h-3.5 w-3.5 text-zinc-500" />
+              <Archive className="h-3.5 w-3.5 opacity-75" />
               <span>Archived</span>
-              <span className="text-[10px] font-mono text-zinc-500">
+              <span className="text-[10px] font-mono opacity-70">
                 ({archivedWorkspaces.length})
               </span>
             </TabsTrigger>

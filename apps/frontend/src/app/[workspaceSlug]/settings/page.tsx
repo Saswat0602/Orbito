@@ -174,7 +174,7 @@ export default function WorkspaceSettingsPage() {
       </div>
 
       <Tabs defaultValue="general" className="space-y-6">
-        <TabsList className="bg-zinc-900 border border-zinc-800 p-1 rounded-md">
+        <TabsList className="bg-zinc-950 border border-zinc-800 p-1 rounded-md flex-wrap h-auto gap-1">
           <TabsTrigger value="general" className="gap-2 text-xs">
             <Building2 className="h-3.5 w-3.5" />
             <span>General</span>
@@ -190,7 +190,10 @@ export default function WorkspaceSettingsPage() {
             </TabsTrigger>
           )}
           {canDelete && (
-            <TabsTrigger value="danger" className="gap-2 text-xs text-rose-400 data-[state=active]:text-rose-300">
+            <TabsTrigger
+              value="danger"
+              className="gap-2 text-xs text-rose-400 hover:text-rose-300 hover:bg-rose-950/30 data-[state=active]:bg-rose-600 data-[state=active]:text-white"
+            >
               <AlertTriangle className="h-3.5 w-3.5" />
               <span>Danger Zone</span>
             </TabsTrigger>

@@ -40,6 +40,9 @@ type Repository interface {
 	CountMembers(ctx context.Context, id uuid.UUID) (int64, error)
 	TaskStatusStats(ctx context.Context, id uuid.UUID) ([]sqlc.ProjectTaskStatusStatsRow, error)
 	TaskPriorityStats(ctx context.Context, id uuid.UUID) ([]sqlc.ProjectTaskPriorityStatsRow, error)
+	TaskTypeStats(ctx context.Context, id uuid.UUID) ([]sqlc.ProjectTaskTypeStatsRow, error)
+	CountActiveSprints(ctx context.Context, id uuid.UUID) (int64, error)
+	CountBugStats(ctx context.Context, id uuid.UUID) (sqlc.CountProjectBugStatsRow, error)
 	WithTx(ctx context.Context, fn func(repo Repository) error) error
 }
 
@@ -246,6 +249,18 @@ func (r *pgRepository) TaskStatusStats(ctx context.Context, id uuid.UUID) ([]sql
 
 func (r *pgRepository) TaskPriorityStats(ctx context.Context, id uuid.UUID) ([]sqlc.ProjectTaskPriorityStatsRow, error) {
 	return r.queries.ProjectTaskPriorityStats(ctx, id)
+}
+
+func (r *pgRepository) TaskTypeStats(ctx context.Context, id uuid.UUID) ([]sqlc.ProjectTaskTypeStatsRow, error) {
+	return r.queries.ProjectTaskTypeStats(ctx, id)
+}
+
+func (r *pgRepository) CountActiveSprints(ctx context.Context, id uuid.UUID) (int64, error) {
+	return r.queries.CountProjectActiveSprints(ctx, id)
+}
+
+func (r *pgRepository) CountBugStats(ctx context.Context, id uuid.UUID) (sqlc.CountProjectBugStatsRow, error) {
+	return r.queries.CountProjectBugStats(ctx, id)
 }
 
 func (r *pgRepository) WithTx(ctx context.Context, fn func(repo Repository) error) error {

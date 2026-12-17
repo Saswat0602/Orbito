@@ -50,6 +50,11 @@ type mockRepo struct {
 	members          map[string]*sqlc.ProjectMember
 	tasksCount       int64
 	completedCount   int64
+	statusStats      []sqlc.ProjectTaskStatusStatsRow
+	priorityStats    []sqlc.ProjectTaskPriorityStatsRow
+	typeStats        []sqlc.ProjectTaskTypeStatsRow
+	activeSprints    int64
+	bugStats         sqlc.CountProjectBugStatsRow
 }
 
 func newMockRepo() *mockRepo {
@@ -353,11 +358,23 @@ func (m *mockRepo) CountMembers(_ context.Context, _ uuid.UUID) (int64, error) {
 }
 
 func (m *mockRepo) TaskStatusStats(_ context.Context, _ uuid.UUID) ([]sqlc.ProjectTaskStatusStatsRow, error) {
-	return nil, nil
+	return m.statusStats, nil
 }
 
 func (m *mockRepo) TaskPriorityStats(_ context.Context, _ uuid.UUID) ([]sqlc.ProjectTaskPriorityStatsRow, error) {
-	return nil, nil
+	return m.priorityStats, nil
+}
+
+func (m *mockRepo) TaskTypeStats(_ context.Context, _ uuid.UUID) ([]sqlc.ProjectTaskTypeStatsRow, error) {
+	return m.typeStats, nil
+}
+
+func (m *mockRepo) CountActiveSprints(_ context.Context, _ uuid.UUID) (int64, error) {
+	return m.activeSprints, nil
+}
+
+func (m *mockRepo) CountBugStats(_ context.Context, _ uuid.UUID) (sqlc.CountProjectBugStatsRow, error) {
+	return m.bugStats, nil
 }
 
 func (m *mockRepo) WithTx(_ context.Context, fn func(repo Repository) error) error {
@@ -557,5 +574,55 @@ func TestProjectsService(t *testing.T) {
 		require.Error(t, err)
 		require.ErrorAs(t, err, &appErr)
 		assert.Equal(t, 403, appErr.StatusCode)
+	})
+
+	t.Run("GetCharts includes nested status metadata and priority/type breakdowns", func(t *testing.T) {
+		repo := newMockRepo()
+		stID := uuid.New()
+		ownerID := uuid.New()
+		projID := uuid.New()
+		repo.orgs[orgID] = &sqlc.GetOrganizationDetailsByIDRow{ID: orgID, OwnerID: ownerID}
+		repo.workspaces[wsID] = &sqlc.GetWorkspaceByIDRow{ID: wsID, OrganizationID: orgID, OrganizationOwnerID: ownerID}
+		repo.projects[projID] = &sqlc.Project{
+			ID:          projID,
+			Name:        "Analytics Project",
+			Slug:        "analytics-proj",
+			Visibility:  sqlc.ProjectVisibilityPRIVATE,
+			WorkspaceID: wsID,
+			Status:      sqlc.ProjectStatusACTIVE,
+			Priority:    sqlc.ProjectPriorityMEDIUM,
+		}
+		repo.tasksCount = 4
+		repo.completedCount = 2
+		repo.activeSprints = 1
+		repo.bugStats = sqlc.CountProjectBugStatsRow{TotalBugs: 2, ResolvedBugs: 1}
+		repo.statusStats = []sqlc.ProjectTaskStatusStatsRow{
+			{StatusID: stID, StatusName: "In Progress", Color: "#38bdf8", Category: sqlc.StatusCategoryINPROGRESS, Position: 1, TaskCount: 2},
+		}
+		repo.priorityStats = []sqlc.ProjectTaskPriorityStatsRow{
+			{Priority: sqlc.TaskPriorityHIGH, TaskCount: 3},
+		}
+		repo.typeStats = []sqlc.ProjectTaskTypeStatsRow{
+			{Type: sqlc.TaskTypeBUG, TaskCount: 2},
+		}
+
+		chartSvc := NewService(repo, &mockRBACResolver{projectRole: middleware.RoleViewer})
+		charts, err := chartSvc.GetCharts(ctx, "analytics-proj", uuid.New(), false)
+		require.NoError(t, err)
+
+		statuses, ok := charts["task-status"].([]map[string]any)
+		require.True(t, ok)
+		require.Len(t, statuses, 1)
+		nestedStatus, ok := statuses[0]["status"].(map[string]any)
+		require.True(t, ok, "task-status item must include nested status object")
+		assert.Equal(t, "In Progress", nestedStatus["name"])
+		assert.Equal(t, "#38bdf8", nestedStatus["color"])
+
+		kpis, ok := charts["kpi-metrics"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, int64(1), kpis["activeSprints"])
+		assert.Equal(t, float64(50), kpis["bugResolutionRate"])
+		assert.NotEmpty(t, charts["task-priority"])
+		assert.NotEmpty(t, charts["task-type"])
 	})
 }
