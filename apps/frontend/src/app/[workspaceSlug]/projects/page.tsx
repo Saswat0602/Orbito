@@ -11,7 +11,6 @@ import {
   Filter,
   Layers,
   AlertCircle,
-  SlidersHorizontal,
   RotateCcw,
 } from 'lucide-react';
 import { ProjectStatus, ProjectPriority, type Project } from '@orbito/types';
@@ -31,6 +30,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 
 const STATUS_FILTER_OPTIONS: Array<{
   value: 'ALL' | ProjectStatus;
@@ -189,126 +195,110 @@ export default function WorkspaceProjectsPage() {
         )}
       </div>
 
-      {/* Filter Toolbar: Search, Status Pills & Priority Pills */}
-      <div className="space-y-3 bg-zinc-950/60 p-4 rounded-md border border-zinc-850">
-        {/* Search & Meta Summary */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-          {/* Search Box */}
-          <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-500" />
-            <Input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search projects by name, key, or description..."
-              className="pl-8.5 pr-8 py-1.5 text-xs bg-zinc-900 border-zinc-800 text-zinc-200 placeholder:text-zinc-500 focus:border-zinc-700"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 transition-colors p-0.5"
-                title="Clear search"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+      {/* Filter Toolbar: Search & Dropdown Filters */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-zinc-950/60 p-3 rounded-md border border-zinc-850">
+        {/* Search Box */}
+        <div className="relative flex-1 max-w-md">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-500" />
+          <Input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search projects by name, key, or description..."
+            className="pl-8.5 pr-8 py-1.5 h-9 text-xs bg-zinc-900 border-zinc-800 text-zinc-200 placeholder:text-zinc-500 focus:border-zinc-700"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 transition-colors p-0.5 cursor-pointer"
+              title="Clear search"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
 
-          {/* Active Filter Clear Trigger */}
+        {/* Status & Priority Dropdown Selects */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Select
+            value={statusFilter}
+            onValueChange={(value) => setStatusFilter(value as 'ALL' | ProjectStatus)}
+          >
+            <SelectTrigger
+              aria-label="Filter by status"
+              className="w-full sm:w-44 bg-zinc-900 border-zinc-800 hover:border-zinc-700"
+            >
+              <div className="flex items-center gap-2 truncate">
+                <Layers className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                <SelectValue placeholder="All Statuses" />
+              </div>
+            </SelectTrigger>
+            <SelectContent>
+              {STATUS_FILTER_OPTIONS.map((opt) => {
+                const count = statusCounts[opt.value] || 0;
+                return (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    <span className="flex items-center justify-between gap-2 w-full">
+                      <span>{opt.label}</span>
+                      <span className="text-[10px] font-mono text-zinc-500">
+                        {count}
+                      </span>
+                    </span>
+                  </SelectItem>
+                );
+              })}
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={priorityFilter}
+            onValueChange={(value) => setPriorityFilter(value as 'ALL' | ProjectPriority)}
+          >
+            <SelectTrigger
+              aria-label="Filter by priority"
+              className="w-full sm:w-44 bg-zinc-900 border-zinc-800 hover:border-zinc-700"
+            >
+              <div className="flex items-center gap-2 truncate">
+                <AlertCircle className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                <SelectValue placeholder="All Priorities" />
+              </div>
+            </SelectTrigger>
+            <SelectContent>
+              {PRIORITY_FILTER_OPTIONS.map((opt) => {
+                const count = priorityCounts[opt.value] || 0;
+                return (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    <span className="flex items-center gap-2">
+                      {opt.dotColor && (
+                        <span className={`w-1.5 h-1.5 rounded-full ${opt.dotColor}`} />
+                      )}
+                      <span>{opt.label}</span>
+                      <span className="text-[10px] font-mono text-zinc-500">
+                        {count}
+                      </span>
+                    </span>
+                  </SelectItem>
+                );
+              })}
+            </SelectContent>
+          </Select>
+
           {hasActiveFilters && (
             <div className="flex items-center gap-2">
-              <span className="text-xs text-zinc-400">
-                Showing{' '}
-                <strong className="text-zinc-200">
-                  {filteredProjects.length}
-                </strong>{' '}
-                of {projects.length}
+              <span className="text-xs text-zinc-400 hidden xl:inline">
+                <strong className="text-zinc-200">{filteredProjects.length}</strong> of{' '}
+                {projects.length}
               </span>
               <button
                 type="button"
                 onClick={handleClearFilters}
-                className="flex items-center gap-1 text-xs text-zinc-300 hover:text-white transition-colors cursor-pointer px-2 py-1 rounded-md bg-zinc-900 border border-zinc-800 hover:border-zinc-750"
+                className="flex items-center gap-1 h-9 text-xs text-zinc-300 hover:text-white transition-colors cursor-pointer px-2.5 rounded-md bg-zinc-900 border border-zinc-800 hover:border-zinc-700"
               >
                 <RotateCcw className="w-3 h-3" />
-                <span>Reset Filters</span>
+                <span>Reset</span>
               </button>
             </div>
           )}
-        </div>
-
-        {/* Status Filter Pills */}
-        <div className="flex items-center gap-1.5 flex-wrap pt-1">
-          <span className="text-[11px] font-medium text-zinc-500 flex items-center gap-1 mr-1">
-            <Layers className="w-3 h-3" />
-            <span>Status:</span>
-          </span>
-          {STATUS_FILTER_OPTIONS.map((opt) => {
-            const isSelected = statusFilter === opt.value;
-            const count = statusCounts[opt.value] || 0;
-
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => setStatusFilter(opt.value)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                  isSelected
-                    ? 'bg-zinc-100 text-zinc-950 font-bold shadow-xs'
-                    : 'bg-zinc-900 text-zinc-400 border border-zinc-800 hover:text-zinc-200 hover:border-zinc-700'
-                }`}
-              >
-                <span>{opt.label}</span>
-                <span
-                  className={`text-[10px] font-mono px-1 rounded-full ${
-                    isSelected
-                      ? 'bg-zinc-950 text-zinc-200'
-                      : 'bg-zinc-800 text-zinc-400'
-                  }`}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Priority Filter Pills */}
-        <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-zinc-850/60">
-          <span className="text-[11px] font-medium text-zinc-500 flex items-center gap-1 mr-1">
-            <AlertCircle className="w-3 h-3" />
-            <span>Priority:</span>
-          </span>
-          {PRIORITY_FILTER_OPTIONS.map((opt) => {
-            const isSelected = priorityFilter === opt.value;
-            const count = priorityCounts[opt.value] || 0;
-
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => setPriorityFilter(opt.value)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                  isSelected
-                    ? 'bg-zinc-100 text-zinc-950 font-bold shadow-xs'
-                    : 'bg-zinc-900 text-zinc-400 border border-zinc-800 hover:text-zinc-200 hover:border-zinc-700'
-                }`}
-              >
-                {opt.dotColor && (
-                  <span className={`w-1.5 h-1.5 rounded-full ${opt.dotColor}`} />
-                )}
-                <span>{opt.label}</span>
-                <span
-                  className={`text-[10px] font-mono px-1 rounded-full ${
-                    isSelected
-                      ? 'bg-zinc-950 text-zinc-200'
-                      : 'bg-zinc-800 text-zinc-400'
-                  }`}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
         </div>
       </div>
 
