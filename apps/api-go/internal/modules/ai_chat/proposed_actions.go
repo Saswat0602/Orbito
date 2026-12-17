@@ -60,10 +60,12 @@ func AttachTaskMutator(svc Service, mutator TaskMutator) {
 }
 
 var (
-	fencedActionsRe = regexp.MustCompile("(?s)```orbito-actions\\s*(.*?)\\s*```")
-	xmlActionsRe    = regexp.MustCompile("(?s)<orbito-actions>\\s*(.*?)\\s*</orbito-actions>")
-	validPriorities = map[string]bool{"LOWEST": true, "LOW": true, "MEDIUM": true, "HIGH": true, "HIGHEST": true}
-	validTaskTypes  = map[string]bool{"TASK": true, "STORY": true, "BUG": true, "EPIC": true, "SUBTASK": true}
+	fencedActionsRe         = regexp.MustCompile("(?s)```orbito-actions\\s*(.*?)\\s*```")
+	xmlActionsRe            = regexp.MustCompile("(?s)<orbito-actions>\\s*(.*?)\\s*</orbito-actions>")
+	genericFencedBlockRe    = regexp.MustCompile("(?s)```(?:json)?\\s*(.*?)\\s*```")
+	unclosedOrbitoActionsRe = regexp.MustCompile("(?s)```orbito-actions.*$")
+	validPriorities         = map[string]bool{"LOWEST": true, "LOW": true, "MEDIUM": true, "HIGH": true, "HIGHEST": true}
+	validTaskTypes          = map[string]bool{"TASK": true, "STORY": true, "BUG": true, "EPIC": true, "SUBTASK": true}
 )
 
 type rawProposedAction struct {
@@ -81,37 +83,61 @@ func (s *service) processReply(userPrompt, reply string, data *ScopedSummaryData
 	return cleanReply, refs, proposals
 }
 
+func parseActionBlock(block string) []rawProposedAction {
+	trimmed := strings.TrimSpace(block)
+	if trimmed == "" {
+		return nil
+	}
+	var list []rawProposedAction
+	if err := json.Unmarshal([]byte(trimmed), &list); err == nil {
+		valid := make([]rawProposedAction, 0, len(list))
+		for _, item := range list {
+			at := strings.ToUpper(strings.TrimSpace(item.ActionType))
+			if at == "CREATE_TASK" || at == "UPDATE_TASK" {
+				valid = append(valid, item)
+			}
+		}
+		if len(valid) > 0 {
+			return valid
+		}
+	}
+	var single rawProposedAction
+	if err := json.Unmarshal([]byte(trimmed), &single); err == nil {
+		at := strings.ToUpper(strings.TrimSpace(single.ActionType))
+		if at == "CREATE_TASK" || at == "UPDATE_TASK" {
+			return []rawProposedAction{single}
+		}
+	}
+	return nil
+}
+
 func extractRawProposals(reply string) (string, []rawProposedAction) {
-	var rawBlocks []string
+	var actions []rawProposedAction
 	cleaned := fencedActionsRe.ReplaceAllStringFunc(reply, func(match string) string {
 		if sub := fencedActionsRe.FindStringSubmatch(match); len(sub) == 2 {
-			rawBlocks = append(rawBlocks, sub[1])
+			actions = append(actions, parseActionBlock(sub[1])...)
 		}
 		return ""
 	})
 	cleaned = xmlActionsRe.ReplaceAllStringFunc(cleaned, func(match string) string {
 		if sub := xmlActionsRe.FindStringSubmatch(match); len(sub) == 2 {
-			rawBlocks = append(rawBlocks, sub[1])
+			actions = append(actions, parseActionBlock(sub[1])...)
 		}
 		return ""
 	})
-
-	var actions []rawProposedAction
-	for _, block := range rawBlocks {
-		trimmed := strings.TrimSpace(block)
-		if trimmed == "" {
-			continue
+	// Some LLM providers emit ```json instead of ```orbito-actions; strip and parse only if it contains valid task actions.
+	cleaned = genericFencedBlockRe.ReplaceAllStringFunc(cleaned, func(match string) string {
+		sub := genericFencedBlockRe.FindStringSubmatch(match)
+		if len(sub) != 2 {
+			return match
 		}
-		var list []rawProposedAction
-		if err := json.Unmarshal([]byte(trimmed), &list); err == nil {
-			actions = append(actions, list...)
-			continue
+		if parsed := parseActionBlock(sub[1]); len(parsed) > 0 {
+			actions = append(actions, parsed...)
+			return ""
 		}
-		var single rawProposedAction
-		if err := json.Unmarshal([]byte(trimmed), &single); err == nil && single.ActionType != "" {
-			actions = append(actions, single)
-		}
-	}
+		return match
+	})
+	cleaned = unclosedOrbitoActionsRe.ReplaceAllString(cleaned, "")
 	return strings.TrimSpace(cleaned), actions
 }
 
@@ -324,7 +350,83 @@ func normalizeAndDiffUpdate(task ScopedTaskInfo, raw TaskChangeFields, data *Sco
 			diffs = append(diffs, ProposedFieldDiff{Field: "sprint", Label: "Sprint", Before: beforeSprint, After: spName})
 		}
 	}
+	if raw.AssigneeIDs != nil {
+		if ids, names := resolveProjectAssignees(task.ProjectID, *raw.AssigneeIDs, data); len(ids) > 0 {
+			clean.AssigneeIDs = &ids
+			beforeAssignees := task.AssigneeNames
+			if beforeAssignees == "" {
+				beforeAssignees = "Unassigned"
+			}
+			diffs = append(diffs, ProposedFieldDiff{Field: "assignees", Label: "Assignees", Before: beforeAssignees, After: strings.Join(names, ", ")})
+		}
+	}
 	return clean, diffs
+}
+
+func resolveProjectAssignees(projectID uuid.UUID, rawTargets []string, data *ScopedSummaryData) ([]string, []string) {
+	if len(rawTargets) == 0 {
+		return nil, nil
+	}
+	var members []ScopedMemberInfo
+	if data != nil {
+		for _, m := range data.Members {
+			if m.ProjectID == projectID {
+				members = append(members, m)
+			}
+		}
+	}
+
+	seen := make(map[string]bool)
+	ids := make([]string, 0, len(rawTargets))
+	names := make([]string, 0, len(rawTargets))
+	addResolved := func(id, name string) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		ids = append(ids, id)
+		names = append(names, name)
+	}
+
+	for _, raw := range rawTargets {
+		target := strings.TrimSpace(raw)
+		if target == "" {
+			continue
+		}
+		if len(members) == 0 {
+			if parsed, err := uuid.Parse(target); err == nil {
+				addResolved(parsed.String(), parsed.String())
+			}
+			continue
+		}
+		lower := strings.ToLower(target)
+		var matched *ScopedMemberInfo
+		for i := range members {
+			m := &members[i]
+			if strings.EqualFold(m.UserID.String(), target) ||
+				strings.EqualFold(m.Email, target) ||
+				strings.EqualFold(m.Name, target) {
+				matched = m
+				break
+			}
+		}
+		if matched == nil {
+			var prefixMatches []*ScopedMemberInfo
+			for i := range members {
+				m := &members[i]
+				if strings.HasPrefix(strings.ToLower(m.Name), lower) || strings.HasPrefix(strings.ToLower(m.Email), lower) {
+					prefixMatches = append(prefixMatches, m)
+				}
+			}
+			if len(prefixMatches) == 1 {
+				matched = prefixMatches[0]
+			}
+		}
+		if matched != nil {
+			addResolved(matched.UserID.String(), matched.Name)
+		}
+	}
+	return ids, names
 }
 
 func normalizeAndDiffCreate(proj ScopedProjectInfo, raw TaskChangeFields, data *ScopedSummaryData) (TaskChangeFields, []ProposedFieldDiff) {
@@ -372,6 +474,12 @@ func normalizeAndDiffCreate(proj ScopedProjectInfo, raw TaskChangeFields, data *
 			clean.SprintID = &spID
 			clean.SprintName = &spName
 			diffs = append(diffs, ProposedFieldDiff{Field: "sprint", Label: "Sprint", Before: "Backlog", After: spName})
+		}
+	}
+	if raw.AssigneeIDs != nil {
+		if ids, names := resolveProjectAssignees(proj.ID, *raw.AssigneeIDs, data); len(ids) > 0 {
+			clean.AssigneeIDs = &ids
+			diffs = append(diffs, ProposedFieldDiff{Field: "assignees", Label: "Assignees", Before: "Unassigned", After: strings.Join(names, ", ")})
 		}
 	}
 	return clean, diffs

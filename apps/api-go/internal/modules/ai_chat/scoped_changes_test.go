@@ -246,3 +246,36 @@ func TestSelectResponseReferencesDoesNotTriggerOnGenericTaskWord(t *testing.T) {
 	assert.Len(t, summaryRefs, 2)
 }
 
+func TestExtractGenericJSONActionBlockAndAssigneeResolution(t *testing.T) {
+	projID := uuid.New()
+	johnID := uuid.New()
+	data := &ScopedSummaryData{
+		Projects: []ScopedProjectInfo{{
+			ID: projID, Name: "Orbito Core", Slug: "orbito-core", TaskPrefix: "ORB",
+			WorkspaceName: "Engineering", WorkspaceSlug: "engineering",
+		}},
+		Members: []ScopedMemberInfo{{
+			ProjectID: projID, UserID: johnID, Name: "John Doe", Email: "john.doe@orbito.io",
+		}},
+	}
+
+	reply := "I'll create \"Audit API logs\" assigned to John.\n\n```json\n" +
+		`[{"actionType":"CREATE_TASK","projectId":"` + projID.String() + `","changes":{"title":"Audit API logs","priority":"HIGH","dueDate":"2026-12-19","assigneeIds":["john"]}}]` +
+		"\n```"
+
+	svc := &service{}
+	clean, _, proposals := svc.processReply("create task", reply, data)
+	assert.Equal(t, `I'll create "Audit API logs" assigned to John.`, clean)
+	require.Len(t, proposals, 1)
+	require.NotNil(t, proposals[0].Changes.AssigneeIDs)
+	assert.Equal(t, []string{johnID.String()}, *proposals[0].Changes.AssigneeIDs)
+
+	var hasAssigneesDiff bool
+	for _, d := range proposals[0].Diffs {
+		if d.Field == "assignees" && d.After == "John Doe" {
+			hasAssigneesDiff = true
+		}
+	}
+	assert.True(t, hasAssigneesDiff, "expected Assignees diff with resolved member name")
+}
+

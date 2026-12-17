@@ -164,10 +164,12 @@ export function AiChatDrawer() {
     setActiveConversationId(conv.id);
     setCurrentSessionId(conv.sessionId);
     setMessages(
-      (conv.messages || []).map((m) => ({
-        role: m.role,
-        content: m.content,
-      }))
+      (conv.messages || [])
+        .map((m) => ({
+          role: m.role,
+          content: m.content.replace(/```orbito-actions[\s\S]*?(```|$)/g, '').trim(),
+        }))
+        .filter((m) => m.content.length > 0)
     );
     setShowHistory(false);
   }, []);

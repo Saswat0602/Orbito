@@ -76,12 +76,21 @@ type ScopedStatusInfo struct {
 	Category  string
 }
 
+// ScopedMemberInfo holds active users assignable within accessible projects.
+type ScopedMemberInfo struct {
+	ProjectID uuid.UUID
+	UserID    uuid.UUID
+	Name      string
+	Email     string
+}
+
 // ScopedSummaryData bundles all RBAC-filtered context visible to the caller.
 type ScopedSummaryData struct {
 	Projects []ScopedProjectInfo
 	Tasks    []ScopedTaskInfo
 	Sprints  []ScopedSprintInfo
 	Statuses []ScopedStatusInfo
+	Members  []ScopedMemberInfo
 }
 
 // LoadScopedSummaryData queries only workspaces, projects, sprints, and tasks the caller can access.
@@ -144,6 +153,32 @@ func (r *pgRepository) LoadScopedSummaryData(ctx context.Context, params ScopedS
 			Name:      st.StatusName,
 			Category:  st.StatusCategory,
 		})
+	}
+
+	if r.db != nil && r.db.Pool() != nil {
+		memberRows, mErr := r.db.Pool().Query(ctx, `
+			SELECT DISTINCT p.id AS project_id, u.id AS user_id,
+			       TRIM(CONCAT(u.first_name, ' ', u.last_name)) AS full_name, u.email
+			FROM projects p
+			JOIN users u ON u.deleted_at IS NULL AND u.status = 'ACTIVE'::"UserStatus"
+			LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = u.id
+			LEFT JOIN workspace_members wm ON wm.workspace_id = p.workspace_id AND wm.user_id = u.id
+			WHERE p.id = ANY($1) AND (pm.user_id IS NOT NULL OR wm.user_id IS NOT NULL)
+			ORDER BY full_name ASC
+			LIMIT 100
+		`, projectIDs)
+		if mErr == nil {
+			defer memberRows.Close()
+			for memberRows.Next() {
+				var m ScopedMemberInfo
+				if sErr := memberRows.Scan(&m.ProjectID, &m.UserID, &m.Name, &m.Email); sErr == nil {
+					if m.Name == "" {
+						m.Name = m.Email
+					}
+					out.Members = append(out.Members, m)
+				}
+			}
+		}
 	}
 	return out, nil
 }

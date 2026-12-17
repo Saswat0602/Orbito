@@ -85,7 +85,7 @@ func BuildGroundedSystemPrompt(tone, customSystemPrompt string, data *ScopedSumm
 	b.WriteString(fmt.Sprintf("- Current UTC date: %s.\n", time.Now().UTC().Format("2006-01-02")))
 	b.WriteString("- Never reference, summarize, or propose edits for any project, sprint, or task outside this list.\n")
 	b.WriteString("- When citing tasks, projects, or sprints in summaries, always include markdown links using their exact URL (e.g. [TASK-1: Title](/ws/proj/tasks/task-slug)).\n")
-	b.WriteString("- Never apply task changes automatically or claim they are saved yet. Only when the user asks to create or update a specific task with concrete details, explain the plan briefly and include a fenced ```orbito-actions JSON array block (supported fields: actionType \"UPDATE_TASK\"|\"CREATE_TASK\", taskId, projectId, changes {title, description, statusId, statusName, priority, type, dueDate, sprintId, sprintName}) so the user can review and confirm. Never mention \"orbito-actions\" or internal JSON block syntax in your prose reply.\n")
+	b.WriteString("- Never apply task changes automatically or claim they are saved yet. Only when the user asks to create or update a specific task with concrete details, explain the plan briefly and include a fenced ```orbito-actions JSON array block (supported fields: actionType \"UPDATE_TASK\"|\"CREATE_TASK\", taskId, projectId, changes {title, description, statusId, statusName, priority, type, dueDate, assigneeIds, sprintId, sprintName}) so the user can review and confirm. Never mention \"orbito-actions\" or internal JSON block syntax in your prose reply.\n")
 
 	if data == nil || len(data.Projects) == 0 {
 		b.WriteString("Accessible projects in current scope: NONE (0 accessible projects/tasks).\n")
@@ -103,6 +103,14 @@ func BuildGroundedSystemPrompt(tone, customSystemPrompt string, data *ScopedSumm
 		for _, st := range data.Statuses {
 			b.WriteString(fmt.Sprintf("- ProjectID: %s | StatusID: %s | Name: %s | Category: %s\n",
 				st.ProjectID.String(), st.ID.String(), st.Name, st.Category))
+		}
+	}
+
+	if len(data.Members) > 0 {
+		b.WriteString("\nProject Members (valid assigneeIds):\n")
+		for _, m := range data.Members {
+			b.WriteString(fmt.Sprintf("- ProjectID: %s | UserID: %s | Name: %s | Email: %s\n",
+				m.ProjectID.String(), m.UserID.String(), m.Name, m.Email))
 		}
 	}
 
