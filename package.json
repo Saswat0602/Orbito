@@ -39,6 +39,11 @@
     "db:migrate": "dotenv -- npx --yes prisma@6 migrate dev --schema=prisma/schema.prisma",
     "db:migrate:deploy": "dotenv -- npx --yes prisma@6 migrate deploy --schema=prisma/schema.prisma",
     "db:reset": "dotenv -- npx --yes prisma@6 migrate reset --schema=prisma/schema.prisma",
+    "db:seed": "npm run db:seed --workspace=@orbito/api-go",
+    "db:seed:admin": "npm run db:seed:admin --workspace=@orbito/api-go",
+    "db:seed:demo": "npm run db:seed:demo --workspace=@orbito/api-go",
+    "db:seed:clear": "npm run db:seed:clear --workspace=@orbito/api-go",
+    "db:seed:reset": "npm run db:seed:reset --workspace=@orbito/api-go",
     "db:generate": "dotenv -- npx --yes prisma@6 generate --schema=prisma/schema.prisma",
     "db:studio": "dotenv -- npx --yes prisma@6 studio --schema=prisma/schema.prisma",
     "prisma": "dotenv -- npx --yes prisma@6 --schema=prisma/schema.prisma",
@@ -52,6 +57,7 @@
     "docker:ps": "docker compose -f docker-compose.prod.yml ps"
   },
   "dependencies": {
+    "@prisma/client": "^6.19.3",
     "engine.io-client": "6.6.8"
   },
   "overrides": {
@@ -62,6 +68,7 @@
   "devDependencies": {
     "concurrently": "^9.1.2",
     "dotenv-cli": "^7.4.4",
+    "prisma": "^6.19.3",
     "turbo": "^2.11.10"
   }
 }

@@ -36,19 +36,18 @@ db-status:
 	@npm --prefix ../.. run prisma -- migrate status
 
 db-seed:
-	@npm --prefix ../.. run db:seed
+	go run ./cmd/seed
 
 db-seed-admin:
-	@npm --prefix ../.. run db:seed:admin
+	go run ./cmd/seed -mode=admin
 
 db-seed-demo:
-	@npm --prefix ../.. run db:seed:demo
+	go run ./cmd/seed -mode=demo
 
 db-seed-clear:
-	@npm --prefix ../.. run db:seed:clear
+	go run ./cmd/seed -mode=clear
 
-db-seed-reset:
-	@npm --prefix ../.. run db:seed:reset
+db-seed-reset: db-seed-clear db-seed
 
 db-reset:
 	@npm --prefix ../.. run db:reset
