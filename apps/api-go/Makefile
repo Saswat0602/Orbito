@@ -55,8 +55,15 @@ db-reset:
 run:
 	go run ./$(CMD_DIR)
 
+AIR_BIN := $(shell command -v air 2>/dev/null || echo "$$(go env GOPATH)/bin/air")
+
 dev:
-	air
+	@if [ -x "$(AIR_BIN)" ]; then \
+		"$(AIR_BIN)"; \
+	else \
+		echo "air not found; running without hot-reload (install: go install github.com/air-verse/air@latest)"; \
+		go run ./$(CMD_DIR); \
+	fi
 
 test:
 	go test -v -race ./...
