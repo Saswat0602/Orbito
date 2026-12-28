@@ -75,13 +75,19 @@ func printUsage() {
 	fmt.Println("  health           Probe local API liveness endpoint")
 	fmt.Println("  db ping          Verify PostgreSQL database connectivity")
 	fmt.Println("  db status        Display database connection status and table statistics")
+	fmt.Println("  db migrate <cmd> Run goose SQL migrations (status|version|up|up-to|down|down-to|create|baseline)")
 	fmt.Println()
 }
 
 func handleDBCommand(args []string) {
 	if len(args) == 0 {
-		fmt.Println("Usage: orbitoctl db [ping|status]")
+		fmt.Println("Usage: orbitoctl db [ping|status|migrate]")
 		os.Exit(1)
+	}
+
+	if args[0] == "migrate" {
+		handleMigrateCommand(args[1:])
+		return
 	}
 
 	loadDotEnv()
