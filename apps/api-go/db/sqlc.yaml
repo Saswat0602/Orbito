@@ -1,12 +1,7 @@
 version: "2"
 sql:
   - engine: "postgresql"
-    schema:
-      - "../../../prisma/migrations/20261106114254_init_the_orbit/migration.sql"
-      - "../../../prisma/migrations/20261210120000_user_sessions/migration.sql"
-      - "../../../prisma/migrations/20261210130000_task_optimistic_version/migration.sql"
-      - "../../../prisma/migrations/20261210140000_background_job_outbox/migration.sql"
-      - "../../../prisma/migrations/20261210150000_automation_controls/migration.sql"
+    schema: "migrations"
     queries: "queries"
     gen:
       go:

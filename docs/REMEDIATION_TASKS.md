@@ -38,14 +38,14 @@
 **Description:** Point `apps/api-go/db/sqlc.yaml` `schema:` to the `goose` migration directory, verify `sqlc generate` produces zero unintended diff in `apps/api-go/internal/platform/database/sqlc/`, and validate both fresh-DB (`up → down → up`) and cloned existing-DB baseline workflows.
 
 **Acceptance criteria:**
-- [ ] `sqlc generate -f apps/api-go/db/sqlc.yaml` succeeds with zero unexpected generated Go changes.
-- [ ] On a temporary empty DB, `orbitoctl db migrate up` creates all 46 tables + indexes, `down-to` reverts the 4 expand migrations cleanly, and `up` re-applies them.
-- [ ] On a cloned copy of `localhost:5433/orbito`, `baseline` marks the 5 existing migrations applied and `status` shows 0 pending (leaving primary `orbito` untouched until approved).
+- [x] `sqlc generate -f apps/api-go/db/sqlc.yaml` succeeds with zero unexpected generated Go changes.
+- [x] On a temporary empty DB, `orbitoctl db migrate up` creates all 46 tables + indexes, `down-to` reverts the 4 expand migrations cleanly, and `up` re-applies them.
+- [x] On a cloned copy of `localhost:5433/orbito`, `baseline` marks the 5 existing migrations applied and `status` shows 0 pending (leaving primary `orbito` untouched until approved).
 
 **Verification:**
-- [ ] Tests pass: `sqlc generate -f apps/api-go/db/sqlc.yaml && git diff --exit-code apps/api-go/internal/platform/database/sqlc/`
-- [ ] Build succeeds: `npm run build:api-go`
-- [ ] Manual check: Drop all temporary cloned/test DBs after verifying
+- [x] Tests pass: `sqlc generate -f apps/api-go/db/sqlc.yaml && git diff --exit-code apps/api-go/internal/platform/database/sqlc/`
+- [x] Build succeeds: `make -C apps/api-go build`
+- [x] Manual check: Drop all temporary cloned/test DBs after verifying
 
 **Dependencies:** Task 1
 

@@ -63,7 +63,7 @@ flowchart TD
 
 ### Phase 0 — Go-Native Migrations (`goose` + `sqlc`, Remove Prisma)
 - [x] **Task 1**: Add `goose/v3` embedded runner in `orbitoctl` and convert the 5 valid SQL migrations (dropping `20261217145112_update`)
-- [ ] **Task 2**: Point `sqlc.yaml` to `apps/api-go/db/migrations/` and verify zero-diff codegen + fresh/baseline DB flow
+- [x] **Task 2**: Point `sqlc.yaml` to `apps/api-go/db/migrations/` and verify zero-diff codegen + fresh/baseline DB flow
 - [ ] **Task 3**: Add partial unique index migration for single `ACTIVE` sprint per project
 - [ ] **Task 4**: Rewire `package.json`, `apps/api-go/Makefile`, `.github/workflows/preview.yml`, and verification scripts to `goose`
 - [ ] **Task 5**: Rewire `docker-compose.prod.yml` / Dockerfiles / `docs/DATABASE_MIGRATIONS.md` and remove obsolete Prisma files/deps
