@@ -31,7 +31,7 @@ func newMockRepo() *mockRepo {
 	}
 }
 
-func (m *mockRepo) GetTaskScope(_ context.Context, identifier string) (*sqlc.GetTaskProjectScopeForWatcherRow, error) {
+func (m *mockRepo) GetTaskScope(_ context.Context, identifier string, _ CallerContext) (*sqlc.GetTaskProjectScopeForWatcherRow, error) {
 	if s, ok := m.scopes[identifier]; ok {
 		return &s, nil
 	}
@@ -40,21 +40,12 @@ func (m *mockRepo) GetTaskScope(_ context.Context, identifier string) (*sqlc.Get
 
 func (m *mockRepo) CheckCallerMembership(_ context.Context, _, _, _, userID uuid.UUID) (sqlc.CheckCallerTaskMembershipRow, error) {
 	if u, ok := m.userAcc[userID]; ok {
-		if u.IsPm {
-			return sqlc.CheckCallerTaskMembershipRow{
-				IsPm:        true,
-				ProjectRole: sqlc.RoleMEMBER,
-			}, nil
-		}
-		if u.IsWm {
-			return sqlc.CheckCallerTaskMembershipRow{
-				IsWm:   true,
-				WsRole: sqlc.RoleMEMBER,
-			}, nil
-		}
-		if u.IsOm {
-			return sqlc.CheckCallerTaskMembershipRow{IsOm: true}, nil
-		}
+		return sqlc.CheckCallerTaskMembershipRow{
+			IsOrgOwner:  u.IsOrgOwner,
+			ProjectRole: u.ProjectRole,
+			WsRole:      u.WsRole,
+			OrgRole:     u.OrgRole,
+		}, nil
 	}
 	return sqlc.CheckCallerTaskMembershipRow{}, nil
 }
@@ -140,7 +131,7 @@ func (m *mockRepo) DeleteByID(_ context.Context, id uuid.UUID) (int64, error) {
 	return 1, nil
 }
 
-func (m *mockRepo) ListFiltered(_ context.Context, taskID, userID *uuid.UUID) ([]sqlc.ListTaskWatchersFilteredRow, error) {
+func (m *mockRepo) ListFiltered(_ context.Context, taskID, userID *uuid.UUID, _ CallerContext) ([]sqlc.ListTaskWatchersFilteredRow, error) {
 	var out []sqlc.ListTaskWatchersFilteredRow
 	for _, w := range m.watchers {
 		if taskID != nil && w.TaskID != *taskID {
@@ -171,30 +162,39 @@ func (m *mockRepo) ListForTask(_ context.Context, taskID uuid.UUID) ([]sqlc.List
 	return out, nil
 }
 
-func (m *mockRepo) ListWatchedByUser(_ context.Context, _ uuid.UUID) ([]sqlc.ListWatchedTasksByUserRow, error) {
+func (m *mockRepo) ListWatchedByUser(_ context.Context, _ uuid.UUID, _ bool) ([]sqlc.ListWatchedTasksByUserRow, error) {
 	return nil, nil
 }
 
-func (m *mockRepo) GetStatsCounts(_ context.Context, _ time.Time, _, _ *uuid.UUID) (sqlc.CountTaskWatchersTotalAndRecentRow, error) {
+func (m *mockRepo) GetStatsCounts(_ context.Context, _ time.Time, _, _ *uuid.UUID, _ CallerContext) (sqlc.CountTaskWatchersTotalAndRecentRow, error) {
 	return sqlc.CountTaskWatchersTotalAndRecentRow{TotalWatchers: int64(len(m.watchers)), RecentWatches: int64(len(m.watchers))}, nil
 }
 
-func (m *mockRepo) GroupMostWatched(_ context.Context, _ *uuid.UUID) ([]sqlc.GroupMostWatchedTasksRow, error) {
+func (m *mockRepo) GroupMostWatched(_ context.Context, _ *uuid.UUID, _ CallerContext) ([]sqlc.GroupMostWatchedTasksRow, error) {
 	return nil, nil
 }
 
 func TestTaskWatchers_LifecycleAndOwnership(t *testing.T) {
 	repo := newMockRepo()
-	taskID, userID, otherID := uuid.New(), uuid.New(), uuid.New()
+	taskID, userID, otherID, orgOnlyID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	scope := sqlc.GetTaskProjectScopeForWatcherRow{
 		TaskID: taskID, TaskSlug: "OR-1", ProjectID: uuid.New(), Visibility: sqlc.ProjectVisibilityPRIVATE,
 	}
 	repo.scopes[taskID.String()] = scope
 	repo.scopes["OR-1"] = scope
-	repo.userAcc[userID] = sqlc.CheckTargetUserTenantAccessRow{ID: userID, IsPm: true}
-	repo.userAcc[otherID] = sqlc.CheckTargetUserTenantAccessRow{ID: otherID, IsPm: true}
+	repo.userAcc[userID] = sqlc.CheckTargetUserTenantAccessRow{ID: userID, ProjectRole: sqlc.NullRole{Role: sqlc.RoleMANAGER, Valid: true}}
+	repo.userAcc[otherID] = sqlc.CheckTargetUserTenantAccessRow{ID: otherID, ProjectRole: sqlc.NullRole{Role: sqlc.RoleMEMBER, Valid: true}}
+	repo.userAcc[orgOnlyID] = sqlc.CheckTargetUserTenantAccessRow{ID: orgOnlyID, OrgRole: sqlc.NullRole{Role: sqlc.RoleMEMBER, Valid: true}}
 
-	h := NewHandler(NewService(repo))
+	svc := NewService(repo)
+	// Manager cannot add org-only member to a PRIVATE project task (403).
+	_, privErr := svc.Create(context.Background(), CreateRequest{TaskID: "OR-1", UserID: orgOnlyID.String()}, CallerContext{UserID: userID})
+	require.Error(t, privErr)
+	assert.Contains(t, privErr.Error(), "does not have access")
+
+	// Downgrade userID to MEMBER for self-toggle ownership assertions.
+	repo.userAcc[userID] = sqlc.CheckTargetUserTenantAccessRow{ID: userID, ProjectRole: sqlc.NullRole{Role: sqlc.RoleMEMBER, Valid: true}}
+	h := NewHandler(svc)
 	currentCaller := userID
 	router := Routes(h, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

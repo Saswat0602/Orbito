@@ -172,14 +172,14 @@
 **Description:** Make scalar role subqueries in `task_watchers.sql` nullable, enforce archive flags and org-scoped `t.slug` lookups in `GetTaskProjectScopeForWatcher`, and update `task_watchers/service.go` to enforce `PRIVATE` project visibility in `Create` and re-check current membership/archive status in `ListWatchedTasksByUser` and `ListTaskWatchersFiltered` (also deduplicating redundant checks in `ToggleWatch`).
 
 **Acceptance criteria:**
-- [ ] Adding an org-only member as a watcher on a `PRIVATE` project task returns `403`.
-- [ ] `GET /api/task-watchers/user/{id}/watched-tasks` omits tasks the user no longer has access to or that are archived.
-- [ ] Viewer listing watchers on a `PUBLIC` project task returns `200` (no `500` scan error).
+- [x] Adding an org-only member as a watcher on a `PRIVATE` project task returns `403`.
+- [x] `GET /api/task-watchers/user/{id}/watched-tasks` omits tasks the user no longer has access to or that are archived.
+- [x] Viewer listing watchers on a `PUBLIC` project task returns `200` (no `500` scan error).
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/task_watchers/...`
-- [ ] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
-- [ ] Manual check: Confirm `WATCHER_PRIVATE_TASK_LEAK` and `viewerOnPublicTaskWatchers` both fixed
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/task_watchers/...`
+- [x] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
+- [ ] Manual check: Confirm `WATCHER_PRIVATE_TASK_LEAK` and `viewerOnPublicTaskWatchers` both fixed — queued for Checkpoint 1/Task 32 live pass
 
 **Dependencies:** Checkpoint 0
 

@@ -14,45 +14,48 @@ import (
 
 const checkCallerTaskMembership = `-- name: CheckCallerTaskMembership :one
 SELECT
-    EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = $1 AND pm.user_id = $4) AS is_pm,
-    EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = $2 AND wm.user_id = $4) AS is_wm,
-    EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = $3 AND om.user_id = $4) AS is_om,
-    EXISTS(SELECT 1 FROM "organizations" o WHERE o.id = $3 AND o.owner_id = $4) AS is_org_owner,
-    (SELECT pm.role FROM "project_members" pm WHERE pm.project_id = $1 AND pm.user_id = $4 LIMIT 1) AS project_role,
-    (SELECT wm.role FROM "workspace_members" wm WHERE wm.workspace_id = $2 AND wm.user_id = $4 LIMIT 1) AS ws_role
+    (o.owner_id = $1::uuid) AS is_org_owner,
+    pm.role AS project_role,
+    wm.role AS ws_role,
+    om.role AS org_role
+FROM "projects" p
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+LEFT JOIN "project_members" pm ON pm.project_id = p.id AND pm.user_id = $1::uuid
+LEFT JOIN "workspace_members" wm ON wm.workspace_id = w.id AND wm.user_id = $1::uuid
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = $1::uuid
+WHERE p.id = $2::uuid
+  AND w.id = $3::uuid
+  AND o.id = $4::uuid
 `
 
 type CheckCallerTaskMembershipParams struct {
+	UserID         uuid.UUID `json:"user_id"`
 	ProjectID      uuid.UUID `json:"project_id"`
 	WorkspaceID    uuid.UUID `json:"workspace_id"`
 	OrganizationID uuid.UUID `json:"organization_id"`
-	UserID         uuid.UUID `json:"user_id"`
 }
 
 type CheckCallerTaskMembershipRow struct {
-	IsPm        bool `json:"is_pm"`
-	IsWm        bool `json:"is_wm"`
-	IsOm        bool `json:"is_om"`
-	IsOrgOwner  bool `json:"is_org_owner"`
-	ProjectRole Role `json:"project_role"`
-	WsRole      Role `json:"ws_role"`
+	IsOrgOwner  bool     `json:"is_org_owner"`
+	ProjectRole NullRole `json:"project_role"`
+	WsRole      NullRole `json:"ws_role"`
+	OrgRole     NullRole `json:"org_role"`
 }
 
 func (q *Queries) CheckCallerTaskMembership(ctx context.Context, arg CheckCallerTaskMembershipParams) (CheckCallerTaskMembershipRow, error) {
 	row := q.db.QueryRow(ctx, checkCallerTaskMembership,
+		arg.UserID,
 		arg.ProjectID,
 		arg.WorkspaceID,
 		arg.OrganizationID,
-		arg.UserID,
 	)
 	var i CheckCallerTaskMembershipRow
 	err := row.Scan(
-		&i.IsPm,
-		&i.IsWm,
-		&i.IsOm,
 		&i.IsOrgOwner,
 		&i.ProjectRole,
 		&i.WsRole,
+		&i.OrgRole,
 	)
 	return i, err
 }
@@ -62,50 +65,64 @@ SELECT
     u.id,
     u.first_name,
     u.last_name,
-    EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = $1::uuid AND pm.user_id = u.id) AS is_pm,
-    EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = $2::uuid AND wm.user_id = u.id) AS is_wm,
-    EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = $3::uuid AND om.user_id = u.id) AS is_om
+    (o.owner_id = u.id) AS is_org_owner,
+    pm.role AS project_role,
+    wm.role AS ws_role,
+    om.role AS org_role
 FROM "users" u
-WHERE u.id = $4::uuid
+CROSS JOIN "projects" p
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+LEFT JOIN "project_members" pm ON pm.project_id = p.id AND pm.user_id = u.id
+LEFT JOIN "workspace_members" wm ON wm.workspace_id = w.id AND wm.user_id = u.id
+LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = u.id
+WHERE u.id = $1::uuid
+  AND u.status = 'ACTIVE'
+  AND u.deleted_at IS NULL
+  AND p.id = $2::uuid
+  AND w.id = $3::uuid
+  AND o.id = $4::uuid
 `
 
 type CheckTargetUserTenantAccessParams struct {
+	UserID      uuid.UUID `json:"user_id"`
 	ProjectID   uuid.UUID `json:"project_id"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	OrgID       uuid.UUID `json:"org_id"`
-	UserID      uuid.UUID `json:"user_id"`
 }
 
 type CheckTargetUserTenantAccessRow struct {
-	ID        uuid.UUID `json:"id"`
-	FirstName string    `json:"first_name"`
-	LastName  string    `json:"last_name"`
-	IsPm      bool      `json:"is_pm"`
-	IsWm      bool      `json:"is_wm"`
-	IsOm      bool      `json:"is_om"`
+	ID          uuid.UUID `json:"id"`
+	FirstName   string    `json:"first_name"`
+	LastName    string    `json:"last_name"`
+	IsOrgOwner  bool      `json:"is_org_owner"`
+	ProjectRole NullRole  `json:"project_role"`
+	WsRole      NullRole  `json:"ws_role"`
+	OrgRole     NullRole  `json:"org_role"`
 }
 
 func (q *Queries) CheckTargetUserTenantAccess(ctx context.Context, arg CheckTargetUserTenantAccessParams) (CheckTargetUserTenantAccessRow, error) {
 	row := q.db.QueryRow(ctx, checkTargetUserTenantAccess,
+		arg.UserID,
 		arg.ProjectID,
 		arg.WorkspaceID,
 		arg.OrgID,
-		arg.UserID,
 	)
 	var i CheckTargetUserTenantAccessRow
 	err := row.Scan(
 		&i.ID,
 		&i.FirstName,
 		&i.LastName,
-		&i.IsPm,
-		&i.IsWm,
-		&i.IsOm,
+		&i.IsOrgOwner,
+		&i.ProjectRole,
+		&i.WsRole,
+		&i.OrgRole,
 	)
 	return i, err
 }
 
 const checkUserExistsByIDSimple = `-- name: CheckUserExistsByIDSimple :one
-SELECT EXISTS(SELECT 1 FROM "users" WHERE id = $1)
+SELECT EXISTS(SELECT 1 FROM "users" WHERE id = $1 AND deleted_at IS NULL)
 `
 
 func (q *Queries) CheckUserExistsByIDSimple(ctx context.Context, id uuid.UUID) (bool, error) {
@@ -118,16 +135,36 @@ func (q *Queries) CheckUserExistsByIDSimple(ctx context.Context, id uuid.UUID) (
 const countTaskWatchersTotalAndRecent = `-- name: CountTaskWatchersTotalAndRecent :one
 SELECT
     COUNT(*)::bigint AS total_watchers,
-    COUNT(*) FILTER (WHERE created_at >= $1::timestamp)::bigint AS recent_watches
-FROM "task_watchers"
-WHERE ($2::uuid IS NULL OR task_id = $2)
-  AND ($3::uuid IS NULL OR user_id = $3)
+    COUNT(*) FILTER (WHERE tw.created_at >= $1::timestamp)::bigint AS recent_watches
+FROM "task_watchers" tw
+JOIN "tasks" t ON tw.task_id = t.id
+JOIN "projects" p ON t.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE ($2::uuid IS NULL OR tw.task_id = $2)
+  AND ($3::uuid IS NULL OR tw.user_id = $3)
+  AND t.is_archived = false
+  AND p.archive = false
+  AND w.archive = false
+  AND o.archive = false
+  AND (
+      $4::boolean = true
+      OR o.owner_id = $5::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $5::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $5::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $5::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $5::uuid)
+      ))
+  )
 `
 
 type CountTaskWatchersTotalAndRecentParams struct {
-	Since  pgtype.Timestamp `json:"since"`
-	TaskID pgtype.UUID      `json:"task_id"`
-	UserID pgtype.UUID      `json:"user_id"`
+	Since        pgtype.Timestamp `json:"since"`
+	TaskID       pgtype.UUID      `json:"task_id"`
+	UserID       pgtype.UUID      `json:"user_id"`
+	IsSuperAdmin bool             `json:"is_super_admin"`
+	CallerUserID uuid.UUID        `json:"caller_user_id"`
 }
 
 type CountTaskWatchersTotalAndRecentRow struct {
@@ -136,7 +173,13 @@ type CountTaskWatchersTotalAndRecentRow struct {
 }
 
 func (q *Queries) CountTaskWatchersTotalAndRecent(ctx context.Context, arg CountTaskWatchersTotalAndRecentParams) (CountTaskWatchersTotalAndRecentRow, error) {
-	row := q.db.QueryRow(ctx, countTaskWatchersTotalAndRecent, arg.Since, arg.TaskID, arg.UserID)
+	row := q.db.QueryRow(ctx, countTaskWatchersTotalAndRecent,
+		arg.Since,
+		arg.TaskID,
+		arg.UserID,
+		arg.IsSuperAdmin,
+		arg.CallerUserID,
+	)
 	var i CountTaskWatchersTotalAndRecentRow
 	err := row.Scan(&i.TotalWatchers, &i.RecentWatches)
 	return i, err
@@ -221,51 +264,82 @@ SELECT
     t.id AS task_id,
     t.title AS task_title,
     t.slug AS task_slug,
+    t.is_archived,
     p.id AS project_id,
     p.name AS project_name,
     p.slug AS project_slug,
     p.visibility,
+    p.archive AS project_archived,
     p.workspace_id,
-    w.organization_id
+    w.archive AS workspace_archived,
+    w.organization_id,
+    o.archive AS org_archived
 FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
 WHERE ($1::boolean = true AND t.id = $2::uuid)
-   OR ($1::boolean = false AND t.slug = $3::text)
+   OR (
+       $1::boolean = false
+       AND t.slug = $3::text
+       AND (
+           $4::boolean = true
+           OR o.owner_id = $5::uuid
+           OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $5::uuid)
+           OR EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $5::uuid)
+           OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $5::uuid)
+       )
+   )
 LIMIT 1
 `
 
 type GetTaskProjectScopeForWatcherParams struct {
-	IsUuid   bool        `json:"is_uuid"`
-	TaskUuid pgtype.UUID `json:"task_uuid"`
-	TaskSlug string      `json:"task_slug"`
+	IsUuid       bool        `json:"is_uuid"`
+	TaskUuid     pgtype.UUID `json:"task_uuid"`
+	TaskSlug     string      `json:"task_slug"`
+	IsSuperAdmin bool        `json:"is_super_admin"`
+	CallerUserID uuid.UUID   `json:"caller_user_id"`
 }
 
 type GetTaskProjectScopeForWatcherRow struct {
-	TaskID         uuid.UUID         `json:"task_id"`
-	TaskTitle      string            `json:"task_title"`
-	TaskSlug       string            `json:"task_slug"`
-	ProjectID      uuid.UUID         `json:"project_id"`
-	ProjectName    string            `json:"project_name"`
-	ProjectSlug    string            `json:"project_slug"`
-	Visibility     ProjectVisibility `json:"visibility"`
-	WorkspaceID    uuid.UUID         `json:"workspace_id"`
-	OrganizationID uuid.UUID         `json:"organization_id"`
+	TaskID            uuid.UUID         `json:"task_id"`
+	TaskTitle         string            `json:"task_title"`
+	TaskSlug          string            `json:"task_slug"`
+	IsArchived        bool              `json:"is_archived"`
+	ProjectID         uuid.UUID         `json:"project_id"`
+	ProjectName       string            `json:"project_name"`
+	ProjectSlug       string            `json:"project_slug"`
+	Visibility        ProjectVisibility `json:"visibility"`
+	ProjectArchived   bool              `json:"project_archived"`
+	WorkspaceID       uuid.UUID         `json:"workspace_id"`
+	WorkspaceArchived bool              `json:"workspace_archived"`
+	OrganizationID    uuid.UUID         `json:"organization_id"`
+	OrgArchived       bool              `json:"org_archived"`
 }
 
 func (q *Queries) GetTaskProjectScopeForWatcher(ctx context.Context, arg GetTaskProjectScopeForWatcherParams) (GetTaskProjectScopeForWatcherRow, error) {
-	row := q.db.QueryRow(ctx, getTaskProjectScopeForWatcher, arg.IsUuid, arg.TaskUuid, arg.TaskSlug)
+	row := q.db.QueryRow(ctx, getTaskProjectScopeForWatcher,
+		arg.IsUuid,
+		arg.TaskUuid,
+		arg.TaskSlug,
+		arg.IsSuperAdmin,
+		arg.CallerUserID,
+	)
 	var i GetTaskProjectScopeForWatcherRow
 	err := row.Scan(
 		&i.TaskID,
 		&i.TaskTitle,
 		&i.TaskSlug,
+		&i.IsArchived,
 		&i.ProjectID,
 		&i.ProjectName,
 		&i.ProjectSlug,
 		&i.Visibility,
+		&i.ProjectArchived,
 		&i.WorkspaceID,
+		&i.WorkspaceArchived,
 		&i.OrganizationID,
+		&i.OrgArchived,
 	)
 	return i, err
 }
@@ -356,22 +430,46 @@ func (q *Queries) GetTaskWatcherDetailsByID(ctx context.Context, id uuid.UUID) (
 
 const groupMostWatchedTasks = `-- name: GroupMostWatchedTasks :many
 SELECT
-    task_id,
+    tw.task_id,
     COUNT(*)::bigint AS watch_count
-FROM "task_watchers"
-WHERE ($1::uuid IS NULL OR user_id = $1)
-GROUP BY task_id
+FROM "task_watchers" tw
+JOIN "tasks" t ON tw.task_id = t.id
+JOIN "projects" p ON t.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE ($1::uuid IS NULL OR tw.user_id = $1)
+  AND t.is_archived = false
+  AND p.archive = false
+  AND w.archive = false
+  AND o.archive = false
+  AND (
+      $2::boolean = true
+      OR o.owner_id = $3::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+      ))
+  )
+GROUP BY tw.task_id
 ORDER BY watch_count DESC
 LIMIT 10
 `
+
+type GroupMostWatchedTasksParams struct {
+	UserID       pgtype.UUID `json:"user_id"`
+	IsSuperAdmin bool        `json:"is_super_admin"`
+	CallerUserID uuid.UUID   `json:"caller_user_id"`
+}
 
 type GroupMostWatchedTasksRow struct {
 	TaskID     uuid.UUID `json:"task_id"`
 	WatchCount int64     `json:"watch_count"`
 }
 
-func (q *Queries) GroupMostWatchedTasks(ctx context.Context, userID pgtype.UUID) ([]GroupMostWatchedTasksRow, error) {
-	rows, err := q.db.Query(ctx, groupMostWatchedTasks, userID)
+func (q *Queries) GroupMostWatchedTasks(ctx context.Context, arg GroupMostWatchedTasksParams) ([]GroupMostWatchedTasksRow, error) {
+	rows, err := q.db.Query(ctx, groupMostWatchedTasks, arg.UserID, arg.IsSuperAdmin, arg.CallerUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -402,14 +500,32 @@ JOIN "users" u ON tw.user_id = u.id
 JOIN "tasks" t ON tw.task_id = t.id
 JOIN "task_statuses" ts ON t.status_id = ts.id
 JOIN "projects" p ON t.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
 WHERE ($1::uuid IS NULL OR tw.task_id = $1)
   AND ($2::uuid IS NULL OR tw.user_id = $2)
+  AND t.is_archived = false
+  AND p.archive = false
+  AND w.archive = false
+  AND o.archive = false
+  AND (
+      $3::boolean = true
+      OR o.owner_id = $4::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $4::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $4::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $4::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $4::uuid)
+      ))
+  )
 ORDER BY tw.created_at DESC
 `
 
 type ListTaskWatchersFilteredParams struct {
-	TaskID pgtype.UUID `json:"task_id"`
-	UserID pgtype.UUID `json:"user_id"`
+	TaskID       pgtype.UUID `json:"task_id"`
+	UserID       pgtype.UUID `json:"user_id"`
+	IsSuperAdmin bool        `json:"is_super_admin"`
+	CallerUserID uuid.UUID   `json:"caller_user_id"`
 }
 
 type ListTaskWatchersFilteredRow struct {
@@ -439,7 +555,12 @@ type ListTaskWatchersFilteredRow struct {
 }
 
 func (q *Queries) ListTaskWatchersFiltered(ctx context.Context, arg ListTaskWatchersFilteredParams) ([]ListTaskWatchersFilteredRow, error) {
-	rows, err := q.db.Query(ctx, listTaskWatchersFiltered, arg.TaskID, arg.UserID)
+	rows, err := q.db.Query(ctx, listTaskWatchersFiltered,
+		arg.TaskID,
+		arg.UserID,
+		arg.IsSuperAdmin,
+		arg.CallerUserID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -498,9 +619,28 @@ JOIN "task_statuses" ts ON t.status_id = ts.id
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
 JOIN "organizations" o ON w.organization_id = o.id
-WHERE tw.user_id = $1
+WHERE tw.user_id = $1::uuid
+  AND t.is_archived = false
+  AND p.archive = false
+  AND w.archive = false
+  AND o.archive = false
+  AND (
+      $2::boolean = true
+      OR o.owner_id = $1::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $1::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $1::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $1::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $1::uuid)
+      ))
+  )
 ORDER BY tw.created_at DESC
 `
+
+type ListWatchedTasksByUserParams struct {
+	UserID       uuid.UUID `json:"user_id"`
+	IsSuperAdmin bool      `json:"is_super_admin"`
+}
 
 type ListWatchedTasksByUserRow struct {
 	ID              uuid.UUID        `json:"id"`
@@ -533,8 +673,8 @@ type ListWatchedTasksByUserRow struct {
 	WatcherCount    int64            `json:"watcher_count"`
 }
 
-func (q *Queries) ListWatchedTasksByUser(ctx context.Context, userID uuid.UUID) ([]ListWatchedTasksByUserRow, error) {
-	rows, err := q.db.Query(ctx, listWatchedTasksByUser, userID)
+func (q *Queries) ListWatchedTasksByUser(ctx context.Context, arg ListWatchedTasksByUserParams) ([]ListWatchedTasksByUserRow, error) {
+	rows, err := q.db.Query(ctx, listWatchedTasksByUser, arg.UserID, arg.IsSuperAdmin)
 	if err != nil {
 		return nil, err
 	}

@@ -18,7 +18,7 @@ var ErrUniqueViolation = errors.New("task watcher already exists")
 
 // Repository defines persistence operations for task watchers.
 type Repository interface {
-	GetTaskScope(ctx context.Context, identifier string) (*sqlc.GetTaskProjectScopeForWatcherRow, error)
+	GetTaskScope(ctx context.Context, identifier string, caller CallerContext) (*sqlc.GetTaskProjectScopeForWatcherRow, error)
 	CheckCallerMembership(ctx context.Context, projectID, workspaceID, orgID, userID uuid.UUID) (sqlc.CheckCallerTaskMembershipRow, error)
 	CheckTargetUserAccess(ctx context.Context, projectID, workspaceID, orgID, userID uuid.UUID) (*sqlc.CheckTargetUserTenantAccessRow, error)
 	CheckUserExists(ctx context.Context, userID uuid.UUID) (bool, error)
@@ -27,11 +27,11 @@ type Repository interface {
 	FindByPair(ctx context.Context, taskID, userID uuid.UUID) (*sqlc.FindTaskWatcherByTaskAndUserRow, error)
 	DeleteByPair(ctx context.Context, taskID, userID uuid.UUID) (int64, error)
 	DeleteByID(ctx context.Context, id uuid.UUID) (int64, error)
-	ListFiltered(ctx context.Context, taskID, userID *uuid.UUID) ([]sqlc.ListTaskWatchersFilteredRow, error)
+	ListFiltered(ctx context.Context, taskID, userID *uuid.UUID, caller CallerContext) ([]sqlc.ListTaskWatchersFilteredRow, error)
 	ListForTask(ctx context.Context, taskID uuid.UUID) ([]sqlc.ListWatchersForTaskRow, error)
-	ListWatchedByUser(ctx context.Context, userID uuid.UUID) ([]sqlc.ListWatchedTasksByUserRow, error)
-	GetStatsCounts(ctx context.Context, since time.Time, taskID, userID *uuid.UUID) (sqlc.CountTaskWatchersTotalAndRecentRow, error)
-	GroupMostWatched(ctx context.Context, userID *uuid.UUID) ([]sqlc.GroupMostWatchedTasksRow, error)
+	ListWatchedByUser(ctx context.Context, userID uuid.UUID, isSuperAdmin bool) ([]sqlc.ListWatchedTasksByUserRow, error)
+	GetStatsCounts(ctx context.Context, since time.Time, taskID, userID *uuid.UUID, caller CallerContext) (sqlc.CountTaskWatchersTotalAndRecentRow, error)
+	GroupMostWatched(ctx context.Context, userID *uuid.UUID, caller CallerContext) ([]sqlc.GroupMostWatchedTasksRow, error)
 }
 
 type pgRepository struct {
@@ -43,8 +43,11 @@ func NewRepository(db *database.DB) Repository {
 	return &pgRepository{queries: db.Queries()}
 }
 
-func (r *pgRepository) GetTaskScope(ctx context.Context, identifier string) (*sqlc.GetTaskProjectScopeForWatcherRow, error) {
-	var arg sqlc.GetTaskProjectScopeForWatcherParams
+func (r *pgRepository) GetTaskScope(ctx context.Context, identifier string, caller CallerContext) (*sqlc.GetTaskProjectScopeForWatcherRow, error) {
+	arg := sqlc.GetTaskProjectScopeForWatcherParams{
+		IsSuperAdmin: caller.IsSuperAdmin,
+		CallerUserID: caller.UserID,
+	}
 	if parsed, err := uuid.Parse(identifier); err == nil {
 		arg.IsUuid = true
 		arg.TaskUuid = pgtype.UUID{Bytes: parsed, Valid: true}
@@ -150,10 +153,12 @@ func optUUID(v *uuid.UUID) pgtype.UUID {
 	return pgtype.UUID{Bytes: *v, Valid: true}
 }
 
-func (r *pgRepository) ListFiltered(ctx context.Context, taskID, userID *uuid.UUID) ([]sqlc.ListTaskWatchersFilteredRow, error) {
+func (r *pgRepository) ListFiltered(ctx context.Context, taskID, userID *uuid.UUID, caller CallerContext) ([]sqlc.ListTaskWatchersFilteredRow, error) {
 	return r.queries.ListTaskWatchersFiltered(ctx, sqlc.ListTaskWatchersFilteredParams{
-		TaskID: optUUID(taskID),
-		UserID: optUUID(userID),
+		TaskID:       optUUID(taskID),
+		UserID:       optUUID(userID),
+		IsSuperAdmin: caller.IsSuperAdmin,
+		CallerUserID: caller.UserID,
 	})
 }
 
@@ -161,18 +166,27 @@ func (r *pgRepository) ListForTask(ctx context.Context, taskID uuid.UUID) ([]sql
 	return r.queries.ListWatchersForTask(ctx, taskID)
 }
 
-func (r *pgRepository) ListWatchedByUser(ctx context.Context, userID uuid.UUID) ([]sqlc.ListWatchedTasksByUserRow, error) {
-	return r.queries.ListWatchedTasksByUser(ctx, userID)
-}
-
-func (r *pgRepository) GetStatsCounts(ctx context.Context, since time.Time, taskID, userID *uuid.UUID) (sqlc.CountTaskWatchersTotalAndRecentRow, error) {
-	return r.queries.CountTaskWatchersTotalAndRecent(ctx, sqlc.CountTaskWatchersTotalAndRecentParams{
-		Since:  pgtype.Timestamp{Time: since, Valid: true},
-		TaskID: optUUID(taskID),
-		UserID: optUUID(userID),
+func (r *pgRepository) ListWatchedByUser(ctx context.Context, userID uuid.UUID, isSuperAdmin bool) ([]sqlc.ListWatchedTasksByUserRow, error) {
+	return r.queries.ListWatchedTasksByUser(ctx, sqlc.ListWatchedTasksByUserParams{
+		UserID:       userID,
+		IsSuperAdmin: isSuperAdmin,
 	})
 }
 
-func (r *pgRepository) GroupMostWatched(ctx context.Context, userID *uuid.UUID) ([]sqlc.GroupMostWatchedTasksRow, error) {
-	return r.queries.GroupMostWatchedTasks(ctx, optUUID(userID))
+func (r *pgRepository) GetStatsCounts(ctx context.Context, since time.Time, taskID, userID *uuid.UUID, caller CallerContext) (sqlc.CountTaskWatchersTotalAndRecentRow, error) {
+	return r.queries.CountTaskWatchersTotalAndRecent(ctx, sqlc.CountTaskWatchersTotalAndRecentParams{
+		Since:        pgtype.Timestamp{Time: since, Valid: true},
+		TaskID:       optUUID(taskID),
+		UserID:       optUUID(userID),
+		IsSuperAdmin: caller.IsSuperAdmin,
+		CallerUserID: caller.UserID,
+	})
+}
+
+func (r *pgRepository) GroupMostWatched(ctx context.Context, userID *uuid.UUID, caller CallerContext) ([]sqlc.GroupMostWatchedTasksRow, error) {
+	return r.queries.GroupMostWatchedTasks(ctx, sqlc.GroupMostWatchedTasksParams{
+		UserID:       optUUID(userID),
+		IsSuperAdmin: caller.IsSuperAdmin,
+		CallerUserID: caller.UserID,
+	})
 }

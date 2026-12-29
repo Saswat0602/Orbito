@@ -40,6 +40,10 @@ func NewService(repo Repository) Service {
 	return &service{repo: repo}
 }
 
+func isScopeArchived(scope *sqlc.GetTaskProjectScopeForWatcherRow) bool {
+	return scope.IsArchived || scope.ProjectArchived || scope.WorkspaceArchived || scope.OrgArchived
+}
+
 func (s *service) resolveCallerRole(ctx context.Context, scope *sqlc.GetTaskProjectScopeForWatcherRow, caller CallerContext) (middleware.Role, error) {
 	if caller.IsSuperAdmin {
 		return middleware.RoleSuperAdmin, nil
@@ -48,26 +52,19 @@ func (s *service) resolveCallerRole(ctx context.Context, scope *sqlc.GetTaskProj
 	if err != nil {
 		return "", err
 	}
-	var orgRole sqlc.NullRole
-	if mem.IsOm {
-		orgRole = sqlc.NullRole{Role: sqlc.RoleMEMBER, Valid: true}
-	}
-	toNullRole := func(r sqlc.Role) sqlc.NullRole {
-		if r == "" {
-			return sqlc.NullRole{}
-		}
-		return sqlc.NullRole{Role: r, Valid: true}
-	}
 	return middleware.ProjectContentRole(
 		scope.Visibility,
-		toNullRole(mem.ProjectRole),
-		toNullRole(mem.WsRole),
-		orgRole,
+		mem.ProjectRole,
+		mem.WsRole,
+		mem.OrgRole,
 		mem.IsOrgOwner,
 	), nil
 }
 
 func (s *service) canAccessScope(ctx context.Context, scope *sqlc.GetTaskProjectScopeForWatcherRow, caller CallerContext) (bool, error) {
+	if !caller.IsSuperAdmin && isScopeArchived(scope) {
+		return false, nil
+	}
 	role, err := s.resolveCallerRole(ctx, scope, caller)
 	if err != nil {
 		return false, err
@@ -76,6 +73,9 @@ func (s *service) canAccessScope(ctx context.Context, scope *sqlc.GetTaskProject
 }
 
 func (s *service) canManageWatcher(ctx context.Context, scope *sqlc.GetTaskProjectScopeForWatcherRow, caller CallerContext, targetUserID uuid.UUID) error {
+	if !caller.IsSuperAdmin && isScopeArchived(scope) {
+		return apperror.Forbidden("Cannot modify watchers on an archived task or project")
+	}
 	role, err := s.resolveCallerRole(ctx, scope, caller)
 	if err != nil {
 		return apperror.Internal("Failed to verify task access")
@@ -92,24 +92,7 @@ func (s *service) canManageWatcher(ctx context.Context, scope *sqlc.GetTaskProje
 	return nil
 }
 
-func (s *service) Create(ctx context.Context, req CreateRequest, caller CallerContext) (*WatcherResponse, error) {
-	targetUserID, err := uuid.Parse(req.UserID)
-	if err != nil {
-		return nil, apperror.BadRequest("Validation failed (uuid is expected)")
-	}
-
-	scope, err := s.repo.GetTaskScope(ctx, req.TaskID)
-	if err != nil {
-		return nil, apperror.Internal("Failed to lookup task")
-	}
-	if scope == nil {
-		return nil, apperror.NotFound("Task not found")
-	}
-
-	if authErr := s.canManageWatcher(ctx, scope, caller, targetUserID); authErr != nil {
-		return nil, authErr
-	}
-
+func (s *service) createWatcherForScope(ctx context.Context, scope *sqlc.GetTaskProjectScopeForWatcherRow, targetUserID uuid.UUID) (*WatcherResponse, error) {
 	userAccess, err := s.repo.CheckTargetUserAccess(ctx, scope.ProjectID, scope.WorkspaceID, scope.OrganizationID, targetUserID)
 	if err != nil {
 		return nil, apperror.Internal("Failed to lookup user")
@@ -117,7 +100,14 @@ func (s *service) Create(ctx context.Context, req CreateRequest, caller CallerCo
 	if userAccess == nil {
 		return nil, apperror.NotFound("User not found")
 	}
-	if !userAccess.IsPm && !userAccess.IsWm && !userAccess.IsOm {
+	targetRole := middleware.ProjectContentRole(
+		scope.Visibility,
+		userAccess.ProjectRole,
+		userAccess.WsRole,
+		userAccess.OrgRole,
+		userAccess.IsOrgOwner,
+	)
+	if targetRole == "" {
 		return nil, apperror.Forbidden("User does not have access to this task")
 	}
 
@@ -137,12 +127,33 @@ func (s *service) Create(ctx context.Context, req CreateRequest, caller CallerCo
 	return &resp, nil
 }
 
+func (s *service) Create(ctx context.Context, req CreateRequest, caller CallerContext) (*WatcherResponse, error) {
+	targetUserID, err := uuid.Parse(req.UserID)
+	if err != nil {
+		return nil, apperror.BadRequest("Validation failed (uuid is expected)")
+	}
+
+	scope, err := s.repo.GetTaskScope(ctx, req.TaskID, caller)
+	if err != nil {
+		return nil, apperror.Internal("Failed to lookup task")
+	}
+	if scope == nil {
+		return nil, apperror.NotFound("Task not found")
+	}
+
+	if authErr := s.canManageWatcher(ctx, scope, caller, targetUserID); authErr != nil {
+		return nil, authErr
+	}
+
+	return s.createWatcherForScope(ctx, scope, targetUserID)
+}
+
 func (s *service) Unwatch(ctx context.Context, req CreateRequest, caller CallerContext) error {
 	targetUserID, err := uuid.Parse(req.UserID)
 	if err != nil {
 		return apperror.BadRequest("Validation failed (uuid is expected)")
 	}
-	scope, err := s.repo.GetTaskScope(ctx, req.TaskID)
+	scope, err := s.repo.GetTaskScope(ctx, req.TaskID, caller)
 	if err != nil {
 		return apperror.Internal("Failed to lookup task")
 	}
@@ -168,7 +179,7 @@ func (s *service) ToggleWatch(ctx context.Context, req CreateRequest, caller Cal
 	if err != nil {
 		return nil, apperror.BadRequest("Validation failed (uuid is expected)")
 	}
-	scope, err := s.repo.GetTaskScope(ctx, req.TaskID)
+	scope, err := s.repo.GetTaskScope(ctx, req.TaskID, caller)
 	if err != nil {
 		return nil, apperror.Internal("Failed to lookup task")
 	}
@@ -178,17 +189,17 @@ func (s *service) ToggleWatch(ctx context.Context, req CreateRequest, caller Cal
 	if authErr := s.canManageWatcher(ctx, scope, caller, targetUserID); authErr != nil {
 		return nil, authErr
 	}
-	watching, err := s.IsUserWatchingTask(ctx, targetUserID, req.TaskID, caller)
+	pair, err := s.repo.FindByPair(ctx, scope.TaskID, targetUserID)
 	if err != nil {
-		return nil, err
+		return nil, apperror.Internal("Failed to check watch state")
 	}
-	if watching {
-		if unErr := s.Unwatch(ctx, req, caller); unErr != nil {
-			return nil, unErr
+	if pair != nil {
+		if _, delErr := s.repo.DeleteByPair(ctx, scope.TaskID, targetUserID); delErr != nil {
+			return nil, apperror.Internal("Failed to unwatch task")
 		}
 		return &ToggleWatchResponse{IsWatching: false}, nil
 	}
-	created, err := s.Create(ctx, req, caller)
+	created, err := s.createWatcherForScope(ctx, scope, targetUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +209,7 @@ func (s *service) ToggleWatch(ctx context.Context, req CreateRequest, caller Cal
 func (s *service) FindAll(ctx context.Context, caller CallerContext, taskIdentifier string, userID *uuid.UUID) ([]WatcherResponse, error) {
 	var taskUUIDPtr, filterUserPtr *uuid.UUID
 	if taskIdentifier != "" {
-		scope, err := s.repo.GetTaskScope(ctx, taskIdentifier)
+		scope, err := s.repo.GetTaskScope(ctx, taskIdentifier, caller)
 		if err != nil {
 			return nil, apperror.Internal("Failed to lookup task")
 		}
@@ -223,7 +234,7 @@ func (s *service) FindAll(ctx context.Context, caller CallerContext, taskIdentif
 		}
 	}
 
-	rows, err := s.repo.ListFiltered(ctx, taskUUIDPtr, filterUserPtr)
+	rows, err := s.repo.ListFiltered(ctx, taskUUIDPtr, filterUserPtr, caller)
 	if err != nil {
 		return nil, apperror.Internal("Failed to list task watchers")
 	}
@@ -243,15 +254,13 @@ func (s *service) FindOne(ctx context.Context, id uuid.UUID, caller CallerContex
 		return nil, apperror.NotFound("Task watcher not found")
 	}
 
-	if row.UserID != caller.UserID {
-		scope, scopeErr := s.repo.GetTaskScope(ctx, row.TaskID.String())
-		if scopeErr != nil || scope == nil {
-			return nil, apperror.NotFound("Task watcher not found")
-		}
-		allowed, accErr := s.canAccessScope(ctx, scope, caller)
-		if accErr != nil || !allowed {
-			return nil, apperror.NotFound("Task watcher not found")
-		}
+	scope, scopeErr := s.repo.GetTaskScope(ctx, row.TaskID.String(), caller)
+	if scopeErr != nil || scope == nil {
+		return nil, apperror.NotFound("Task watcher not found")
+	}
+	allowed, accErr := s.canAccessScope(ctx, scope, caller)
+	if accErr != nil || !allowed {
+		return nil, apperror.NotFound("Task watcher not found")
 	}
 
 	resp := mapDetailRow(row)
@@ -259,7 +268,7 @@ func (s *service) FindOne(ctx context.Context, id uuid.UUID, caller CallerContex
 }
 
 func (s *service) GetTaskWatchers(ctx context.Context, taskIdentifier string, caller CallerContext) ([]WatcherResponse, error) {
-	scope, err := s.repo.GetTaskScope(ctx, taskIdentifier)
+	scope, err := s.repo.GetTaskScope(ctx, taskIdentifier, caller)
 	if err != nil {
 		return nil, apperror.Internal("Failed to lookup task")
 	}
@@ -295,7 +304,7 @@ func (s *service) GetUserWatchedTasks(ctx context.Context, userID uuid.UUID, cal
 	if !exists {
 		return nil, apperror.NotFound("User not found")
 	}
-	rows, err := s.repo.ListWatchedByUser(ctx, userID)
+	rows, err := s.repo.ListWatchedByUser(ctx, userID, caller.IsSuperAdmin)
 	if err != nil {
 		return nil, apperror.Internal("Failed to fetch watched tasks")
 	}
@@ -307,7 +316,7 @@ func (s *service) GetUserWatchedTasks(ctx context.Context, userID uuid.UUID, cal
 }
 
 func (s *service) IsUserWatchingTask(ctx context.Context, userID uuid.UUID, taskIdentifier string, caller CallerContext) (bool, error) {
-	scope, err := s.repo.GetTaskScope(ctx, taskIdentifier)
+	scope, err := s.repo.GetTaskScope(ctx, taskIdentifier, caller)
 	if err != nil {
 		return false, apperror.Internal("Failed to lookup task")
 	}
@@ -336,7 +345,7 @@ func (s *service) Remove(ctx context.Context, id uuid.UUID, caller CallerContext
 	if row == nil {
 		return apperror.NotFound("Task watcher not found")
 	}
-	scope, scopeErr := s.repo.GetTaskScope(ctx, row.TaskID.String())
+	scope, scopeErr := s.repo.GetTaskScope(ctx, row.TaskID.String(), caller)
 	if scopeErr != nil || scope == nil {
 		if row.UserID != caller.UserID && !caller.IsSuperAdmin {
 			return apperror.Forbidden("You can only remove your own watch on tasks")
@@ -355,7 +364,7 @@ func (s *service) Remove(ctx context.Context, id uuid.UUID, caller CallerContext
 func (s *service) GetWatcherStats(ctx context.Context, taskID, userID *uuid.UUID, caller CallerContext) (*WatcherStatsResponse, error) {
 	if !caller.IsSuperAdmin {
 		if taskID != nil {
-			scope, err := s.repo.GetTaskScope(ctx, taskID.String())
+			scope, err := s.repo.GetTaskScope(ctx, taskID.String(), caller)
 			if err != nil {
 				return nil, apperror.Internal("Failed to verify task access")
 			}
@@ -372,14 +381,14 @@ func (s *service) GetWatcherStats(ctx context.Context, taskID, userID *uuid.UUID
 		}
 	}
 	since := time.Now().UTC().Add(-7 * 24 * time.Hour)
-	counts, err := s.repo.GetStatsCounts(ctx, since, taskID, userID)
+	counts, err := s.repo.GetStatsCounts(ctx, since, taskID, userID, caller)
 	if err != nil {
 		return nil, apperror.Internal("Failed to fetch watcher statistics")
 	}
 
 	var groups []WatcherGroupCount
 	if taskID == nil {
-		rawGroups, grpErr := s.repo.GroupMostWatched(ctx, userID)
+		rawGroups, grpErr := s.repo.GroupMostWatched(ctx, userID, caller)
 		if grpErr != nil {
 			return nil, apperror.Internal("Failed to group watched tasks")
 		}
