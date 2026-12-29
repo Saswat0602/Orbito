@@ -118,6 +118,7 @@ const getOrganizationBySlugForWorkflow = `-- name: GetOrganizationBySlugForWorkf
 SELECT 
     o.id,
     o.owner_id,
+    o.archive AS org_archive,
     om.role AS member_role
 FROM "organizations" o
 LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = $2
@@ -132,13 +133,19 @@ type GetOrganizationBySlugForWorkflowParams struct {
 type GetOrganizationBySlugForWorkflowRow struct {
 	ID         uuid.UUID `json:"id"`
 	OwnerID    uuid.UUID `json:"owner_id"`
+	OrgArchive bool      `json:"org_archive"`
 	MemberRole NullRole  `json:"member_role"`
 }
 
 func (q *Queries) GetOrganizationBySlugForWorkflow(ctx context.Context, arg GetOrganizationBySlugForWorkflowParams) (GetOrganizationBySlugForWorkflowRow, error) {
 	row := q.db.QueryRow(ctx, getOrganizationBySlugForWorkflow, arg.Slug, arg.UserID)
 	var i GetOrganizationBySlugForWorkflowRow
-	err := row.Scan(&i.ID, &i.OwnerID, &i.MemberRole)
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.OrgArchive,
+		&i.MemberRole,
+	)
 	return i, err
 }
 
@@ -146,6 +153,7 @@ const getOrganizationOwnerAndUserRole = `-- name: GetOrganizationOwnerAndUserRol
 SELECT 
     o.id,
     o.owner_id,
+    o.archive AS org_archive,
     om.role AS member_role
 FROM "organizations" o
 LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = $2
@@ -160,20 +168,28 @@ type GetOrganizationOwnerAndUserRoleParams struct {
 type GetOrganizationOwnerAndUserRoleRow struct {
 	ID         uuid.UUID `json:"id"`
 	OwnerID    uuid.UUID `json:"owner_id"`
+	OrgArchive bool      `json:"org_archive"`
 	MemberRole NullRole  `json:"member_role"`
 }
 
 func (q *Queries) GetOrganizationOwnerAndUserRole(ctx context.Context, arg GetOrganizationOwnerAndUserRoleParams) (GetOrganizationOwnerAndUserRoleRow, error) {
 	row := q.db.QueryRow(ctx, getOrganizationOwnerAndUserRole, arg.ID, arg.UserID)
 	var i GetOrganizationOwnerAndUserRoleRow
-	err := row.Scan(&i.ID, &i.OwnerID, &i.MemberRole)
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.OrgArchive,
+		&i.MemberRole,
+	)
 	return i, err
 }
 
 const getUserAccessibleOrgIDs = `-- name: GetUserAccessibleOrgIDs :many
-SELECT id FROM "organizations" WHERE owner_id = $1
+SELECT org.id FROM "organizations" org WHERE org.owner_id = $1 AND org.archive = false
 UNION
-SELECT organization_id AS id FROM "organization_members" WHERE user_id = $1
+SELECT om.organization_id AS id FROM "organization_members" om
+JOIN "organizations" o ON o.id = om.organization_id
+WHERE om.user_id = $1 AND o.archive = false
 `
 
 func (q *Queries) GetUserAccessibleOrgIDs(ctx context.Context, ownerID uuid.UUID) ([]uuid.UUID, error) {
@@ -265,7 +281,9 @@ const getWorkflowOrgOwnerAndUserRole = `-- name: GetWorkflowOrgOwnerAndUserRole 
 SELECT 
     w.id AS workflow_id,
     w.organization_id,
+    w.is_default,
     o.owner_id,
+    o.archive AS org_archive,
     om.role AS member_role
 FROM "workflows" w
 JOIN "organizations" o ON w.organization_id = o.id
@@ -281,7 +299,9 @@ type GetWorkflowOrgOwnerAndUserRoleParams struct {
 type GetWorkflowOrgOwnerAndUserRoleRow struct {
 	WorkflowID     uuid.UUID `json:"workflow_id"`
 	OrganizationID uuid.UUID `json:"organization_id"`
+	IsDefault      bool      `json:"is_default"`
 	OwnerID        uuid.UUID `json:"owner_id"`
+	OrgArchive     bool      `json:"org_archive"`
 	MemberRole     NullRole  `json:"member_role"`
 }
 
@@ -291,7 +311,9 @@ func (q *Queries) GetWorkflowOrgOwnerAndUserRole(ctx context.Context, arg GetWor
 	err := row.Scan(
 		&i.WorkflowID,
 		&i.OrganizationID,
+		&i.IsDefault,
 		&i.OwnerID,
+		&i.OrgArchive,
 		&i.MemberRole,
 	)
 	return i, err

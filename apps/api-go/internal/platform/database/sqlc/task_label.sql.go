@@ -115,7 +115,7 @@ SELECT
     CASE
         WHEN u.role = 'SUPER_ADMIN' OR o.owner_id = u.id THEN 'OWNER'
         WHEN pm.role IS NOT NULL THEN pm.role::text
-        WHEN p.visibility = 'INTERNAL' OR wm.role IN ('OWNER', 'MANAGER') THEN COALESCE(wm.role::text, '')
+        WHEN p.visibility = 'INTERNAL' AND wm.role IS NOT NULL THEN wm.role::text
         WHEN p.visibility = 'PUBLIC' AND (wm.role IS NOT NULL OR om.role IS NOT NULL) THEN 'VIEWER'
         ELSE ''
     END::text AS effective_role
@@ -178,6 +178,7 @@ func (q *Queries) FindTaskForTaskLabel(ctx context.Context, arg FindTaskForTaskL
 const getLabelWorkspaceForTaskLabel = `-- name: GetLabelWorkspaceForTaskLabel :one
 SELECT
     l.id, l.name, l.color, l.description,
+    l.project_id AS label_project_id,
     p.workspace_id AS project_workspace_id,
     w.organization_id AS label_organization_id,
     EXISTS(
@@ -202,6 +203,7 @@ type GetLabelWorkspaceForTaskLabelRow struct {
 	Name                string      `json:"name"`
 	Color               string      `json:"color"`
 	Description         pgtype.Text `json:"description"`
+	LabelProjectID      uuid.UUID   `json:"label_project_id"`
 	ProjectWorkspaceID  uuid.UUID   `json:"project_workspace_id"`
 	LabelOrganizationID uuid.UUID   `json:"label_organization_id"`
 	InTargetWs          bool        `json:"in_target_ws"`
@@ -215,6 +217,7 @@ func (q *Queries) GetLabelWorkspaceForTaskLabel(ctx context.Context, arg GetLabe
 		&i.Name,
 		&i.Color,
 		&i.Description,
+		&i.LabelProjectID,
 		&i.ProjectWorkspaceID,
 		&i.LabelOrganizationID,
 		&i.InTargetWs,
@@ -303,7 +306,6 @@ WHERE NOT p.archive AND NOT w.archive AND NOT o.archive
       OR o.owner_id = u.id
       OR pm.user_id IS NOT NULL
       OR (p.visibility = 'INTERNAL' AND wm.user_id IS NOT NULL)
-      OR (wm.role IN ('OWNER', 'MANAGER'))
       OR (p.visibility = 'PUBLIC' AND (wm.user_id IS NOT NULL OR om.user_id IS NOT NULL))
   )
 `

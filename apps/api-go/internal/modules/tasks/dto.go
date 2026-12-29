@@ -48,7 +48,7 @@ type CreateTaskRequest struct {
 // UpdateTaskRequest represents PATCH /api/tasks/:id.
 type UpdateTaskRequest struct {
 	Title             *string                  `json:"title" validate:"omitempty,min=1,max=200"`
-	Description       *string                  `json:"description"`
+	Description       *string                  `json:"description" validate:"omitempty,max=20000"`
 	Type              *string                  `json:"type" validate:"omitempty,oneof=TASK STORY BUG EPIC SUBTASK"`
 	Priority          *string                  `json:"priority" validate:"omitempty,oneof=LOWEST LOW MEDIUM HIGH HIGHEST"`
 	StartDate         *string                  `json:"startDate"`

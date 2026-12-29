@@ -83,6 +83,23 @@ func (s *service) BulkCreate(ctx context.Context, req BulkCreateTasksRequest, us
 		return nil, fmt.Errorf("bulk create tasks: %w", err)
 	}
 	hydrated, _ := s.hydrateTaskListByIDs(ctx, createdIDs)
+	for i := range hydrated {
+		t := &hydrated[i]
+		if s.emitter != nil {
+			s.emitter.EmitTaskCreated(t.ProjectID, t)
+		}
+		if s.activity != nil {
+			_ = s.activity.LogTaskCreated(ctx, t.ID, t.Title, t.Slug, t, userID)
+		}
+		if s.automation != nil {
+			if tid, pErr := uuid.Parse(t.ID); pErr == nil {
+				if pid, ppErr := uuid.Parse(t.ProjectID); ppErr == nil {
+					uid := userID
+					s.automation.HandleTaskCreated(ctx, tid, pid, map[string]any{"title": t.Title}, &uid)
+				}
+			}
+		}
+	}
 	return &BulkCreateResponse{
 		Message: "Tasks created successfully",
 		Count:   len(hydrated),
@@ -172,9 +189,19 @@ func (s *service) BulkDeleteTasks(ctx context.Context, req BulkDeleteTasksReques
 
 	var deletedCount int64
 	if len(deletable) > 0 {
+		existingToDelete, _ := s.hydrateTaskListByIDs(ctx, deletable)
 		deletedCount, err = s.repo.BulkDeleteByIDs(ctx, deletable)
 		if err != nil {
 			return nil, fmt.Errorf("bulk delete tasks: %w", err)
+		}
+		for i := range existingToDelete {
+			t := &existingToDelete[i]
+			if s.emitter != nil {
+				s.emitter.EmitTaskDeleted(t.ProjectID, t.ID)
+			}
+			if s.activity != nil {
+				_ = s.activity.LogTaskDeleted(ctx, t.ID, t.Title, t, userID)
+			}
 		}
 	}
 
@@ -277,6 +304,34 @@ func (s *service) BulkUpdateTasksStatus(ctx context.Context, req BulkUpdateTasks
 	}
 
 	updatedTasks, _ := s.hydrateTaskListByIDs(ctx, updatedIDs)
+	for i := range updatedTasks {
+		t := &updatedTasks[i]
+		statusName := ""
+		statusID := ""
+		if t.Status != nil {
+			statusName = t.Status.Name
+			statusID = t.Status.ID
+		}
+		if s.emitter != nil {
+			s.emitter.EmitTaskUpdated(t.ProjectID, t.ID, t)
+			if ext, ok := s.emitter.(ExtendedEventEmitter); ok && statusID != "" {
+				ext.EmitTaskStatusChanged(t.ProjectID, t.ID, map[string]any{"newStatus": statusName, "statusId": statusID})
+			}
+		}
+		if s.activity != nil && statusName != "" {
+			_ = s.activity.LogTaskStatusChanged(ctx, t.ID, t.Title, "", statusName, userID)
+		}
+		if tid, pErr := uuid.Parse(t.ID); pErr == nil {
+			if s.notifier != nil && statusName != "" {
+				_ = s.notifier.NotifyTaskStatusChanged(ctx, tid, "", statusName, userID)
+			}
+			if s.automation != nil && statusID != "" {
+				if pid, ppErr := uuid.Parse(t.ProjectID); ppErr == nil {
+					s.automation.HandleTaskStatusChanged(ctx, tid, pid, map[string]any{"newStatus": statusName, "statusId": statusID}, userID)
+				}
+			}
+		}
+	}
 	return &BulkUpdateStatusResponse{
 		UpdatedCount: len(updatedTasks),
 		UpdatedTasks: updatedTasks,
@@ -368,9 +423,20 @@ func (s *service) BulkUpdateTasksFields(ctx context.Context, req BulkUpdateTasks
 	}
 
 	updatedTasks, _ := s.hydrateTaskListByIDs(ctx, updatedIDs)
-	if s.emitter != nil {
-		for i := range updatedTasks {
-			s.emitter.EmitTaskUpdated(updatedTasks[i].ProjectID, updatedTasks[i].ID, updatedTasks[i])
+	for i := range updatedTasks {
+		t := &updatedTasks[i]
+		if s.emitter != nil {
+			s.emitter.EmitTaskUpdated(t.ProjectID, t.ID, t)
+		}
+		if s.activity != nil {
+			_ = s.activity.LogTaskUpdated(ctx, t.ID, t.Title, nil, t, userID)
+		}
+		if s.automation != nil {
+			if tid, pErr := uuid.Parse(t.ID); pErr == nil {
+				if pid, ppErr := uuid.Parse(t.ProjectID); ppErr == nil {
+					s.automation.HandleTaskUpdated(ctx, tid, pid, map[string]any{"title": t.Title}, userID)
+				}
+			}
 		}
 	}
 	return &BulkUpdateStatusResponse{
@@ -450,6 +516,28 @@ func (s *service) BulkAssignTasks(ctx context.Context, req BulkAssignTasksReques
 	}
 
 	updatedTasks, _ := s.hydrateTaskListByIDs(ctx, allowed)
+	for i := range updatedTasks {
+		t := &updatedTasks[i]
+		if s.emitter != nil {
+			s.emitter.EmitTaskUpdated(t.ProjectID, t.ID, t)
+			if ext, ok := s.emitter.(ExtendedEventEmitter); ok && len(assigneeUUIDs) > 0 {
+				ext.EmitTaskAssigned(t.ProjectID, t.ID, map[string]any{"assigneeId": assigneeUUIDs[0].String()})
+			}
+		}
+		if s.activity != nil && len(assigneeUUIDs) > 0 {
+			_ = s.activity.LogTaskAssigned(ctx, t.ID, t.Title, assigneeUUIDs[0].String(), userID)
+		}
+		if tid, pErr := uuid.Parse(t.ID); pErr == nil {
+			if s.notifier != nil && len(assigneeUUIDs) > 0 {
+				_ = s.notifier.NotifyTaskAssigned(ctx, tid, assigneeUUIDs, userID)
+			}
+			if s.automation != nil && len(assigneeUUIDs) > 0 {
+				if pid, ppErr := uuid.Parse(t.ProjectID); ppErr == nil {
+					s.automation.HandleTaskAssigned(ctx, tid, pid, assigneeUUIDs[0].String(), userID)
+				}
+			}
+		}
+	}
 	return &BulkAssignResponse{
 		AssignedCount: len(updatedTasks),
 		UpdatedTasks:  updatedTasks,

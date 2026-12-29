@@ -16,6 +16,11 @@ type EventEmitter interface {
 	EmitCommentAdded(projectID, taskID string, comment any)
 }
 
+// CommentUpdatedEmitter optionally emits real-time updates when a comment is edited.
+type CommentUpdatedEmitter interface {
+	EmitCommentUpdated(projectID, taskID string, comment any)
+}
+
 // NotificationHooks delivers mention/comment notifications & outbound email replies (optional, wired in Phases 5-6).
 type NotificationHooks interface {
 	OnCommentCreated(ctx context.Context, commentID, taskID, authorID uuid.UUID, content string)
@@ -184,6 +189,9 @@ func (s *service) FindAll(ctx context.Context, taskIdentifier string, userID uui
 	if limit < 1 {
 		limit = 10
 	}
+	if limit > 100 {
+		limit = 100
+	}
 	if sort != "asc" {
 		sort = "desc"
 	}
@@ -240,6 +248,9 @@ func (s *service) FindWithMiddlePagination(ctx context.Context, taskIdentifier s
 	}
 	if limit < 1 {
 		limit = 5
+	}
+	if limit > 100 {
+		limit = 100
 	}
 	if oldestCount < 0 {
 		oldestCount = 2
@@ -447,6 +458,11 @@ func (s *service) Update(ctx context.Context, id uuid.UUID, req UpdateRequest, u
 	resp := mapDetailRow(detail, nil, false, false)
 	if s.notifier != nil {
 		s.notifier.OnCommentUpdated(ctx, id, existing.TaskID, userID, existing.Content, cleanContent)
+	}
+	if s.events != nil {
+		if updEmitter, ok := s.events.(CommentUpdatedEmitter); ok {
+			updEmitter.EmitCommentUpdated(acc.ProjectID.String(), existing.TaskID.String(), resp)
+		}
 	}
 	return &resp, nil
 }

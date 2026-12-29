@@ -570,7 +570,8 @@ func (s *service) Update(ctx context.Context, idOrSlug string, req UpdateTaskReq
 		}
 		newStatusName = st.Name
 		params.StatusID = pgtype.UUID{Bytes: sid, Valid: true}
-	} else if req.ClearCompletedAt {
+	}
+	if req.ClearCompletedAt {
 		params.ClearCompletedAt = true
 	} else if req.CompletedAt != nil && *req.CompletedAt != "" {
 		parsed, ok := parseISO8601(*req.CompletedAt)
@@ -633,35 +634,39 @@ func (s *service) Update(ctx context.Context, idOrSlug string, req UpdateTaskReq
 			}
 		}
 	}
+	statusChanged := req.StatusID != nil && newStatusName != "" && newStatusName != oldStatusName
+	assigneesChanged := assigneeUUIDs != nil && len(*assigneeUUIDs) > 0
 	if s.activity != nil {
-		switch {
-		case req.StatusID != nil && newStatusName != "":
+		if statusChanged {
 			_ = s.activity.LogTaskStatusChanged(ctx, res.ID, res.Title, oldStatusName, newStatusName, userID)
-		case assigneeUUIDs != nil && len(*assigneeUUIDs) > 0:
+		}
+		if assigneesChanged {
 			_ = s.activity.LogTaskAssigned(ctx, res.ID, res.Title, (*assigneeUUIDs)[0].String(), userID)
-		default:
+		}
+		if !statusChanged && !assigneesChanged {
 			_ = s.activity.LogTaskUpdated(ctx, res.ID, res.Title, nil, res, userID)
 		}
 	}
 	if s.notifier != nil {
-		if req.StatusID != nil && newStatusName != "" && newStatusName != oldStatusName {
+		if statusChanged {
 			_ = s.notifier.NotifyTaskStatusChanged(ctx, taskRow.ID, oldStatusName, newStatusName, userID)
 		}
-		if assigneeUUIDs != nil && len(*assigneeUUIDs) > 0 {
+		if assigneesChanged {
 			_ = s.notifier.NotifyTaskAssigned(ctx, taskRow.ID, *assigneeUUIDs, userID)
 		}
 	}
 	if s.automation != nil {
-		switch {
-		case req.StatusID != nil && newStatusName != "" && newStatusName != oldStatusName:
+		if statusChanged {
 			s.automation.HandleTaskStatusChanged(ctx, taskRow.ID, taskRow.ProjectID, map[string]any{
 				"oldStatus": oldStatusName,
 				"newStatus": newStatusName,
 				"statusId":  *req.StatusID,
 			}, userID)
-		case assigneeUUIDs != nil && len(*assigneeUUIDs) > 0:
+		}
+		if assigneesChanged {
 			s.automation.HandleTaskAssigned(ctx, taskRow.ID, taskRow.ProjectID, (*assigneeUUIDs)[0].String(), userID)
-		default:
+		}
+		if !statusChanged && !assigneesChanged {
 			s.automation.HandleTaskUpdated(ctx, taskRow.ID, taskRow.ProjectID, map[string]any{
 				"title": res.Title,
 			}, userID)

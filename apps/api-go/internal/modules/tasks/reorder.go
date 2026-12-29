@@ -91,7 +91,7 @@ func taskInRankScope(task *sqlc.GetTaskAccessDetailsRow, scope sqlc.ScopeType, i
 }
 
 func canRankTask(task *sqlc.GetTaskAccessDetailsRow, scope sqlc.ScopeType, userID uuid.UUID, isSuperAdmin bool, minimum middleware.Role) bool {
-	if task.OrgArchived {
+	if task.IsArchived || task.ProjectArchived || task.WorkspaceArchived || task.OrgArchived {
 		return false
 	}
 	if isSuperAdmin || task.OrgOwnerID == userID {

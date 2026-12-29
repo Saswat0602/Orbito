@@ -130,14 +130,17 @@ JOIN "task_statuses" s ON t.status_id = s.id
 WHERE s.workflow_id = $1;
 
 -- name: GetUserAccessibleOrgIDs :many
-SELECT id FROM "organizations" WHERE owner_id = $1
+SELECT org.id FROM "organizations" org WHERE org.owner_id = $1 AND org.archive = false
 UNION
-SELECT organization_id AS id FROM "organization_members" WHERE user_id = $1;
+SELECT om.organization_id AS id FROM "organization_members" om
+JOIN "organizations" o ON o.id = om.organization_id
+WHERE om.user_id = $1 AND o.archive = false;
 
 -- name: GetOrganizationOwnerAndUserRole :one
 SELECT 
     o.id,
     o.owner_id,
+    o.archive AS org_archive,
     om.role AS member_role
 FROM "organizations" o
 LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = $2
@@ -147,7 +150,9 @@ WHERE o.id = $1;
 SELECT 
     w.id AS workflow_id,
     w.organization_id,
+    w.is_default,
     o.owner_id,
+    o.archive AS org_archive,
     om.role AS member_role
 FROM "workflows" w
 JOIN "organizations" o ON w.organization_id = o.id
@@ -158,6 +163,7 @@ WHERE w.id = $1;
 SELECT 
     o.id,
     o.owner_id,
+    o.archive AS org_archive,
     om.role AS member_role
 FROM "organizations" o
 LEFT JOIN "organization_members" om ON om.organization_id = o.id AND om.user_id = $2

@@ -60,8 +60,8 @@ func (s *service) AssignLabel(ctx context.Context, req AssignRequest, userID uui
 	if lbl == nil {
 		return nil, apperror.NotFound("Label not found")
 	}
-	if lbl.LabelOrganizationID != task.OrganizationID || (lbl.ProjectWorkspaceID != task.WorkspaceID && !lbl.InTargetWs) {
-		return nil, apperror.BadRequest("Label does not belong to the same organization and workspace as the task")
+	if lbl.LabelOrganizationID != task.OrganizationID || (lbl.LabelProjectID != task.ProjectID && !lbl.InTargetWs) {
+		return nil, apperror.BadRequest("Label does not belong to this project or workspace")
 	}
 
 	exists, err := s.repo.CheckAssignmentExists(ctx, task.TaskID, labelID)
@@ -136,7 +136,7 @@ func (s *service) FindAll(ctx context.Context, userID uuid.UUID) ([]AssignmentRe
 		return nil, apperror.Internal("Failed to resolve accessible projects")
 	}
 	if len(projectIDs) == 0 {
-		return nil, apperror.Forbidden("You do not have permission to view task labels")
+		return []AssignmentResponse{}, nil
 	}
 
 	rows, err := s.repo.ListByProjectIDs(ctx, projectIDs)

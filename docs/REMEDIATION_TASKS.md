@@ -653,13 +653,13 @@
 **Description:** Fix `tasks/service.go:429` (`ClearCompletedAt` skipped with `StatusID`) and `:493-522` (emit all changed events instead of `switch` first match), add activity/notification/automation/WS hooks to `tasks/bulk.go`, add `max=20000` on `UpdateTaskRequest.Description` (`tasks/dto.go:49`), check all archive flags in `tasks/reorder.go`, enforce `org.archive` + block deleting default workflow + stop leaking `err.Error()` in `workflows`, return `[]` for 0-project users & block cross-project label assignment in `task_label`, and cap `?limit=` + emit WS event on update in `task_comments`.
 
 **Acceptance criteria:**
-- [ ] Updating both status and assignees logs/emits both events; `ClearCompletedAt` works alongside `StatusID`.
-- [ ] `task_label` returns `200 []` for a new user with 0 projects and rejects assigning Project A's label to Project B.
-- [ ] Default workflow cannot be deleted; `task_comments` clamps `?limit=` to a safe maximum and emits update event.
+- [x] Updating both status and assignees logs/emits both events; `ClearCompletedAt` works alongside `StatusID`.
+- [x] `task_label` returns `200 []` for a new user with 0 projects and rejects assigning Project A's label to Project B.
+- [x] Default workflow cannot be deleted; `task_comments` clamps `?limit=` to a safe maximum and emits update event.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/tasks/... ./internal/modules/workflows/... ./internal/modules/task_label/... ./internal/modules/task_comments/...`
-- [ ] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/tasks/... ./internal/modules/workflows/... ./internal/modules/task_label/... ./internal/modules/task_comments/...`
+- [x] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
 
 **Dependencies:** Task 6
 

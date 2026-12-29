@@ -34,16 +34,14 @@ func NewService(repo Repository) Service {
 }
 
 func (s *service) assertOrgMember(ctx context.Context, orgID uuid.UUID, userID uuid.UUID, isSuperAdmin bool, minRole middleware.Role) error {
-	if isSuperAdmin {
-		return nil
-	}
-
 	row, err := s.repo.GetOrgOwnerAndUserRole(ctx, orgID, userID)
 	if err != nil {
 		return apperror.NotFound("Organization not found")
 	}
-
-	if row.OwnerID == userID {
+	if row.OrgArchive && minRole != "" {
+		return apperror.Forbidden("Cannot modify workflows in an archived organization")
+	}
+	if isSuperAdmin || row.OwnerID == userID {
 		return nil
 	}
 
@@ -65,6 +63,9 @@ func (s *service) assertOrgMemberForWorkflow(ctx context.Context, workflowID uui
 	row, err := s.repo.GetWorkflowOrgOwnerAndUserRole(ctx, workflowID, userID)
 	if err != nil {
 		return nil, apperror.NotFound("Workflow not found")
+	}
+	if row.OrgArchive && minRole != "" {
+		return nil, apperror.Forbidden("Cannot modify workflows in an archived organization")
 	}
 
 	if isSuperAdmin || row.OwnerID == userID {
@@ -132,7 +133,7 @@ func (s *service) Create(ctx context.Context, req CreateWorkflowRequest, current
 	}
 
 	if _, err := s.repo.Create(ctx, wfParams, statusParams); err != nil {
-		return nil, apperror.Internal("Failed to create workflow: " + err.Error())
+		return nil, apperror.Internal("Failed to create workflow")
 	}
 
 	return s.FindOne(ctx, wfID, currentUserID, isSuperAdmin)
@@ -145,7 +146,7 @@ func (s *service) FindAll(ctx context.Context, orgID *uuid.UUID, currentUserID u
 		}
 		rows, err := s.repo.ListByOrgID(ctx, *orgID)
 		if err != nil {
-			return nil, apperror.Internal("Failed to list workflows: " + err.Error())
+			return nil, apperror.Internal("Failed to list workflows")
 		}
 		return s.mapOrgWorkflowRows(ctx, rows)
 	}
@@ -153,14 +154,14 @@ func (s *service) FindAll(ctx context.Context, orgID *uuid.UUID, currentUserID u
 	if isSuperAdmin {
 		rows, err := s.repo.ListAll(ctx)
 		if err != nil {
-			return nil, apperror.Internal("Failed to list workflows: " + err.Error())
+			return nil, apperror.Internal("Failed to list workflows")
 		}
 		return s.mapAllWorkflowRows(ctx, rows)
 	}
 
 	accessibleOrgs, err := s.repo.GetUserAccessibleOrgIDs(ctx, currentUserID)
 	if err != nil {
-		return nil, apperror.Internal("Failed to get accessible organizations: " + err.Error())
+		return nil, apperror.Internal("Failed to get accessible organizations")
 	}
 	if len(accessibleOrgs) == 0 {
 		return []WorkflowResponse{}, nil
@@ -168,7 +169,7 @@ func (s *service) FindAll(ctx context.Context, orgID *uuid.UUID, currentUserID u
 
 	rows, err := s.repo.ListByOrgIDs(ctx, accessibleOrgs)
 	if err != nil {
-		return nil, apperror.Internal("Failed to list workflows: " + err.Error())
+		return nil, apperror.Internal("Failed to list workflows")
 	}
 	return s.mapOrgIDsWorkflowRows(ctx, rows)
 }
@@ -190,7 +191,7 @@ func (s *service) FindByOrganizationSlug(ctx context.Context, slug string, curre
 
 	rows, err := s.repo.ListByOrgID(ctx, orgRow.ID)
 	if err != nil {
-		return nil, apperror.Internal("Failed to list workflows: " + err.Error())
+		return nil, apperror.Internal("Failed to list workflows")
 	}
 
 	return s.mapOrgWorkflowRows(ctx, rows)
@@ -208,12 +209,12 @@ func (s *service) FindOne(ctx context.Context, id uuid.UUID, currentUserID uuid.
 
 	statuses, err := s.repo.FindStatusesByWorkflowID(ctx, id)
 	if err != nil {
-		return nil, apperror.Internal("Failed to fetch workflow statuses: " + err.Error())
+		return nil, apperror.Internal("Failed to fetch workflow statuses")
 	}
 
 	transitions, err := s.repo.FindTransitionsByWorkflowID(ctx, id)
 	if err != nil {
-		return nil, apperror.Internal("Failed to fetch workflow transitions: " + err.Error())
+		return nil, apperror.Internal("Failed to fetch workflow transitions")
 	}
 
 	activeCount, _ := s.repo.CountActiveStatuses(ctx, id)
@@ -321,7 +322,7 @@ func (s *service) GetDefaultWorkflow(ctx context.Context, orgID uuid.UUID, curre
 
 	statuses, err := s.repo.FindStatusesByWorkflowID(ctx, wfRow.ID)
 	if err != nil {
-		return nil, apperror.Internal("Failed to fetch workflow statuses: " + err.Error())
+		return nil, apperror.Internal("Failed to fetch workflow statuses")
 	}
 
 	statusResponses := make([]TaskStatusResponse, 0, len(statuses))
@@ -369,7 +370,7 @@ func (s *service) Update(ctx context.Context, id uuid.UUID, req UpdateWorkflowRe
 	}
 
 	if _, err := s.repo.Update(ctx, id, wfOrg.OrganizationID, req.Name, req.Description, req.IsDefault, currentUserID); err != nil {
-		return nil, apperror.Internal("Failed to update workflow: " + err.Error())
+		return nil, apperror.Internal("Failed to update workflow")
 	}
 
 	return s.FindOne(ctx, id, currentUserID, isSuperAdmin)
@@ -390,25 +391,29 @@ func (s *service) MakeDefault(ctx context.Context, id uuid.UUID, orgID uuid.UUID
 	}
 
 	if _, err := s.repo.SetDefault(ctx, id, orgID, currentUserID); err != nil {
-		return nil, apperror.Internal("Failed to set workflow as default: " + err.Error())
+		return nil, apperror.Internal("Failed to set workflow as default")
 	}
 
 	return s.FindOne(ctx, id, currentUserID, isSuperAdmin)
 }
 
 func (s *service) Delete(ctx context.Context, id uuid.UUID, currentUserID uuid.UUID, isSuperAdmin bool) error {
-	if _, err := s.assertOrgMemberForWorkflow(ctx, id, currentUserID, isSuperAdmin, middleware.RoleManager); err != nil {
+	row, err := s.assertOrgMemberForWorkflow(ctx, id, currentUserID, isSuperAdmin, middleware.RoleManager)
+	if err != nil {
 		return err
+	}
+	if row.IsDefault {
+		return apperror.BadRequest("Cannot delete the default workflow")
 	}
 
 	projectCount, err := s.repo.CountProjectsUsingWorkflow(ctx, id)
 	if err != nil {
-		return apperror.Internal("Failed to check project dependencies: " + err.Error())
+		return apperror.Internal("Failed to check project dependencies")
 	}
 
 	taskCount, err := s.repo.CountTasksUsingWorkflow(ctx, id)
 	if err != nil {
-		return apperror.Internal("Failed to check task dependencies: " + err.Error())
+		return apperror.Internal("Failed to check task dependencies")
 	}
 
 	if projectCount > 0 || taskCount > 0 {
@@ -434,7 +439,7 @@ func (s *service) Delete(ctx context.Context, id uuid.UUID, currentUserID uuid.U
 	}
 
 	if err := s.repo.Delete(ctx, id); err != nil {
-		return apperror.Internal("Failed to delete workflow: " + err.Error())
+		return apperror.Internal("Failed to delete workflow")
 	}
 
 	return nil

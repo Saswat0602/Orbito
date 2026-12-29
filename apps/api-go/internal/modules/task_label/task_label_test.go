@@ -128,8 +128,8 @@ func TestTaskLabels_Workflow(t *testing.T) {
 	repo.tasks[viewerTaskID.String()] = sqlc.FindTaskForTaskLabelRow{
 		TaskID: viewerTaskID, TaskSlug: "OR-11", ProjectID: projID, WorkspaceID: wsID, OrganizationID: orgID, EffectiveRole: string(middleware.RoleViewer),
 	}
-	repo.labels[lbl1] = sqlc.GetLabelWorkspaceForTaskLabelRow{ID: lbl1, Name: "bug", Color: "#f00", ProjectWorkspaceID: wsID, LabelOrganizationID: orgID}
-	repo.labels[lbl2] = sqlc.GetLabelWorkspaceForTaskLabelRow{ID: lbl2, Name: "feat", Color: "#0f0", LabelOrganizationID: orgID, InTargetWs: true}
+	repo.labels[lbl1] = sqlc.GetLabelWorkspaceForTaskLabelRow{ID: lbl1, Name: "bug", Color: "#f00", LabelProjectID: projID, ProjectWorkspaceID: wsID, LabelOrganizationID: orgID}
+	repo.labels[lbl2] = sqlc.GetLabelWorkspaceForTaskLabelRow{ID: lbl2, Name: "feat", Color: "#0f0", LabelProjectID: projID, LabelOrganizationID: orgID, InTargetWs: true}
 
 	h := NewHandler(NewService(repo))
 	router := Routes(h, func(next http.Handler) http.Handler {
