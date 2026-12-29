@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -270,6 +271,29 @@ func TestInboxEncryptionRulesSyncAndConvert(t *testing.T) {
 	r.ServeHTTP(tplRec, tplReq)
 	assert.Equal(t, http.StatusOK, tplRec.Code)
 	assert.Contains(t, tplRec.Body.String(), "Auto Reply - Support")
+
+	tpl404Req := httptest.NewRequest(http.MethodGet, "/email-templates/does-not-exist", nil)
+	tpl404Rec := httptest.NewRecorder()
+	r.ServeHTTP(tpl404Rec, tpl404Req)
+	assert.Equal(t, http.StatusNotFound, tpl404Rec.Code)
+
+	// SSRF guard blocks loopback, RFC1918, and cloud metadata IPs
+	for _, badHost := range []string{"127.0.0.1", "10.0.0.1", "169.254.169.254", "192.168.1.1", "::1"} {
+		_, sErr := resolveSafeMailAddr(context.Background(), badHost, 993)
+		assert.Error(t, sErr, "expected SSRF rejection for %s", badHost)
+	}
+
+	// Reply MIME strips CRLF from display name, email, subject, and message ID
+	mime := string(buildReplyMIME(&sqlc.GetCommentEmailReplyContextRow{
+		AccountEmail:       pgtype.Text{String: "bot@orbito.io\r\nBcc: evil@attacker.io", Valid: true},
+		AccountDisplayName: pgtype.Text{String: "Support\r\nX-Inject: 1", Valid: true},
+		OrigMessageID:      pgtype.Text{String: "<orig@ex.com\r\nX-Bad: 2>", Valid: true},
+	}, "<msg@orbito>", []string{"to@ex.com\r\nCc: x@y.com"}, "Re: Hi\r\nBcc: evil@x.com", "<p>ok</p>"))
+	head := strings.Split(mime, "\r\n\r\n")[0]
+	assert.NotContains(t, head, "\nBcc:")
+	assert.NotContains(t, head, "\nX-Inject:")
+	assert.NotContains(t, head, "\nX-Bad:")
+	assert.NotContains(t, head, "\nCc:")
 
 	body, _ := json.Marshal(map[string]string{})
 	ignReq := httptest.NewRequest(http.MethodPost, "/projects/"+projID.String()+"/inbox/messages/"+msgID.String()+"/ignore", bytes.NewReader(body))

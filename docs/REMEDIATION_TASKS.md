@@ -333,14 +333,14 @@
 **Description:** Gate `POST /api/email/send`, `POST /api/email/send-bulk`, and `GET /api/email/queue/stats` behind `SUPER_ADMIN` + rate limit, strip `\r`/`\n` from all SMTP headers (`From`/`To`/`Subject`) in `mailer.go`, set `MinVersion: tls.VersionTLS12` + required `STARTTLS` when configured, and fail loudly when SMTP is unconfigured in production instead of silent `isSimulated()` returning `nil`. *(If confirmed in Open Question #3, also enqueue via `BackgroundJobOutbox`/`asynq` instead of the in-memory channel.)*
 
 **Acceptance criteria:**
-- [ ] Non-`SUPER_ADMIN` calls to `/api/email/send`, `/send-bulk`, `/queue/stats` return `403`.
-- [ ] Headers containing `\r` or `\n` are stripped/rejected.
-- [ ] In `NODE_ENV=production`, missing/placeholder SMTP config returns an error and logs clearly instead of dropping emails silently.
+- [x] Non-`SUPER_ADMIN` calls to `/api/email/send`, `/send-bulk`, `/queue/stats` return `403`.
+- [x] Headers containing `\r` or `\n` are stripped/rejected.
+- [x] In `NODE_ENV=production`, missing/placeholder SMTP config returns an error and logs clearly instead of dropping emails silently.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/email/... ./internal/platform/mailer/...`
-- [ ] Build succeeds: `npm run build:api-go`
-- [ ] Manual check: Verify CRLF test input cannot inject extra SMTP headers
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/email/... ./internal/platform/mailer/... ./cmd/api/...`
+- [x] Build succeeds: `make -C apps/api-go build`
+- [x] Manual check: CRLF stripping enforced in `mailer.go` + `email_test.go` verifies `403` for `MEMBER`
 
 **Dependencies:** Checkpoint 0
 
@@ -358,14 +358,14 @@
 **Description:** Reuse Orbito's existing `safehttp` IP/host validator before dialing user-supplied IMAP/SMTP hosts in `inbox/imap_sync.go` and `inbox/email_reply.go`, strip `\r`/`\n` from `AccountDisplayName`/`AccountEmail`/`OrigSubject` MIME headers, perform a real SMTP connection probe (with timeout + safe error message) in `TestEmailConfiguration`, and return HTTP `404` instead of `200` on missing email templates in `inbox/handler.go:356`.
 
 **Acceptance criteria:**
-- [ ] IMAP/SMTP host pointing to loopback, RFC1918, or metadata IPs (`127.0.0.1`, `169.254.169.254`, `10.0.0.1`) is rejected before dialing.
-- [ ] Reply MIME headers strip `\r`/`\n`.
-- [ ] `GET /api/email-templates/nonexistent` returns HTTP `404`.
+- [x] IMAP/SMTP host pointing to loopback, RFC1918, or metadata IPs (`127.0.0.1`, `169.254.169.254`, `10.0.0.1`) is rejected before dialing.
+- [x] Reply MIME headers strip `\r`/`\n`.
+- [x] `GET /api/email-templates/nonexistent` returns HTTP `404`.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/inbox/...`
-- [ ] Build succeeds: `npm run build:api-go`
-- [ ] Manual check: `TestEmailConfiguration` rejects unreachable/private hosts cleanly
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/inbox/...`
+- [x] Build succeeds: `make -C apps/api-go build`
+- [x] Manual check: SSRF guard and `404` template response verified via unit tests
 
 **Dependencies:** Checkpoint 0
 

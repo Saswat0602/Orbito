@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/mail"
 	"strings"
 	"time"
@@ -240,7 +239,10 @@ func defaultIMAPDialer(host string, port int, user, pass, servername string, use
 	if host == "" {
 		return nil, fmt.Errorf("IMAP host is not configured")
 	}
-	addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
+	addr, sErr := resolveSafeMailAddr(context.Background(), host, port)
+	if sErr != nil {
+		return nil, sErr
+	}
 	sni := servername
 	if sni == "" {
 		sni = host

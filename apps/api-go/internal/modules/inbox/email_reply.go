@@ -6,14 +6,47 @@ import (
 	"fmt"
 	"html"
 	"net"
+	"net/netip"
 	"net/smtp"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
+	"github.com/orbito/api-go/internal/platform/safehttp"
 	"github.com/orbito/api-go/internal/shared/apperror"
 	"github.com/orbito/api-go/internal/shared/sanitize"
 )
+
+func stripMIMECRLF(s string) string {
+	return strings.NewReplacer("\r", "", "\n", "").Replace(s)
+}
+
+func resolveSafeMailAddr(ctx context.Context, host string, port int) (string, error) {
+	trimmed := strings.TrimSpace(host)
+	if trimmed == "" || port <= 0 || port > 65535 {
+		return "", fmt.Errorf("invalid mail server host or port")
+	}
+	if ip, err := netip.ParseAddr(trimmed); err == nil {
+		if safehttp.IsPrivateIP(ip) {
+			return "", fmt.Errorf("private or loopback mail server addresses are not permitted")
+		}
+		return net.JoinHostPort(ip.Unmap().String(), fmt.Sprintf("%d", port)), nil
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupIPAddr(lookupCtx, trimmed)
+	if err != nil || len(addrs) == 0 {
+		return "", fmt.Errorf("failed to resolve mail server hostname")
+	}
+	for _, a := range addrs {
+		ip, ok := netip.AddrFromSlice(a.IP)
+		if !ok || safehttp.IsPrivateIP(ip) {
+			return "", fmt.Errorf("mail server resolves to a non-public IP address")
+		}
+	}
+	return net.JoinHostPort(addrs[0].IP.String(), fmt.Sprintf("%d", port)), nil
+}
 
 func (s *service) SendCommentAsEmail(ctx context.Context, commentID uuid.UUID) (map[string]any, error) {
 	rc, err := s.repo.GetCommentReplyContext(ctx, commentID)
@@ -99,10 +132,24 @@ func (s *service) TestEmailConfiguration(ctx context.Context, accountID uuid.UUI
 		_ = client.Close()
 	}
 
-	smtpOK := acct.SmtpHost.Valid && acct.SmtpHost.String != ""
+	smtpOK := false
 	var smtpErrStr string
-	if !smtpOK {
+	if !acct.SmtpHost.Valid || strings.TrimSpace(acct.SmtpHost.String) == "" {
 		smtpErrStr = "SMTP host is not configured"
+	} else {
+		smtpPass := acct.SmtpPassword.String
+		if s.crypto != nil && smtpPass != "" {
+			smtpPass = s.crypto.Decrypt(smtpPass)
+		}
+		smtpPort := int32(587)
+		if acct.SmtpPort.Valid && acct.SmtpPort.Int32 > 0 {
+			smtpPort = acct.SmtpPort.Int32
+		}
+		if sErr := probeSMTPConnection(ctx, acct.SmtpHost.String, smtpPort, acct.SmtpUsername.String, smtpPass, acct.SmtpServername.String, acct.SmtpRequireTls); sErr != nil {
+			smtpErrStr = sErr.Error()
+		} else {
+			smtpOK = true
+		}
 	}
 	return map[string]any{
 		"imap": map[string]any{"success": imapOK, "error": imapErrStr},
@@ -111,53 +158,87 @@ func (s *service) TestEmailConfiguration(ctx context.Context, accountID uuid.UUI
 }
 
 func buildReplyMIME(rc *sqlc.GetCommentEmailReplyContextRow, msgID string, recipients []string, subject, bodyHTML string) []byte {
-	from := rc.AccountEmail.String
+	acctEmail := strings.TrimSpace(stripMIMECRLF(rc.AccountEmail.String))
+	from := acctEmail
 	if rc.AccountDisplayName.Valid && rc.AccountDisplayName.String != "" {
-		from = fmt.Sprintf(`"%s" <%s>`, rc.AccountDisplayName.String, from)
+		safeName := strings.ReplaceAll(stripMIMECRLF(rc.AccountDisplayName.String), `"`, "")
+		from = fmt.Sprintf(`"%s" <%s>`, safeName, acctEmail)
+	}
+	safeRecipients := make([]string, 0, len(recipients))
+	for _, r := range recipients {
+		if cleaned := strings.TrimSpace(stripMIMECRLF(r)); cleaned != "" {
+			safeRecipients = append(safeRecipients, cleaned)
+		}
 	}
 	headers := []string{
 		"From: " + from,
-		"To: " + strings.Join(recipients, ", "),
-		"Subject: " + subject,
-		"Message-ID: " + msgID,
+		"To: " + strings.Join(safeRecipients, ", "),
+		"Subject: " + stripMIMECRLF(subject),
+		"Message-ID: " + stripMIMECRLF(msgID),
 		"MIME-Version: 1.0",
 		"Content-Type: text/html; charset=utf-8",
 	}
 	if rc.OrigMessageID.Valid && rc.OrigMessageID.String != "" {
-		headers = append(headers, "In-Reply-To: <"+strings.Trim(rc.OrigMessageID.String, "<>")+">")
+		headers = append(headers, "In-Reply-To: <"+strings.Trim(stripMIMECRLF(rc.OrigMessageID.String), "<>")+">")
 	}
 	return []byte(strings.Join(headers, "\r\n") + "\r\n\r\n" + bodyHTML)
 }
 
-func sendSMTPMessage(host string, port int32, user, pass, servername string, requireTLS bool, from string, to []string, msg []byte) error {
-	addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
-	sni := servername
+func dialSafeSMTP(ctx context.Context, host string, port int32, user, pass, servername string, requireTLS bool) (*smtp.Client, error) {
+	pinnedAddr, err := resolveSafeMailAddr(ctx, host, int(port))
+	if err != nil {
+		return nil, err
+	}
+	sni := strings.TrimSpace(servername)
 	if sni == "" {
-		sni = host
+		sni = strings.TrimSpace(host)
 	}
 	tlsCfg := &tls.Config{ServerName: sni, MinVersion: tls.VersionTLS12}
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", pinnedAddr)
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to SMTP server")
+	}
+	c, err := smtp.NewClient(conn, sni)
+	if err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("SMTP handshake failed")
+	}
+	if ok, _ := c.Extension("STARTTLS"); ok || requireTLS {
+		if tErr := c.StartTLS(tlsCfg); tErr != nil {
+			_ = c.Close()
+			return nil, fmt.Errorf("SMTP STARTTLS negotiation failed")
+		}
+	}
+	if user != "" && pass != "" {
+		if aErr := c.Auth(smtp.PlainAuth("", user, pass, sni)); aErr != nil {
+			_ = c.Close()
+			return nil, fmt.Errorf("SMTP authentication failed")
+		}
+	}
+	return c, nil
+}
 
-	c, err := smtp.Dial(addr)
+func probeSMTPConnection(ctx context.Context, host string, port int32, user, pass, servername string, requireTLS bool) error {
+	c, err := dialSafeSMTP(ctx, host, port, user, pass, servername, requireTLS)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = c.Close() }()
+	return c.Quit()
+}
 
-	if ok, _ := c.Extension("STARTTLS"); ok || requireTLS {
-		if tErr := c.StartTLS(tlsCfg); tErr != nil {
-			return tErr
-		}
+func sendSMTPMessage(host string, port int32, user, pass, servername string, requireTLS bool, from string, to []string, msg []byte) error {
+	c, err := dialSafeSMTP(context.Background(), host, port, user, pass, servername, requireTLS)
+	if err != nil {
+		return err
 	}
-	if user != "" && pass != "" {
-		if aErr := c.Auth(smtp.PlainAuth("", user, pass, host)); aErr != nil {
-			return aErr
-		}
-	}
-	if mErr := c.Mail(from); mErr != nil {
+	defer func() { _ = c.Close() }()
+	if mErr := c.Mail(stripMIMECRLF(from)); mErr != nil {
 		return mErr
 	}
 	for _, rcpt := range to {
-		if rErr := c.Rcpt(rcpt); rErr != nil {
+		if rErr := c.Rcpt(stripMIMECRLF(rcpt)); rErr != nil {
 			return rErr
 		}
 	}

@@ -357,7 +357,7 @@ func EmailTemplatesRoutes(authMw func(http.Handler) http.Handler) chi.Router {
 	r.Get("/{id}", func(w http.ResponseWriter, req *http.Request) {
 		tpl := GetTemplateByID(chi.URLParam(req, "id"))
 		if tpl == nil {
-			httpx.RespondJSON(w, http.StatusOK, map[string]string{"error": "Template not found"})
+			httpx.RespondError(w, req, apperror.NotFound("Template not found"))
 			return
 		}
 		httpx.RespondJSON(w, http.StatusOK, tpl)
