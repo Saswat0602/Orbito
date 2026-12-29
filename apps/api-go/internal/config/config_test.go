@@ -59,7 +59,7 @@ func TestConfigLoadDefaults(t *testing.T) {
 	assert.Equal(t, 6379, cfg.RedisPort)
 	assert.Equal(t, "http://localhost:3001", cfg.FrontendURL)
 	assert.Equal(t, "http://localhost:3001", cfg.CORSOrigin)
-	assert.Equal(t, int64(10485760), cfg.MaxFileSize)
+	assert.Equal(t, int64(52428800), cfg.MaxFileSize)
 	assert.Equal(t, 5, cfg.MaxConcurrentJobs)
 }
 
@@ -92,8 +92,11 @@ func TestConfigMissingDatabaseURLFails(t *testing.T) {
 }
 
 func TestConfigOverrides(t *testing.T) {
-	t.Setenv("JWT_SECRET", "custom-jwt-secret")
-	t.Setenv("JWT_REFRESH_SECRET", "custom-refresh-secret")
+	t.Setenv("JWT_SECRET", "prod-custom-jwt-secret-key-at-least-32-chars!")
+	t.Setenv("JWT_REFRESH_SECRET", "prod-custom-refresh-secret-key-at-least-32!")
+	t.Setenv("ENCRYPTION_KEY", "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6")
+	t.Setenv("BULL_BOARD_EMAIL", "ops@orbito.io")
+	t.Setenv("BULL_BOARD_PASSWORD", "super-strong-queue-password-2026")
 	t.Setenv("DATABASE_URL", "postgresql://produser:prodpass@db.orbito.internal:5432/orbitodb")
 	t.Setenv("NODE_ENV", "production")
 	t.Setenv("PORT", "8080")
@@ -115,8 +118,8 @@ func TestConfigOverrides(t *testing.T) {
 	assert.True(t, cfg.IsProduction())
 	assert.Equal(t, 8080, cfg.Port)
 	assert.Equal(t, "127.0.0.1", cfg.Host)
-	assert.Equal(t, "custom-jwt-secret", cfg.JWTSecret)
-	assert.Equal(t, "custom-refresh-secret", cfg.JWTRefreshSecret)
+	assert.Equal(t, "prod-custom-jwt-secret-key-at-least-32-chars!", cfg.JWTSecret)
+	assert.Equal(t, "prod-custom-refresh-secret-key-at-least-32!", cfg.JWTRefreshSecret)
 	assert.Equal(t, 30*time.Minute, cfg.JWTExpiresIn)
 	assert.Equal(t, 30*24*time.Hour, cfg.JWTRefreshExpiresIn)
 	assert.Equal(t, "redis.orbito.internal", cfg.RedisHost)
@@ -125,4 +128,38 @@ func TestConfigOverrides(t *testing.T) {
 	assert.Equal(t, "https://orbito.io", cfg.CORSOrigin)
 	assert.True(t, cfg.SSOEnabled)
 	assert.Equal(t, 10, cfg.MaxConcurrentJobs)
+}
+
+func TestConfigProductionRejectsWeakOrDefaultSecrets(t *testing.T) {
+	baseEnv := func(t *testing.T) {
+		t.Helper()
+		t.Setenv("NODE_ENV", "production")
+		t.Setenv("DATABASE_URL", "postgresql://prod:pass@db:5432/orbito")
+		t.Setenv("JWT_SECRET", "prod-jwt-secret-at-least-32-characters-long")
+		t.Setenv("JWT_REFRESH_SECRET", "prod-refresh-secret-different-32-chars-long")
+		t.Setenv("ENCRYPTION_KEY", "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6")
+		t.Setenv("BULL_BOARD_EMAIL", "ops@orbito.io")
+		t.Setenv("BULL_BOARD_PASSWORD", "strong-queue-pass-2026")
+	}
+
+	t.Run("default encryption key", func(t *testing.T) {
+		baseEnv(t)
+		t.Setenv("ENCRYPTION_KEY", defaultDevEncryptionKey)
+		_, err := Load()
+		require.ErrorContains(t, err, "ENCRYPTION_KEY")
+	})
+
+	t.Run("default bull board password", func(t *testing.T) {
+		baseEnv(t)
+		t.Setenv("BULL_BOARD_PASSWORD", defaultDevBullPassword)
+		_, err := Load()
+		require.ErrorContains(t, err, "BULL_BOARD_PASSWORD")
+	})
+
+	t.Run("reused refresh secret", func(t *testing.T) {
+		baseEnv(t)
+		t.Setenv("JWT_REFRESH_SECRET", "prod-jwt-secret-at-least-32-characters-long")
+		_, err := Load()
+		require.ErrorContains(t, err, "must differ")
+	})
 }

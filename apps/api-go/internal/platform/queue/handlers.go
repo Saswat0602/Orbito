@@ -56,10 +56,12 @@ func MountRoutes(r chi.Router, rt *Runtime, bullBoardEmail, bullBoardPassword st
 
 func newBoardHandler(rt *Runtime, expectedEmail, expectedPassword string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		if expectedEmail != "" && expectedPassword != "" {
-			if !authorizeBasicAuth(w, req, expectedEmail, expectedPassword) {
-				return
-			}
+		if expectedEmail == "" || expectedPassword == "" {
+			writeUnauthorized(w, "Queue dashboard credentials are not configured")
+			return
+		}
+		if !authorizeBasicAuth(w, req, expectedEmail, expectedPassword) {
+			return
 		}
 
 		health := rt.Health()

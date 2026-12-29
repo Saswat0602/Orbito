@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -104,7 +105,15 @@ func resolveFrontendURL(cfg *config.Config) string {
 
 func buildPlatformDeps(cfg *config.Config, db *database.DB, appLog *slog.Logger) *platformDeps {
 	frontendURL := resolveFrontendURL(cfg)
-	fieldCrypto, _ := crypto.NewFieldCrypto(cfg.EncryptionKey)
+	fieldCrypto, fcErr := crypto.NewFieldCrypto(cfg.EncryptionKey)
+	if fcErr != nil {
+		if cfg.IsProduction() {
+			panic(fmt.Sprintf("CRITICAL CONFIG ERROR: invalid ENCRYPTION_KEY: %v", fcErr))
+		}
+		if appLog != nil {
+			appLog.Warn("Invalid ENCRYPTION_KEY in non-production environment", slog.String("error", fcErr.Error()))
+		}
+	}
 	settingsSvc := settings.NewService(initRepo(db, settings.NewRepository), fieldCrypto)
 
 	mailerClient := mailer.New(mailer.Config{

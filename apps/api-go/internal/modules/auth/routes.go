@@ -2,8 +2,10 @@ package auth
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/orbito/api-go/internal/middleware"
 )
 
 // Routes sets up Chi routing for all auth module endpoints.
@@ -11,14 +13,14 @@ func Routes(h *Handler, authMiddleware func(http.Handler) http.Handler) chi.Rout
 	r := chi.NewRouter()
 	r.Use(h.sessionContextMiddleware)
 
-	// Public routes
-	r.Post("/login", h.Login)
-	r.Post("/register", h.Register)
+	// Public routes (rate-limited per client key)
+	r.With(middleware.UserRateLimit(20, time.Minute)).Post("/login", h.Login)
+	r.With(middleware.UserRateLimit(10, time.Minute)).Post("/register", h.Register)
 	r.Get("/registration-status", h.GetRegistrationStatus)
-	r.Post("/refresh", h.RefreshToken)
-	r.Post("/forgot-password", h.ForgotPassword)
+	r.With(middleware.UserRateLimit(30, time.Minute)).Post("/refresh", h.RefreshToken)
+	r.With(middleware.UserRateLimit(5, time.Minute)).Post("/forgot-password", h.ForgotPassword)
 	r.Get("/verify-reset-token/{token}", h.VerifyResetToken)
-	r.Post("/reset-password", h.ResetPassword)
+	r.With(middleware.UserRateLimit(10, time.Minute)).Post("/reset-password", h.ResetPassword)
 	r.Get("/setup/required", h.SetupRequired)
 	r.Post("/setup", h.Setup)
 

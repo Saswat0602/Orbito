@@ -54,7 +54,7 @@ type Config struct {
 	// Client URLs & CORS
 	FrontendURL string   `env:"FRONTEND_URL" envDefault:"http://localhost:3001"`
 	CORSOrigin  string   `env:"CORS_ORIGIN" envDefault:"http://localhost:3001"`
-	CORSOrigins []string `env:"CORS_ORIGINS" envDefault:"http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001"`
+	CORSOrigins []string `env:"CORS_ORIGINS" envDefault:"http://localhost:3001,http://localhost:3000,http://127.0.0.1:3001,http://127.0.0.1:3000"`
 
 	// Frontend Public URL References
 	NextPublicAPIBaseURL string `env:"NEXT_PUBLIC_API_BASE_URL" envDefault:"http://localhost:3000/api"`
@@ -63,7 +63,7 @@ type Config struct {
 
 	// File Upload Settings
 	UploadDest              string   `env:"UPLOAD_DEST" envDefault:"./uploads"`
-	MaxFileSize             int64    `env:"MAX_FILE_SIZE" envDefault:"10485760"`
+	MaxFileSize             int64    `env:"MAX_FILE_SIZE" envDefault:"52428800"`
 	MaxEditorImageSize      int64    `env:"MAX_EDITOR_IMAGE_SIZE" envDefault:"5242880"`
 	AllowedImageTypes       []string `env:"ALLOWED_IMAGE_TYPES" envDefault:"image/jpeg,image/png,image/gif,image/webp"`
 	EditorImageUploadFolder string   `env:"EDITOR_IMAGE_UPLOAD_FOLDER" envDefault:"editor-images"`
@@ -136,12 +136,51 @@ func Load() (*Config, error) {
 		return nil, errors.New("missing critical configuration: JWT_SECRET must not be empty")
 	}
 
-	// Default JWTRefreshSecret to JWTSecret if not provided
+	// Default JWTRefreshSecret to JWTSecret only in non-production environments.
 	if strings.TrimSpace(cfg.JWTRefreshSecret) == "" {
+		if cfg.IsProduction() {
+			return nil, errors.New("missing critical configuration: JWT_REFRESH_SECRET must be set distinctly in production")
+		}
 		cfg.JWTRefreshSecret = cfg.JWTSecret
 	}
 
+	if cfg.IsProduction() {
+		if err := validateProductionSecrets(cfg); err != nil {
+			return nil, err
+		}
+	}
+
 	return cfg, nil
+}
+
+const (
+	defaultDevEncryptionKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	defaultDevBullPassword  = "admin_secret_password"
+	minProdSecretLength     = 32
+)
+
+func validateProductionSecrets(cfg *Config) error {
+	if len(strings.TrimSpace(cfg.JWTSecret)) < minProdSecretLength {
+		return errors.New("insecure production configuration: JWT_SECRET must be at least 32 characters")
+	}
+	if len(strings.TrimSpace(cfg.JWTRefreshSecret)) < minProdSecretLength {
+		return errors.New("insecure production configuration: JWT_REFRESH_SECRET must be at least 32 characters")
+	}
+	if cfg.JWTRefreshSecret == cfg.JWTSecret {
+		return errors.New("insecure production configuration: JWT_REFRESH_SECRET must differ from JWT_SECRET")
+	}
+	enc := strings.TrimSpace(cfg.EncryptionKey)
+	if enc == "" || enc == defaultDevEncryptionKey || len(enc) < minProdSecretLength {
+		return errors.New("insecure production configuration: ENCRYPTION_KEY must be set to a non-default secret (>=32 chars)")
+	}
+	if strings.TrimSpace(cfg.BullBoardEmail) == "" {
+		return errors.New("insecure production configuration: BULL_BOARD_EMAIL must not be empty")
+	}
+	bullPass := strings.TrimSpace(cfg.BullBoardPassword)
+	if bullPass == "" || bullPass == defaultDevBullPassword {
+		return errors.New("insecure production configuration: BULL_BOARD_PASSWORD must be changed from default")
+	}
+	return nil
 }
 
 // MustLoad loads configuration or panics if critical variables are missing or invalid.
