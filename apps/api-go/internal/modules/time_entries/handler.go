@@ -1,6 +1,10 @@
 package time_entries
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -239,9 +243,18 @@ func (h *Handler) StopTimer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req StopTimerRequest
-	if bErr := httpx.BindJSON(r, &req); bErr != nil {
-		httpx.RespondError(w, r, bErr)
-		return
+	if r.Body != nil {
+		raw, rErr := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if rErr != nil {
+			httpx.RespondError(w, r, apperror.BadRequest("Failed to read request body"))
+			return
+		}
+		if len(bytes.TrimSpace(raw)) > 0 {
+			if dErr := json.Unmarshal(raw, &req); dErr != nil && !errors.Is(dErr, io.EOF) {
+				httpx.RespondError(w, r, apperror.BadRequest("Invalid JSON request body"))
+				return
+			}
+		}
 	}
 	res, err := h.service.StopTimer(r.Context(), req, caller)
 	if err != nil {

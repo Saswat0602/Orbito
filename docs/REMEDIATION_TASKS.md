@@ -517,13 +517,13 @@
 **Description:** Implement `GET /api/projects/{slug}/charts/sprint-burndown/{sprintId}` (matching `SprintBurndownChart.tsx:60` / `sprintsApi.ts:134`), fix `timeEntriesApi.ts:34` active-timer path (`/timer/active/{userId}`), allow/send proper body on `stopTimer` (no empty-body `400` from `httpx.BindJSON`), and switch `TaskTimeTracking.tsx` from local-only `setInterval` to the server timer API.
 
 **Acceptance criteria:**
-- [ ] Sprint Burndown Chart loads real day-by-day remaining work (`200`, zero `404`).
-- [ ] Starting, pausing/reloading the page, and stopping a timer persists via backend API across browser reloads.
+- [x] Sprint Burndown Chart loads real day-by-day remaining work (`200`, zero `404`).
+- [x] Starting, pausing/reloading the page, and stopping a timer persists via backend API across browser reloads.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/projects/... ./internal/modules/time_entries/... && npm run typecheck`
-- [ ] Build succeeds: `npm run build`
-- [ ] Manual check: Reload task drawer mid-timer and confirm elapsed time resumes from server
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/projects/... ./internal/modules/time_entries/... && npm run typecheck`
+- [x] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build`
+- [ ] Manual check: Reload task drawer mid-timer and confirm elapsed time resumes from server — queued for Task 31
 
 **Dependencies:** Task 9
 

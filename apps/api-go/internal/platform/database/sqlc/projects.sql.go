@@ -1082,6 +1082,47 @@ func (q *Queries) ListProjectsForUser(ctx context.Context, arg ListProjectsForUs
 	return items, nil
 }
 
+const listSprintBurndownTasks = `-- name: ListSprintBurndownTasks :many
+SELECT
+    t.completed_at,
+    t.story_points,
+    t.created_at
+FROM tasks t
+WHERE t.project_id = $1 AND t.sprint_id = $2 AND t.is_archived = false
+ORDER BY t.created_at ASC
+`
+
+type ListSprintBurndownTasksParams struct {
+	ProjectID uuid.UUID   `json:"project_id"`
+	SprintID  pgtype.UUID `json:"sprint_id"`
+}
+
+type ListSprintBurndownTasksRow struct {
+	CompletedAt pgtype.Timestamp `json:"completed_at"`
+	StoryPoints pgtype.Int4      `json:"story_points"`
+	CreatedAt   pgtype.Timestamp `json:"created_at"`
+}
+
+func (q *Queries) ListSprintBurndownTasks(ctx context.Context, arg ListSprintBurndownTasksParams) ([]ListSprintBurndownTasksRow, error) {
+	rows, err := q.db.Query(ctx, listSprintBurndownTasks, arg.ProjectID, arg.SprintID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSprintBurndownTasksRow{}
+	for rows.Next() {
+		var i ListSprintBurndownTasksRow
+		if err := rows.Scan(&i.CompletedAt, &i.StoryPoints, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const projectTaskPriorityStats = `-- name: ProjectTaskPriorityStats :many
 SELECT t.priority, count(t.id) AS task_count
 FROM tasks t
@@ -1190,6 +1231,25 @@ func (q *Queries) ProjectTaskTypeStats(ctx context.Context, projectID uuid.UUID)
 		return nil, err
 	}
 	return items, nil
+}
+
+const sprintBelongsToProject = `-- name: SprintBelongsToProject :one
+SELECT EXISTS(
+    SELECT 1 FROM sprints
+    WHERE id = $1 AND project_id = $2 AND archive = false
+)
+`
+
+type SprintBelongsToProjectParams struct {
+	ID        uuid.UUID `json:"id"`
+	ProjectID uuid.UUID `json:"project_id"`
+}
+
+func (q *Queries) SprintBelongsToProject(ctx context.Context, arg SprintBelongsToProjectParams) (bool, error) {
+	row := q.db.QueryRow(ctx, sprintBelongsToProject, arg.ID, arg.ProjectID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const unarchiveProject = `-- name: UnarchiveProject :exec

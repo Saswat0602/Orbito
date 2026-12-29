@@ -31,6 +31,7 @@ type Service interface {
 	Delete(ctx context.Context, id uuid.UUID, currentUserID uuid.UUID, isSuperAdmin bool) error
 	GetStats(ctx context.Context, id uuid.UUID, currentUserID uuid.UUID, isSuperAdmin bool) (*ProjectStatsResponse, error)
 	GetCharts(ctx context.Context, slug string, currentUserID uuid.UUID, isSuperAdmin bool) (map[string]any, error)
+	GetSprintBurndown(ctx context.Context, slug string, sprintID, currentUserID uuid.UUID, isSuperAdmin bool) ([]SprintBurndownTaskResponse, error)
 	GetCapabilities(ctx context.Context, id uuid.UUID, currentUserID uuid.UUID, isSuperAdmin bool) (*middleware.ScopeCapabilities, error)
 }
 
@@ -979,6 +980,56 @@ func (s *service) GetCharts(ctx context.Context, slug string, currentUserID uuid
 		"task-priority": prioData,
 		"task-type":     typeData,
 	}, nil
+}
+
+// SprintBurndownTaskResponse matches the SprintBurndownTask frontend shape.
+type SprintBurndownTaskResponse struct {
+	CompletedAt *time.Time `json:"completedAt"`
+	StoryPoints *int32     `json:"storyPoints"`
+	CreatedAt   time.Time  `json:"createdAt"`
+}
+
+func (s *service) GetSprintBurndown(ctx context.Context, slug string, sprintID, currentUserID uuid.UUID, isSuperAdmin bool) ([]SprintBurndownTaskResponse, error) {
+	proj, err := s.repo.GetBySlug(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if proj == nil {
+		return nil, apperror.NotFound("Project not found")
+	}
+	if _, _, authErr := s.resolveProjectAccess(ctx, proj.ID, proj.WorkspaceID, proj.OrganizationID, proj.OrganizationOwnerID, string(proj.Visibility), currentUserID, isSuperAdmin); authErr != nil {
+		return nil, authErr
+	}
+	belongs, err := s.repo.SprintBelongsToProject(ctx, proj.ID, sprintID)
+	if err != nil {
+		return nil, err
+	}
+	if !belongs {
+		return nil, apperror.NotFound("Sprint not found in project")
+	}
+	rows, err := s.repo.ListSprintBurndownTasks(ctx, proj.ID, sprintID)
+	if err != nil {
+		return nil, err
+	}
+	res := make([]SprintBurndownTaskResponse, 0, len(rows))
+	for _, r := range rows {
+		var completedAt *time.Time
+		if r.CompletedAt.Valid {
+			t := r.CompletedAt.Time
+			completedAt = &t
+		}
+		var storyPoints *int32
+		if r.StoryPoints.Valid {
+			sp := r.StoryPoints.Int32
+			storyPoints = &sp
+		}
+		res = append(res, SprintBurndownTaskResponse{
+			CompletedAt: completedAt,
+			StoryPoints: storyPoints,
+			CreatedAt:   r.CreatedAt.Time,
+		})
+	}
+	return res, nil
 }
 
 func (s *service) GetCapabilities(ctx context.Context, id uuid.UUID, currentUserID uuid.UUID, isSuperAdmin bool) (*middleware.ScopeCapabilities, error) {

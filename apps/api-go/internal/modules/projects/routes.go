@@ -18,6 +18,7 @@ func Routes(h *Handler, authMw func(http.Handler) http.Handler) chi.Router {
 	r.Get("/by-slug/{slug}", h.GetBySlug)
 	r.Get("/workspace/{workspaceId}/key/{key}", h.FindByKey)
 	r.Get("/{slug}/charts", h.GetCharts)
+	r.Get("/{slug}/charts/sprint-burndown/{sprintId}", h.GetSprintBurndown)
 	r.Get("/{id}/stats", h.GetStats)
 	r.Get("/{id}/capabilities", h.GetCapabilities)
 	r.Get("/{id}", h.FindOne)

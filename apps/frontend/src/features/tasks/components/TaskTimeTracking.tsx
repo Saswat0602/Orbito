@@ -1,11 +1,15 @@
 'use client';
 
 import * as React from 'react';
-import { useState, useEffect, useRef } from 'react';
-import { Clock, Plus, Play, Pause, Square, RotateCcw, History } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Clock, Plus, Play, Square, History } from 'lucide-react';
 import { toast } from 'sonner';
+import { useAuthRbac } from '@/lib/hooks/useAuthRbac';
 import {
   useGetTimeEntriesQuery,
+  useGetActiveTimerQuery,
+  useStartTimerMutation,
+  useStopTimerMutation,
   useCreateTimeEntryMutation,
 } from '@/lib/store/api/timeEntriesApi';
 import type { TaskTimeTrackingProps } from '@/types';
@@ -13,11 +17,19 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
 export const TaskTimeTracking = React.memo(function TaskTimeTracking({ taskId, estimatedHours, canEdit }: TaskTimeTrackingProps) {
-  const { data: entries = [], isLoading } = useGetTimeEntriesQuery(
+  const { user } = useAuthRbac();
+  const userId = user?.id || '';
+
+  const { data: entries = [] } = useGetTimeEntriesQuery(
     { taskId },
     { skip: !taskId },
   );
+  const { data: activeTimer } = useGetActiveTimerQuery(userId, {
+    skip: !userId || !canEdit,
+  });
 
+  const [startTimer, { isLoading: isStarting }] = useStartTimerMutation();
+  const [stopTimer, { isLoading: isStopping }] = useStopTimerMutation();
   const [createTimeEntry, { isLoading: isLogging }] = useCreateTimeEntryMutation();
 
   const [isLoggingOpen, setIsLoggingOpen] = useState(false);
@@ -25,21 +37,22 @@ export const TaskTimeTracking = React.memo(function TaskTimeTracking({ taskId, e
   const [minutes, setMinutes] = useState('');
   const [description, setDescription] = useState('');
 
-  // Live Stopwatch State
-  const [isTimerRunning, setIsTimerRunning] = useState(false);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const isRunningOnThisTask = Boolean(activeTimer?.active && activeTimer.taskId === taskId);
+  const isRunningOnOtherTask = Boolean(activeTimer?.active && activeTimer.taskId && activeTimer.taskId !== taskId);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    let interval: NodeJS.Timeout | null = null;
-    if (isTimerRunning) {
-      interval = setInterval(() => {
-        setElapsedSeconds((prev) => prev + 1);
-      }, 1000);
-    }
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [isTimerRunning]);
+    if (!isRunningOnThisTask) return;
+    const interval = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [isRunningOnThisTask]);
+
+  const elapsedSeconds =
+    isRunningOnThisTask && activeTimer?.startedAt
+      ? Math.max(0, Math.floor((nowMs - Date.parse(activeTimer.startedAt)) / 1000))
+      : 0;
 
   const formatStopwatch = (totalSecs: number) => {
     const h = Math.floor(totalSecs / 3600);
@@ -49,31 +62,27 @@ export const TaskTimeTracking = React.memo(function TaskTimeTracking({ taskId, e
     return `${pad(h)}:${pad(m)}:${pad(s)}`;
   };
 
-  const handleStartTimer = () => {
-    setIsTimerRunning(true);
-    toast.info('Stopwatch timer started');
+  const handleStartTimer = async () => {
+    try {
+      await startTimer({ taskId }).unwrap();
+      setNowMs(Date.now());
+      toast.info('Timer started');
+    } catch (err) {
+      const message =
+        typeof err === 'object' && err !== null && 'data' in err
+          ? (err as { data?: { message?: string } }).data?.message
+          : undefined;
+      toast.error(message || 'Failed to start timer');
+    }
   };
 
-  const handlePauseTimer = () => {
-    setIsTimerRunning(false);
-  };
-
-  const handleResetTimer = () => {
-    setIsTimerRunning(false);
-    setElapsedSeconds(0);
-  };
-
-  const handleStopAndLog = () => {
-    setIsTimerRunning(false);
-    const totalMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
-    const h = Math.floor(totalMinutes / 60);
-    const m = totalMinutes % 60;
-
-    setHours(h > 0 ? h.toString() : '');
-    setMinutes(m > 0 ? m.toString() : '1');
-    setIsLoggingOpen(true);
-    setElapsedSeconds(0);
-    toast.success('Timer stopped. Review and save your work log below.');
+  const handleStopAndLog = async () => {
+    try {
+      await stopTimer({}).unwrap();
+      toast.success('Timer stopped and time logged');
+    } catch {
+      toast.error('Failed to stop timer');
+    }
   };
 
   // Total seconds calculated from entries
@@ -129,15 +138,15 @@ export const TaskTimeTracking = React.memo(function TaskTimeTracking({ taskId, e
         )}
       </div>
 
-      {/* Stopwatch Live Timer Bar */}
+      {/* Server-Backed Live Timer Bar */}
       {canEdit && (
         <div className="p-2.5 rounded-md bg-zinc-950/80 border border-zinc-800 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 min-w-0">
             <span
-              className={`h-2.5 w-2.5 rounded-full ${
-                isTimerRunning
+              className={`h-2.5 w-2.5 rounded-full shrink-0 ${
+                isRunningOnThisTask
                   ? 'bg-emerald-500 animate-pulse'
-                  : elapsedSeconds > 0
+                  : isRunningOnOtherTask
                   ? 'bg-amber-500'
                   : 'bg-zinc-600'
               }`}
@@ -148,73 +157,32 @@ export const TaskTimeTracking = React.memo(function TaskTimeTracking({ taskId, e
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 ml-auto">
-            {!isTimerRunning && elapsedSeconds === 0 ? (
+            {isRunningOnThisTask ? (
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                isLoading={isStopping}
+                onClick={handleStopAndLog}
+                className="h-7 px-2.5 text-[11px] gap-1 cursor-pointer"
+              >
+                <Square className="h-3 w-3 fill-current" />
+                <span>Stop & Log</span>
+              </Button>
+            ) : isRunningOnOtherTask ? (
+              <span className="text-[11px] text-amber-400">Timer running on another task</span>
+            ) : (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
+                isLoading={isStarting}
                 onClick={handleStartTimer}
                 className="h-7 px-2.5 text-[11px] gap-1 border-emerald-900/60 bg-emerald-950/30 text-emerald-400 hover:bg-emerald-950/60 cursor-pointer"
               >
                 <Play className="h-3 w-3 fill-emerald-400" />
                 <span>Start</span>
               </Button>
-            ) : isTimerRunning ? (
-              <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handlePauseTimer}
-                  className="h-7 px-2 text-[11px] gap-1 border-amber-900/60 bg-amber-950/30 text-amber-400 hover:bg-amber-950/60 cursor-pointer"
-                >
-                  <Pause className="h-3 w-3" />
-                  <span>Pause</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  onClick={handleStopAndLog}
-                  className="h-7 px-2 text-[11px] gap-1 cursor-pointer"
-                >
-                  <Square className="h-3 w-3 fill-current" />
-                  <span>Stop & Log</span>
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleStartTimer}
-                  className="h-7 px-2 text-[11px] gap-1 border-emerald-900/60 text-emerald-400 cursor-pointer"
-                >
-                  <Play className="h-3 w-3 fill-emerald-400" />
-                  <span>Resume</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  onClick={handleStopAndLog}
-                  className="h-7 px-2 text-[11px] gap-1 cursor-pointer"
-                >
-                  <Square className="h-3 w-3 fill-current" />
-                  <span>Log</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={handleResetTimer}
-                  className="h-7 w-7 p-0 text-zinc-500 hover:text-zinc-300 cursor-pointer"
-                  title="Reset Timer"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                </Button>
-              </>
             )}
           </div>
         </div>

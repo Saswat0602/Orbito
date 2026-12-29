@@ -43,6 +43,8 @@ type Repository interface {
 	TaskTypeStats(ctx context.Context, id uuid.UUID) ([]sqlc.ProjectTaskTypeStatsRow, error)
 	CountActiveSprints(ctx context.Context, id uuid.UUID) (int64, error)
 	CountBugStats(ctx context.Context, id uuid.UUID) (sqlc.CountProjectBugStatsRow, error)
+	SprintBelongsToProject(ctx context.Context, projectID, sprintID uuid.UUID) (bool, error)
+	ListSprintBurndownTasks(ctx context.Context, projectID, sprintID uuid.UUID) ([]sqlc.ListSprintBurndownTasksRow, error)
 	WithTx(ctx context.Context, fn func(repo Repository) error) error
 }
 
@@ -261,6 +263,20 @@ func (r *pgRepository) CountActiveSprints(ctx context.Context, id uuid.UUID) (in
 
 func (r *pgRepository) CountBugStats(ctx context.Context, id uuid.UUID) (sqlc.CountProjectBugStatsRow, error) {
 	return r.queries.CountProjectBugStats(ctx, id)
+}
+
+func (r *pgRepository) SprintBelongsToProject(ctx context.Context, projectID, sprintID uuid.UUID) (bool, error) {
+	return r.queries.SprintBelongsToProject(ctx, sqlc.SprintBelongsToProjectParams{
+		ID:        sprintID,
+		ProjectID: projectID,
+	})
+}
+
+func (r *pgRepository) ListSprintBurndownTasks(ctx context.Context, projectID, sprintID uuid.UUID) ([]sqlc.ListSprintBurndownTasksRow, error) {
+	return r.queries.ListSprintBurndownTasks(ctx, sqlc.ListSprintBurndownTasksParams{
+		ProjectID: projectID,
+		SprintID:  pgtype.UUID{Bytes: sprintID, Valid: true},
+	})
 }
 
 func (r *pgRepository) WithTx(ctx context.Context, fn func(repo Repository) error) error {

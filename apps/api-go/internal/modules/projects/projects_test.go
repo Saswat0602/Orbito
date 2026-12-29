@@ -377,6 +377,14 @@ func (m *mockRepo) CountBugStats(_ context.Context, _ uuid.UUID) (sqlc.CountProj
 	return m.bugStats, nil
 }
 
+func (m *mockRepo) SprintBelongsToProject(_ context.Context, _, _ uuid.UUID) (bool, error) {
+	return true, nil
+}
+
+func (m *mockRepo) ListSprintBurndownTasks(_ context.Context, _, _ uuid.UUID) ([]sqlc.ListSprintBurndownTasksRow, error) {
+	return []sqlc.ListSprintBurndownTasksRow{}, nil
+}
+
 func (m *mockRepo) WithTx(_ context.Context, fn func(repo Repository) error) error {
 	return fn(m)
 }

@@ -287,3 +287,18 @@ SELECT
 FROM tasks t
 JOIN task_statuses ts ON t.status_id = ts.id
 WHERE t.project_id = $1 AND t.is_archived = false AND t.type = 'BUG';
+
+-- name: SprintBelongsToProject :one
+SELECT EXISTS(
+    SELECT 1 FROM sprints
+    WHERE id = $1 AND project_id = $2 AND archive = false
+);
+
+-- name: ListSprintBurndownTasks :many
+SELECT
+    t.completed_at,
+    t.story_points,
+    t.created_at
+FROM tasks t
+WHERE t.project_id = $1 AND t.sprint_id = $2 AND t.is_archived = false
+ORDER BY t.created_at ASC;
