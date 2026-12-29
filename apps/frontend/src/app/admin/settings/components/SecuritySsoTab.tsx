@@ -37,55 +37,41 @@ interface SecuritySsoTabProps {
 }
 
 export function SecuritySsoTab({
-  isSsoEnabled,
-  onToggleSso,
   ssoProvider,
-  setSsoProvider,
   ssoIssuerUrl,
-  setSsoIssuerUrl,
   ssoClientId,
-  setSsoClientId,
   ssoClientSecret,
-  setSsoClientSecret,
   showSsoSecret,
   setShowSsoSecret,
   ssoDefaultRole,
-  setSsoDefaultRole,
   sessionTimeout,
-  setSessionTimeout,
   copiedCallback,
   onCopyCallback,
-  onSave,
-  isSaving,
 }: SecuritySsoTabProps) {
   return (
     <div className="space-y-6">
-      <div className="border border-zinc-800/80 rounded-lg bg-zinc-900/30 divide-y divide-zinc-800/80">
+      <div className="rounded-lg border border-amber-800/60 bg-amber-950/30 p-3.5 text-xs text-amber-200 leading-relaxed">
+        OpenID Connect (OIDC) SSO and custom session inactivity timeout controls are not enabled in this release. Email/password authentication remains active with hardened server-side sessions.
+      </div>
+      <div className="border border-zinc-800/80 rounded-lg bg-zinc-900/30 divide-y divide-zinc-800/80 opacity-75">
         {/* Row 1: OIDC Master Switch */}
         <div className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-0.5 max-w-lg">
             <div className="flex items-center gap-2">
               <span className="text-sm font-medium text-zinc-200">OpenID Connect (OIDC) SSO</span>
-              <span
-                className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono ${
-                  isSsoEnabled
-                    ? 'bg-emerald-950/80 text-emerald-400 border border-emerald-800/60'
-                    : 'bg-zinc-800 text-zinc-400 border border-zinc-700'
-                }`}
-              >
-                {isSsoEnabled ? 'SSO Active' : 'Disabled'}
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-zinc-800 text-zinc-400 border border-zinc-700">
+                Unavailable
               </span>
             </div>
             <p className="text-xs text-zinc-400 leading-relaxed">
-              Allow enterprise employees to log in using centralized Identity Providers (Google Workspace, Okta, Microsoft Azure AD, Keycloak).
+              Enterprise Identity Provider login (Google Workspace, Okta, Microsoft Azure AD, Keycloak) is disabled in this build.
             </p>
           </div>
           <div className="flex items-center gap-3 shrink-0">
             <Switch
-              checked={isSsoEnabled}
-              onCheckedChange={onToggleSso}
-              disabled={isSaving}
-              aria-label="Toggle SSO"
+              checked={false}
+              disabled
+              aria-label="Toggle SSO (unavailable)"
             />
           </div>
         </div>
@@ -95,22 +81,19 @@ export function SecuritySsoTab({
           <span className="text-xs font-medium text-zinc-300">Identity Provider Preset</span>
           <div className="flex flex-wrap gap-2">
             {[
-              { name: 'Google Workspace', issuer: 'https://accounts.google.com' },
-              { name: 'Okta', issuer: 'https://your-domain.okta.com' },
-              { name: 'Microsoft Entra ID', issuer: 'https://login.microsoftonline.com/{tenant}/v2.0' },
-              { name: 'Keycloak', issuer: 'https://keycloak.yourdomain.com/realms/orbito' },
+              { name: 'Google Workspace' },
+              { name: 'Okta' },
+              { name: 'Microsoft Entra ID' },
+              { name: 'Keycloak' },
             ].map((p) => (
               <button
                 key={p.name}
                 type="button"
-                onClick={() => {
-                  setSsoProvider(p.name);
-                  setSsoIssuerUrl(p.issuer);
-                }}
-                className={`px-2.5 py-1 text-xs rounded-md border transition-colors cursor-pointer ${
+                disabled
+                className={`px-2.5 py-1 text-xs rounded-md border cursor-not-allowed ${
                   ssoProvider === p.name
-                    ? 'bg-zinc-800 border-zinc-600 text-white font-medium'
-                    : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                    ? 'bg-zinc-800 border-zinc-600 text-zinc-300 font-medium'
+                    : 'bg-zinc-950 border-zinc-800 text-zinc-500'
                 }`}
               >
                 {p.name}
@@ -126,9 +109,9 @@ export function SecuritySsoTab({
               <label className="text-[11px] font-medium text-zinc-400">OIDC Issuer Discovery URL</label>
               <Input
                 value={ssoIssuerUrl}
-                onChange={(e) => setSsoIssuerUrl(e.target.value)}
+                disabled
                 placeholder="https://accounts.google.com"
-                className="h-8 bg-zinc-950 border-zinc-800 text-xs font-mono text-zinc-200"
+                className="h-8 bg-zinc-950 border-zinc-800 text-xs font-mono text-zinc-400"
               />
             </div>
 
@@ -136,9 +119,9 @@ export function SecuritySsoTab({
               <label className="text-[11px] font-medium text-zinc-400">Client Identifier (Client ID)</label>
               <Input
                 value={ssoClientId}
-                onChange={(e) => setSsoClientId(e.target.value)}
+                disabled
                 placeholder="client-id-xyz.apps.googleusercontent.com"
-                className="h-8 bg-zinc-950 border-zinc-800 text-xs font-mono text-zinc-200"
+                className="h-8 bg-zinc-950 border-zinc-800 text-xs font-mono text-zinc-400"
               />
             </div>
 
@@ -148,9 +131,9 @@ export function SecuritySsoTab({
                 <Input
                   type={showSsoSecret ? 'text' : 'password'}
                   value={ssoClientSecret}
-                  onChange={(e) => setSsoClientSecret(e.target.value)}
+                  disabled
                   placeholder="••••••••••••••••••••••••"
-                  className="h-8 bg-zinc-950 border-zinc-800 text-xs font-mono text-zinc-200 pr-8"
+                  className="h-8 bg-zinc-950 border-zinc-800 text-xs font-mono text-zinc-400 pr-8"
                 />
                 <button
                   type="button"
@@ -169,7 +152,7 @@ export function SecuritySsoTab({
           <div className="space-y-0.5">
             <span className="text-sm font-medium text-zinc-200">OIDC Redirect Callback URI</span>
             <p className="text-xs text-zinc-400">
-              Register this exact callback endpoint in your Identity Provider OAuth console.
+              Reserved callback endpoint once OIDC SSO is enabled in a future release.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -192,11 +175,8 @@ export function SecuritySsoTab({
         <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-zinc-300">Default Role for New SSO Users</label>
-            <Select
-              value={ssoDefaultRole}
-              onValueChange={(val) => setSsoDefaultRole(val)}
-            >
-              <SelectTrigger className="w-full h-8 bg-zinc-950 border-zinc-800 text-xs text-zinc-200">
+            <Select value={ssoDefaultRole} disabled>
+              <SelectTrigger className="w-full h-8 bg-zinc-950 border-zinc-800 text-xs text-zinc-400">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="bg-zinc-900 border-zinc-800 text-zinc-200">
@@ -215,11 +195,8 @@ export function SecuritySsoTab({
 
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-zinc-300">Session Inactivity Timeout</label>
-            <Select
-              value={sessionTimeout}
-              onValueChange={(val) => setSessionTimeout(val)}
-            >
-              <SelectTrigger className="w-full h-8 bg-zinc-950 border-zinc-800 text-xs text-zinc-200">
+            <Select value={sessionTimeout} disabled>
+              <SelectTrigger className="w-full h-8 bg-zinc-950 border-zinc-800 text-xs text-zinc-400">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="bg-zinc-900 border-zinc-800 text-zinc-200">
@@ -234,17 +211,16 @@ export function SecuritySsoTab({
         </div>
       </div>
 
-      {/* Save Button for SSO Tab */}
+      {/* Save Button Disabled Until SSO Ships */}
       <div className="flex justify-end">
         <Button
           type="button"
           size="sm"
-          onClick={onSave}
-          disabled={isSaving}
-          className="h-8 text-xs bg-zinc-100 hover:bg-white text-zinc-950 font-semibold cursor-pointer transition-colors shadow-xs"
+          disabled
+          className="h-8 text-xs bg-zinc-800 text-zinc-400 font-semibold cursor-not-allowed"
         >
-          <Save className="h-3.5 w-3.5 mr-1.5 text-zinc-950" />
-          Save SSO & Security Settings
+          <Save className="h-3.5 w-3.5 mr-1.5 text-zinc-500" />
+          SSO Unavailable in This Release
         </Button>
       </div>
     </div>

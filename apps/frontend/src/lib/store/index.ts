@@ -35,7 +35,6 @@ export * from './api/notificationsApi';
 export * from './api/activityLogApi';
 export * from './api/automationApi';
 export * from './api/aiChatApi';
-export * from './api/integrationsApi';
 export * from './api/timeEntriesApi';
 
 // Export Slice actions

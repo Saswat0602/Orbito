@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Mail, Lock, User, AtSign, Eye, EyeOff, Check, X } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { useRegisterMutation } from '@/lib/store/api/authApi';
+import { useRegisterMutation, useGetOidcConfigQuery } from '@/lib/store/api/authApi';
 import { useAppDispatch } from '@/lib/store/hooks';
 import { setCredentials } from '@/lib/store/slices/authSlice';
 import {
@@ -40,6 +40,7 @@ function RegisterForm() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [registerUser, { isLoading }] = useRegisterMutation();
+  const { data: isOidcConfigured = false } = useGetOidcConfigQuery();
 
   // Real-time password strength calculation
   const passwordChecks = useMemo(() => {
@@ -127,17 +128,19 @@ function RegisterForm() {
 
         <Card className="border border-zinc-800/90 bg-zinc-900/90 shadow-2xl backdrop-blur-md">
           <CardContent className="pt-6 space-y-5">
-            {/* Google OAuth Login Button */}
-            <GoogleButton label="Sign up with Google" disabled={isLoading} />
-
-            {/* Visual Divider */}
-            <div className="relative flex items-center py-1">
-              <div className="flex-grow border-t border-zinc-800" />
-              <span className="flex-shrink mx-3 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                Or register with email
-              </span>
-              <div className="flex-grow border-t border-zinc-800" />
-            </div>
+            {/* Google OAuth Login Button (shown only when OIDC is configured) */}
+            {isOidcConfigured && (
+              <>
+                <GoogleButton label="Sign up with Google" disabled={isLoading} />
+                <div className="relative flex items-center py-1">
+                  <div className="flex-grow border-t border-zinc-800" />
+                  <span className="flex-shrink mx-3 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                    Or register with email
+                  </span>
+                  <div className="flex-grow border-t border-zinc-800" />
+                </div>
+              </>
+            )}
 
             {/* Error Notification */}
             {errorMessage && (

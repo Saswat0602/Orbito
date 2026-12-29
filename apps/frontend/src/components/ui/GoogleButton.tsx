@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import { API_BASE_URL } from '@/lib/api/endpoint';
+import { useGetOidcConfigQuery } from '@/lib/store/api/authApi';
 
 interface GoogleButtonProps {
   label?: string;
@@ -18,7 +19,12 @@ export function GoogleButton({
   onClick,
   disabled = false,
 }: GoogleButtonProps) {
+  const { data: isOidcConfigured = false } = useGetOidcConfigQuery();
   const displayLabel = label || text || 'Continue with Google';
+
+  if (!isOidcConfigured) {
+    return null;
+  }
 
   const handleClick = () => {
     if (onClick) {

@@ -568,14 +568,14 @@
 **Description:** Per Open Question #1, hide/disable `GoogleButton.tsx` on `/login` and `/register` (when SSO reports `configured: false`), mark/hide unimplemented controls in `SecuritySsoTab.tsx` (incl. unused `sessionTimeout` or wire it if desired), and remove dead `JiraConnectModal.tsx` / `TrelloConnectModal.tsx` / `integrationsApi.ts` re-export so users never hit broken stubs.
 
 **Acceptance criteria:**
-- [ ] Login/register pages do not display a broken Google/SSO button when OIDC is unconfigured.
-- [ ] Admin Security/SSO tab clearly states SSO is unavailable/disabled instead of offering non-functional saves.
-- [ ] Dead `integrationsApi.ts` / modals removed cleanly with zero TypeScript/build references (if approved in Open Question #1).
+- [x] Login/register pages do not display a broken Google/SSO button when OIDC is unconfigured.
+- [x] Admin Security/SSO tab clearly states SSO is unavailable/disabled instead of offering non-functional saves.
+- [x] Dead `integrationsApi.ts` / modals removed cleanly with zero TypeScript/build references (if approved in Open Question #1).
 
 **Verification:**
-- [ ] Tests pass: `npm run typecheck && npm run lint:frontend`
-- [ ] Build succeeds: `npm run build:frontend`
-- [ ] Manual check: Inspect `/login`, `/register`, `/admin/settings`
+- [x] Tests pass: `npm run typecheck && npm run lint:frontend`
+- [x] Build succeeds: `npm run build:frontend`
+- [ ] Manual check: Inspect `/login`, `/register`, `/admin/settings` — queued for Task 31
 
 **Dependencies:** Open Question #1 confirmed
 

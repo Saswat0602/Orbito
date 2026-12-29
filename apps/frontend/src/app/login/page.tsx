@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Mail, Lock, Eye, EyeOff, ShieldCheck, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { useLoginMutation, useExchangeSsoMutation } from '@/lib/store/api/authApi';
+import { useLoginMutation, useExchangeSsoMutation, useGetOidcConfigQuery } from '@/lib/store/api/authApi';
 import { useAppDispatch } from '@/lib/store/hooks';
 import { setCredentials } from '@/lib/store/slices/authSlice';
 import {
@@ -41,6 +41,7 @@ function LoginForm() {
 
   const [login, { isLoading }] = useLoginMutation();
   const [exchangeSso, { isLoading: isExchangingSso }] = useExchangeSsoMutation();
+  const { data: isOidcConfigured = false } = useGetOidcConfigQuery();
 
   // Handle SSO / OIDC callback exchange
   const ssoParam = searchParams.get('sso');
@@ -141,16 +142,17 @@ function LoginForm() {
               <Loader2 className="h-6 w-6 animate-spin text-zinc-300" />
               <p className="text-xs text-zinc-400">Completing SSO authentication...</p>
             </div>
-          ) : (
-            <GoogleButton text="Continue with Google / SSO" />
-          )}
-
-          <div className="relative flex items-center justify-center py-2">
-            <div className="w-full border-t border-zinc-800" />
-            <span className="absolute bg-zinc-900 px-3 text-[11px] uppercase tracking-wider text-zinc-500 font-semibold">
-              Or with email
-            </span>
-          </div>
+          ) : isOidcConfigured ? (
+            <>
+              <GoogleButton text="Continue with Google / SSO" />
+              <div className="relative flex items-center justify-center py-2">
+                <div className="w-full border-t border-zinc-800" />
+                <span className="absolute bg-zinc-900 px-3 text-[11px] uppercase tracking-wider text-zinc-500 font-semibold">
+                  Or with email
+                </span>
+              </div>
+            </>
+          ) : null}
 
           {errorMessage && (
             <Alert variant="destructive" className="py-2.5">

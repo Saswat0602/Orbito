@@ -93,6 +93,8 @@ export const authApi = apiSlice.injectEndpoints({
     }),
     getOidcConfig: builder.query<boolean, void>({
       query: () => '/auth/oidc/config',
+      transformResponse: (res: boolean | { configured?: boolean }) =>
+        typeof res === 'boolean' ? res : Boolean(res?.configured),
     }),
     exchangeSso: builder.mutation<AuthResponse, void>({
       query: () => ({
