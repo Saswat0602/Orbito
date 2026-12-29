@@ -758,12 +758,12 @@
 **Description:** Ensure every P0/P1 bug fixed in Phases 1–4 has a deterministic regression test in Go covering: `PRIVATE`/cross-tenant task & watcher isolation, `activity_log` NULL scan & visibility, `time_entries` offboarding & `TaskID` buckets, `users` IDOR, S3 key traversal, SHA-256 reset tokens, `organizations.Create` spoofing, parallel sole-owner demotion, `ai_chat` `role: "system"` rejection, and `automation` permanent failure classification.
 
 **Acceptance criteria:**
-- [ ] `go test -C apps/api-go -race -count=1 ./...` runs every new regression test and exits `0`.
-- [ ] No skipped/disabled tests added.
+- [x] `go test -C apps/api-go -race -count=1 ./...` runs every new regression test and exits `0`.
+- [x] No skipped/disabled tests added.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race -count=1 ./...`
-- [ ] Build succeeds: `npm run build:api-go`
+- [x] Tests pass: `go test -C apps/api-go -race -count=1 ./...`
+- [x] Build succeeds: `npm run build:api-go`
 
 **Dependencies:** Checkpoint 4
 
@@ -779,14 +779,14 @@
 **Description:** Add Postgres 16 + Redis 7 service containers and `goose up → down → up` + `sqlc` drift verification to `.github/workflows/ci.yml` (replacing the dummy `DATABASE_URL`), verify/document `golangci-lint` version parity (Go `1.23` vs local `1.27.4`), rebuild fresh `apps/api-go/bin/api`, `orbitoctl`, and `apps/frontend/.next`, and update `AGENTS.md` and `docs/PRODUCTION_DEPLOYMENT.md` to match `apps/api-go` + `goose` (removing NestJS/BullMQ references).
 
 **Acceptance criteria:**
-- [ ] `.github/workflows/ci.yml` runs real DB migration round-trips and `go test -race ./...` against Postgres/Redis.
-- [ ] `AGENTS.md` and `docs/PRODUCTION_DEPLOYMENT.md` accurately reflect Go `@orbito/api-go` + `goose`.
-- [ ] `apps/api-go/bin/api`, `apps/api-go/bin/orbitoctl`, and `apps/frontend/.next` are freshly built from `HEAD`.
+- [x] `.github/workflows/ci.yml` runs real DB migration round-trips and `go test -race ./...` against Postgres/Redis.
+- [x] `AGENTS.md` and `docs/PRODUCTION_DEPLOYMENT.md` accurately reflect Go `@orbito/api-go` + `goose`.
+- [x] `apps/api-go/bin/api`, `apps/api-go/bin/orbitoctl`, and `apps/frontend/.next` are freshly built from `HEAD`.
 
 **Verification:**
-- [ ] Tests pass: `npm run typecheck && npm run lint:frontend && npm run build`
-- [ ] Build succeeds: `make -C apps/api-go build ctl`
-- [ ] Manual check: YAML syntax valid on `.github/workflows/ci.yml`
+- [x] Tests pass: `npm run typecheck && npm run lint:frontend && npm run build`
+- [x] Build succeeds: `make -C apps/api-go build ctl`
+- [x] Manual check: YAML syntax valid on `.github/workflows/ci.yml`
 
 **Dependencies:** Task 29
 

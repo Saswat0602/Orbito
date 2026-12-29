@@ -9,22 +9,22 @@
 ## 1. System Overview & Technology Stack
 
 Orbito is a multi-tenant, enterprise-grade project and work management platform engineered with modern full-stack TypeScript:
-- **Frontend App (`frontend/`)**: Next.js 16.1.3 App Router, React 19, Tailwind CSS v4, Lucide Icons, Redux Toolkit Query, Radix UI.
-- **Backend API (`backend/`)**: NestJS 11, Prisma ORM 6, PostgreSQL, Redis 7, BullMQ queue processing, Passport.js JWT & OIDC.
+- **Frontend App (`apps/frontend/`)**: Next.js 16.5 App Router, React 19, Tailwind CSS v4, Lucide Icons, Redux Toolkit Query, Radix UI.
+- **Backend API (`apps/api-go/`)**: Go 1.23+ (CI pins Go `1.23` with `golangci-lint v1.61.0`), Chi router, `pgx/v5`, `sqlc`, embedded `pressly/goose/v3` SQL migrations, PostgreSQL 16, Redis 7, `asynq` background queue + Postgres outbox.
 - **Shared Packages (`packages/`)**:
   - `@orbito/types`: Shared enums, domain entities, DTOs, and RBAC contracts.
   - `@orbito/ui`: Shared design tokens and primitive UI elements.
 - **Runtime Ports & Infrastructure**:
   - Frontend Web Server: `http://localhost:3001`
-  - Backend REST API: `http://localhost:3000/api` (Swagger UI at `/api/docs`)
-  - PostgreSQL Database: `localhost:5433` (Database: `focus_flow_db`)
-  - Redis Cache & BullMQ: `localhost:6379`
+  - Backend REST API: `http://localhost:3000/api`
+  - PostgreSQL Database: `localhost:5433` (Database: `orbito`)
+  - Redis Cache & Queue: `localhost:6379`
 
 ---
 
 ## 2. Monorepo Structure & Directory Map
 
-### 2.1 Frontend Architecture (`frontend/src`)
+### 2.1 Frontend Architecture (`apps/frontend/src`)
 
 - **`components/layout/`**: Application shell and top-level navigation.
   - `AppShell.tsx`: Global responsive wrapper combining Sidebar, Navbar, and `<main>` viewport.
@@ -55,41 +55,28 @@ Orbito is a multi-tenant, enterprise-grade project and work management platform 
   - `/[workspaceSlug]/[projectSlug]/tasks/page.tsx`: Kanban board and list view.
   - `/[workspaceSlug]/[projectSlug]/sprints/page.tsx`: Sprint planning and active backlog.
   - `/[workspaceSlug]/members/page.tsx`: Workspace member directory and permissions.
-  - `/admin/`: System admin dashboard, users table, organizations, settings, and BullMQ queues.
+  - `/admin/`: System admin dashboard, users table, organizations, settings, and queue monitor.
   - `/login/`, `/register/`, `/forgot-password/`: Authentication flows.
 
 ---
 
-### 2.2 Backend Architecture (`backend/src`)
+### 2.2 Backend Architecture (`apps/api-go`)
 
-- **`modules/`**: Modular domain feature packages.
-  - `auth/`: Authentication controller, JWT & OIDC strategies, `JwtAuthGuard`, `RolesGuard`, cookie utilities.
-  - `users/`: User profile management, password resets, user directory.
-  - `organizations/` & `organization-members/`: Multi-tenant organization boundaries and membership.
-  - `workspaces/` & `workspace-members/`: Workspace scopes within organizations.
-  - `projects/` & `project-members/`: Projects, custom task prefixes, project settings.
-  - `tasks/`, `task-comments/`, `task-statuses/`, `task-watchers/`, `task-attachments/`, `task-dependencies/`, `task-ranks/`: Task management engine with automated ordering and Lexorank.
-  - `sprints/`: Agile sprint lifecycles (planning, active, completed, burndown metrics).
-  - `notifications/`: Alerting pipeline, unread counts, bulk actions, and email event dispatching.
-  - `invitations/`: Workspace invitation token lifecycle, verification, and acceptance.
-  - `queue/`: BullMQ worker and queue management with automated fallback if Redis fails.
-  - `admin/`: System-wide audit logs, queue monitoring, tenant metrics, and user controls.
-  - `ai-chat/`: Integrated AI conversational assistant.
-  - `health/`: Live system status (`GET /api/health`).
-- **`core/`**: Clean architecture foundation.
-  - `entity.base.ts`: Base domain entity contract.
-  - `repository.interface.ts`: Generic repository interface.
-  - `use-case.interface.ts`: Application use-case interface.
-  - `value-object.ts`: Immutable domain value objects.
-- **`prisma/`**: Database persistence layer.
-  - `prisma.service.ts`: Global lifecycle-managed Prisma client.
-  - `audit.middleware.ts`: Soft delete handling and audit timestamps.
-  - `schema.prisma`: Authoritative database schema with UUIDs and relational constraints.
-- **`config/`**: Central configuration.
-  - `configuration.ts`: Validates environment variables (JWT secrets, CORS origins, Redis/DB URLs, S3).
-- **`constants/`**: Shared backend constants.
-  - `roles.ts`: System roles and hierarchy.
-  - `defaultWorkflow.ts`: Default task statuses (Backlog, To Do, In Progress, Review, Done).
+- **`cmd/`**:
+  - `api/`: HTTP server, WebSocket gateway, background queue workers, cron scheduler.
+  - `orbitoctl/`: CLI utility including embedded `goose` database migrations (`db migrate status|up|down|down-to|baseline`).
+  - `seed/`: Idempotent development seed runner.
+- **`db/`**:
+  - `migrations/`: Authoritative embedded `pressly/goose/v3` SQL migrations (`.sql`).
+  - `queries/`: Authoritative `sqlc` query files.
+  - `sqlc.yaml`: Generates type-safe Go accessors into `internal/platform/database/sqlc/`.
+- **`internal/modules/`**: Domain feature modules (each with `routes.go`, `handler.go`, `service.go`, `repository.go`, `dto.go`, and `*_test.go`).
+  - `auth`, `users`, `organizations`, `organization_members`, `workspaces`, `workspace_members`, `projects`, `project_members`
+  - `tasks`, `task_comments`, `task_statuses`, `task_watchers`, `task_attachments`, `task_dependencies`, `task_ranks`, `task_label`, `labels`, `workflows`, `sprints`, `gantt`, `time_entries`
+  - `notifications`, `invitations`, `activity_log`, `inbox`, `automation`, `scheduler`, `ai_chat`, `search`, `settings`, `admin`, `email`, `public`, `storage_files`, `editor_images`, `health`
+- **`internal/middleware/`**: JWT authentication, `RequireOrgRole`/`RequireWorkspaceRole`/`RequireProjectRole`, `ProjectContentRole` visibility helpers, rate limiting, security headers, CORS.
+- **`internal/platform/`**: Database pool (`pgx/v5`), `sqlc` generated package, `crypto` (AES-256-GCM + SHA-256), `mailer` (TLS 1.2+), `queue` (`asynq` + Postgres outbox), `safehttp` (SSRF guard), `storage` (S3 / local disk with key sanitization).
+- **`internal/config/`**: Fail-closed environment validation (production secrets, CORS, upload limits, SMTP, Redis, DB).
 
 ---
 
@@ -125,13 +112,19 @@ Orbito is a multi-tenant, enterprise-grade project and work management platform 
 
 ## 4. Common Commands & Runbooks
 
-- **Build Backend**: `npm run build --workspace=@orbito/backend`
-- **Build Frontend**: `npm run build --workspace=@orbito/frontend`
-- **Prisma Migrations**: `npm run prisma:migrate:dev --workspace=@orbito/backend`
-- **Prisma Generate**: `npm run prisma:generate --workspace=@orbito/backend`
+- **Build Backend**: `npm run build:api-go && npm run ctl --workspace=@orbito/api-go`
+- **Build Frontend**: `npm run build:frontend`
+- **Database Migrations (`goose`)**:
+  - Status: `npm run db:status`
+  - Deploy pending: `npm run db:migrate:deploy`
+  - Roll back one: `npm run db:migrate:down`
+  - Existing DB baseline: `npm run db:migrate:baseline`
+- **Regenerate `sqlc`**: `sqlc generate -f apps/api-go/db/sqlc.yaml`
+- **Run Go Tests**: `go test -C apps/api-go -race -count=1 ./...`
+- **Note on local `golangci-lint`**: CI pins Go `1.23` with `golangci-lint v1.61.0`. If running a newer local Go toolchain (e.g., `1.27.x`), use `GOTOOLCHAIN=local go vet ./...` locally or upgrade `golangci-lint`.
 - **Start Dev Environment**:
-  - Backend: `npm run dev --workspace=@orbito/backend` (port 3000)
-  - Frontend: `npm run dev --workspace=@orbito/frontend` (port 3001)
+  - Backend: `npm run dev:api-go` (port 3000)
+  - Frontend: `npm run dev:frontend` (port 3001)
 
 ---
 

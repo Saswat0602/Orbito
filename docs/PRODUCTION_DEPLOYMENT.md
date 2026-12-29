@@ -2,7 +2,7 @@
 
 > **Authoritative Operations & Deployment Manual for Production Rollout.**  
 > Platform: **Orbito** (Enterprise Task, Project & Work Management System)  
-> Stack: Next.js 16 (Standalone) · NestJS 11 · PostgreSQL 16 · Redis 7 (BullMQ) · Docker Compose
+> Stack: Next.js 16 (Standalone) · Go API (`apps/api-go`, Chi + `pgx/v5` + `sqlc` + `goose/v3`) · PostgreSQL 16 · Redis 7 (`asynq` + outbox) · Docker Compose
 
 ---
 
@@ -20,7 +20,7 @@
           /api/* and /socket.io │           │ / (HTML & Static Assets)
                                 ▼           ▼
     ┌───────────────────────────────┐   ┌──────────────────────────────┐
-    │  orbito-prod-backend (NestJS) │   │ orbito-prod-frontend (Next)  │
+    │  orbito-prod-backend (Go API) │   │ orbito-prod-frontend (Next)  │
     │  Port: 3000                   │   │ Port: 3001                   │
     └──────────────┬────────────────┘   └──────────────────────────────┘
                    │
@@ -28,7 +28,7 @@
          ▼                   ▼
 ┌──────────────────┐ ┌──────────────────┐
 │  PostgreSQL 16   │ │     Redis 7      │
-│  (Database &     │ │  (BullMQ Async   │
+│  (Database &     │ │  (asynq Async    │
 │   Lexorank Data) │ │   Jobs & Events) │
 └──────────────────┘ └──────────────────┘
 ```
@@ -94,7 +94,7 @@ POSTGRES_USER=orbito
 POSTGRES_PASSWORD="<YOUR_STRONG_DB_PASSWORD>"
 POSTGRES_DB=orbito
 POSTGRES_PORT=5432
-DATABASE_URL="postgresql://orbito:<YOUR_STRONG_DB_PASSWORD>@postgres:5432/orbito?schema=public"
+DATABASE_URL="postgresql://orbito:<YOUR_STRONG_DB_PASSWORD>@postgres:5432/orbito?sslmode=disable"
 
 # Redis Cache & Queue
 REDIS_HOST=redis
@@ -115,7 +115,12 @@ SMTP_PASS="<YOUR_SMTP_API_KEY>"
 SMTP_FROM="noreply@yourdomain.com"
 
 # Storage
-UPLOAD_DEST="/app/backend/uploads"
+UPLOAD_DEST="/app/uploads"
+MAX_FILE_SIZE=52428800
+
+# Queue Monitor Basic Auth (Required in production)
+BULL_BOARD_USER="<YOUR_QUEUE_ADMIN_USER>"
+BULL_BOARD_PASSWORD="<YOUR_STRONG_QUEUE_ADMIN_PASSWORD>"
 ```
 
 ---
@@ -135,9 +140,9 @@ docker compose -f docker-compose.prod.yml up -d --build
 ### What happens automatically:
 1. `postgres` starts and waits for the database socket to become healthy.
 2. `redis` initializes with append-only persistence.
-3. `migration` container spins up, runs `npx prisma migrate deploy`, and exits cleanly.
-4. `backend` starts NestJS on port 3000 after migrations complete.
-5. `frontend` boots the optimized standalone Next.js 16 runtime on port 3001.
+3. `migration` container spins up, runs `/app/bin/orbitoctl db migrate up` (embedded `goose/v3` SQL migrations), and exits cleanly.
+4. `backend` starts the compiled Go API binary on internal port 3000 after migrations complete.
+5. `frontend` boots the optimized standalone Next.js 16 runtime on internal port 3001 behind `nginx` (only ports 80/443 published externally).
 
 ---
 
@@ -148,7 +153,7 @@ Verify live status via HTTP probes:
 | Service | Health Check Endpoint | Expected Response |
 | :--- | :--- | :--- |
 | **Backend REST & DB** | `GET https://yourdomain.com/api/health` | `HTTP 200 {"status":"healthy"}` |
-| **BullMQ Worker Queue** | `GET https://yourdomain.com/api/health/queue` | `HTTP 200 {"status":"ok"}` |
+| **Queue Worker Health** | `GET https://yourdomain.com/api/health/queue` | `HTTP 200 {"status":"ok"}` |
 | **Frontend Web App** | `GET https://yourdomain.com/api/health` | `HTTP 200 {"status":"healthy"}` |
 
 ### Live Container Telemetry

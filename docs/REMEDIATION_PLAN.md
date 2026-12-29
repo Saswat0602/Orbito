@@ -105,8 +105,8 @@ flowchart TD
 - [x] **Checkpoint 4**: All P1 logic, race, AI, scheduler, and parity bugs resolved
 
 ### Phase 5 — Tests, CI, Live AI + Chrome E2E & Release Sign-Off
-- [ ] **Task 29**: Add targeted Go unit/integration regression tests for P0/P1 fixes (incl. AI & automation)
-- [ ] **Task 30**: Add Postgres + Redis + `goose` checks to CI, rebuild `bin/api` & `.next`, update `AGENTS.md` / `PRODUCTION_DEPLOYMENT.md`
+- [x] **Task 29**: Add targeted Go unit/integration regression tests for P0/P1 fixes (incl. AI & automation)
+- [x] **Task 30**: Add Postgres + Redis + `goose` checks to CI, rebuild `bin/api` & `.next`, update `AGENTS.md` / `PRODUCTION_DEPLOYMENT.md`
 - [ ] **Task 31**: Run live AI verification (mock OpenAI-compatible server + RBAC proposal/automation checks) and interactive Chrome smoke suite
 - [ ] **Task 32**: Run full isolated-port security/RBAC/concurrency suite, `staging:verify`, `preflight`, and update `PRE_LAUNCH_AUDIT_REPORT.md`
 - [ ] **Checkpoint 5 (Launch Gate)**: Zero open P0s, CI & live tests green, ready for production release

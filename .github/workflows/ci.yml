@@ -15,6 +15,39 @@ jobs:
     name: Lint, Typecheck, Test & Build
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: orbito
+          POSTGRES_PASSWORD: orbito_ci_password
+          POSTGRES_DB: orbito_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U orbito -d orbito_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DATABASE_URL: "postgresql://orbito:orbito_ci_password@localhost:5432/orbito_ci?sslmode=disable"
+      REDIS_HOST: "localhost"
+      REDIS_PORT: "6379"
+      JWT_SECRET: "test-jwt-secret-ci-at-least-32-chars!"
+      JWT_REFRESH_SECRET: "test-refresh-secret-ci-at-least-32-chars!"
+      ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -31,7 +64,7 @@ jobs:
           go-version: '1.23'
           cache-dependency-path: apps/api-go/go.sum
 
-      - name: Install golangci-lint
+      - name: Install golangci-lint (matched to Go 1.23)
         uses: golangci/golangci-lint-action@v6
         with:
           version: v1.61.0
@@ -46,21 +79,24 @@ jobs:
       - name: Monorepo Typecheck
         run: npm run typecheck
 
-      - name: Run Monorepo Tests
-        run: npm run test
-        env:
-          DATABASE_URL: "postgresql://dummy:dummy@localhost:5432/dummy?schema=public"
-          JWT_SECRET: "test-jwt-secret-ci-at-least-32-chars!"
-          JWT_REFRESH_SECRET: "test-refresh-secret-ci-at-least-32-chars!"
+      - name: Build Go Backend (api & orbitoctl)
+        run: npm run build:api-go && npm run ctl --workspace=@orbito/api-go
+
+      - name: Verify Goose Migration Round-Trip (up -> down-to 0 -> up)
+        run: |
+          ./apps/api-go/bin/orbitoctl db migrate up
+          ./apps/api-go/bin/orbitoctl db migrate down-to 0
+          ./apps/api-go/bin/orbitoctl db migrate up
+          ./apps/api-go/bin/orbitoctl db migrate status
+
+      - name: Run Monorepo Tests (Go -race + Frontend)
+        run: go test -C apps/api-go -race -count=1 ./... && npm run test
 
       - name: Run Parity Test Suite
         run: npm run test:parity
 
       - name: Build Shared Types & Packages
         run: npm run build:types
-
-      - name: Build Go Backend (api & orbitoctl)
-        run: npm run build:api-go && npm run ctl --workspace=@orbito/api-go
 
       - name: Build Frontend (Next.js 16 Standalone)
         run: npm run build:frontend
