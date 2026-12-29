@@ -147,14 +147,14 @@
 **Description:** Update `evaluateTaskAccess` in `apps/api-go/internal/modules/tasks/model.go` to delegate visibility checks to `middleware.ProjectContentRole` (blocking org-only members from `PRIVATE` projects and Tenant B from Tenant A's `PUBLIC` projects), enforce `ProjectArchived`, `WorkspaceArchived`, and `IsArchived` on reads/writes, and add `u.deleted_at IS NULL` in `tasks.sql:HasIneligibleTaskParticipants`.
 
 **Acceptance criteria:**
-- [ ] Org-only `MEMBER`/`VIEWER` receives `403` on `GET /api/tasks/{id}` for a `PRIVATE` project task.
-- [ ] Tenant B receives `403` on `GET /api/tasks/{id}` for Tenant A's `PUBLIC` project task.
-- [ ] Archived org/workspace/project/task denies writes (`canChange = false`), and soft-deleted users are rejected by `HasIneligibleTaskParticipants`.
+- [x] Org-only `MEMBER`/`VIEWER` receives `403` on `GET /api/tasks/{id}` for a `PRIVATE` project task.
+- [x] Tenant B receives `403` on `GET /api/tasks/{id}` for Tenant A's `PUBLIC` project task.
+- [x] Archived org/workspace/project/task denies writes (`canChange = false`), and soft-deleted users are rejected by `HasIneligibleTaskParticipants`.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/tasks/...`
-- [ ] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
-- [ ] Manual check: Re-run `ORG_ONLY_ON_PRIVATE_TASK` and `TENANT_B_ON_TENANT_A_PUBLIC_TASK` checks (expect `403`)
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/tasks/...`
+- [x] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
+- [ ] Manual check: Re-run `ORG_ONLY_ON_PRIVATE_TASK` and `TENANT_B_ON_TENANT_A_PUBLIC_TASK` checks (expect `403`) — queued for live Checkpoint 1/Task 32 pass
 
 **Dependencies:** Checkpoint 0
 

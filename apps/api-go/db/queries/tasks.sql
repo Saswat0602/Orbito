@@ -98,7 +98,7 @@ SELECT EXISTS (
     JOIN "workspaces" w ON w.id = p.workspace_id
     JOIN "organizations" o ON o.id = w.organization_id
     CROSS JOIN unnest(sqlc.arg(user_ids)::uuid[]) AS candidate(user_id)
-    LEFT JOIN "users" u ON u.id = candidate.user_id AND u.status = 'ACTIVE'
+    LEFT JOIN "users" u ON u.id = candidate.user_id AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
     WHERE p.id = ANY(sqlc.arg(project_ids)::uuid[])
         AND (u.id IS NULL OR NOT (
             o.owner_id = u.id

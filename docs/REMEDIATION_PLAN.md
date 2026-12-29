@@ -70,7 +70,7 @@ flowchart TD
 - [x] **Checkpoint 0**: Migration cutover verified (fresh DB up→down→up, existing DB baseline, `sqlc generate`, Go build/tests)
 
 ### Phase 1 — P0 Data Leaks & Multi-Tenant RBAC
-- [ ] **Task 6**: Fix `tasks/model.go` `evaluateTaskAccess` (`ProjectContentRole` + archive checks) and `tasks.sql` deleted-user filter
+- [x] **Task 6**: Fix `tasks/model.go` `evaluateTaskAccess` (`ProjectContentRole` + archive checks) and `tasks.sql` deleted-user filter
 - [ ] **Task 7**: Fix `task_watchers` nullable enum roles (`500`), archive/org-slug scoping, and `PRIVATE` visibility leaks
 - [ ] **Task 8**: Fix `activity_log.sql` nullable `LEFT JOIN` scans (`500`) and add `PRIVATE` visibility filtering to feeds/stats
 - [ ] **Task 9**: Fix `notifications` mention/participant scoping and `time_entries` offboarding access + `TaskID` summary grouping

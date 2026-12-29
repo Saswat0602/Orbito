@@ -246,10 +246,68 @@ func TestTaskAssignmentAloneDoesNotGrantPrivateTaskAccess(t *testing.T) {
 	_, err := evaluateTaskAccess(&row, uuid.New(), false)
 	require.ErrorContains(t, err, "Not a member")
 
+	// Org-only and workspace-only members cannot read or mutate PRIVATE project tasks.
+	row.OrgRole = sqlc.NullRole{Role: sqlc.RoleMEMBER, Valid: true}
+	_, err = evaluateTaskAccess(&row, uuid.New(), false)
+	require.ErrorContains(t, err, "Not a member")
+
 	row.WsRole = sqlc.NullRole{Role: sqlc.RoleMEMBER, Valid: true}
+	_, err = evaluateTaskAccess(&row, uuid.New(), false)
+	require.ErrorContains(t, err, "Not a member")
+
+	// Explicit project membership grants access on PRIVATE projects.
+	row.ProjectRole = sqlc.NullRole{Role: sqlc.RoleMEMBER, Valid: true}
 	access, err := evaluateTaskAccess(&row, uuid.New(), false)
 	require.NoError(t, err)
 	assert.True(t, access.canChange)
+
+	// Workspace membership grants access on INTERNAL projects.
+	internalRow := sqlc.GetTaskAccessDetailsRow{
+		Visibility: sqlc.ProjectVisibilityINTERNAL,
+		IsAssignee: true,
+		WsRole:     sqlc.NullRole{Role: sqlc.RoleMEMBER, Valid: true},
+	}
+	access, err = evaluateTaskAccess(&internalRow, uuid.New(), false)
+	require.NoError(t, err)
+	assert.True(t, access.canChange)
+
+	// Cross-tenant non-member cannot read PUBLIC project tasks.
+	publicOutsider := sqlc.GetTaskAccessDetailsRow{Visibility: sqlc.ProjectVisibilityPUBLIC}
+	_, err = evaluateTaskAccess(&publicOutsider, uuid.New(), false)
+	require.ErrorContains(t, err, "Not a member")
+
+	// Org member can read (viewer-only) PUBLIC project tasks in their org.
+	publicOrgMember := sqlc.GetTaskAccessDetailsRow{
+		Visibility: sqlc.ProjectVisibilityPUBLIC,
+		OrgRole:    sqlc.NullRole{Role: sqlc.RoleMEMBER, Valid: true},
+	}
+	access, err = evaluateTaskAccess(&publicOrgMember, uuid.New(), false)
+	require.NoError(t, err)
+	assert.Equal(t, middleware.RoleViewer, access.role)
+	assert.False(t, access.canChange)
+
+	// Archived task, project, workspace, or org blocks writes and elevation.
+	for _, tc := range []struct {
+		name   string
+		mutate func(*sqlc.GetTaskAccessDetailsRow)
+	}{
+		{"task archived", func(r *sqlc.GetTaskAccessDetailsRow) { r.IsArchived = true }},
+		{"project archived", func(r *sqlc.GetTaskAccessDetailsRow) { r.ProjectArchived = true }},
+		{"workspace archived", func(r *sqlc.GetTaskAccessDetailsRow) { r.WorkspaceArchived = true }},
+		{"org archived", func(r *sqlc.GetTaskAccessDetailsRow) { r.OrgArchived = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := sqlc.GetTaskAccessDetailsRow{
+				Visibility:  sqlc.ProjectVisibilityPRIVATE,
+				ProjectRole: sqlc.NullRole{Role: sqlc.RoleOWNER, Valid: true},
+			}
+			tc.mutate(&r)
+			acc, aErr := evaluateTaskAccess(&r, uuid.New(), false)
+			require.NoError(t, aErr)
+			assert.False(t, acc.canChange)
+			assert.False(t, acc.isElevated)
+		})
+	}
 }
 
 func TestExplicitProjectViewerCannotWriteTaskContent(t *testing.T) {

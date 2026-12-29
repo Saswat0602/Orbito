@@ -56,43 +56,26 @@ func evaluateTaskAccess(row *sqlc.GetTaskAccessDetailsRow, userID uuid.UUID, isS
 	if isSuperAdmin {
 		return effectiveAccess{role: middleware.RoleSuperAdmin, isSuperAdmin: true, isElevated: true, canChange: true}, nil
 	}
-	if row.OrgOwnerID == userID && !row.OrgArchived {
-		return effectiveAccess{role: middleware.RoleOwner, isElevated: true, canChange: true}, nil
-	}
-	if row.ProjectRole.Valid && row.ProjectRole.Role == sqlc.RoleVIEWER {
-		return effectiveAccess{role: middleware.RoleViewer}, nil
-	}
-	if row.OrgRole.Valid && (row.OrgRole.Role == sqlc.RoleMANAGER || row.OrgRole.Role == sqlc.RoleOWNER) {
-		return effectiveAccess{role: middleware.Role(row.OrgRole.Role), isElevated: true, canChange: !row.OrgArchived}, nil
-	}
-	if row.WsRole.Valid && (row.WsRole.Role == sqlc.RoleMANAGER || row.WsRole.Role == sqlc.RoleOWNER) {
-		return effectiveAccess{role: middleware.Role(row.WsRole.Role), isElevated: true, canChange: !row.OrgArchived}, nil
-	}
 
-	hasAnyMembership := row.ProjectRole.Valid || row.WsRole.Valid || row.OrgRole.Valid
-	if !hasAnyMembership {
-		if row.Visibility == sqlc.ProjectVisibilityPUBLIC {
-			return effectiveAccess{role: middleware.RoleViewer, isElevated: false, canChange: false}, nil
-		}
+	eff := middleware.ProjectContentRole(
+		row.Visibility,
+		row.ProjectRole,
+		row.WsRole,
+		row.OrgRole,
+		row.OrgOwnerID == userID,
+	)
+	if eff == "" {
 		return effectiveAccess{}, apperror.Forbidden("Not a member of this task's project")
 	}
 
-	eff := middleware.RoleViewer
-	if row.ProjectRole.Valid {
-		eff = middleware.Role(row.ProjectRole.Role)
-	} else if row.WsRole.Valid {
-		eff = middleware.Role(row.WsRole.Role)
-	} else if row.OrgRole.Valid {
-		eff = middleware.Role(row.OrgRole.Role)
-	}
-
+	archived := row.IsArchived || row.ProjectArchived || row.WorkspaceArchived || row.OrgArchived
 	isCreator := row.CreatedByID.Valid && uuid.UUID(row.CreatedByID.Bytes) == userID
 	isElevated := eff == middleware.RoleManager || eff == middleware.RoleOwner
-	canChange := !row.OrgArchived && eff != middleware.RoleViewer && (isElevated || isCreator || row.IsAssignee || row.IsReporter)
+	canChange := !archived && eff != middleware.RoleViewer && (isElevated || isCreator || row.IsAssignee || row.IsReporter)
 
 	return effectiveAccess{
 		role:       eff,
-		isElevated: isElevated,
+		isElevated: !archived && isElevated,
 		canChange:  canChange,
 	}, nil
 }
