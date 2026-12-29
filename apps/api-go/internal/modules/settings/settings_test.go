@@ -340,7 +340,12 @@ func TestSettingsCredentialVisibility(t *testing.T) {
 	}{
 		{http.MethodGet, "/", "", http.StatusOK},
 		{http.MethodGet, "/ai_api_key", "", http.StatusNotFound},
+		{http.MethodGet, "/smtp_host", "", http.StatusNotFound},
+		{http.MethodGet, "/sso_client_id", "", http.StatusNotFound},
+		{http.MethodGet, "/s3_endpoint", "", http.StatusNotFound},
 		{http.MethodPost, "/", `{"key":"ai_enabled","value":"true"}`, http.StatusForbidden},
+		{http.MethodPost, "/", `{"key":"smtp_host","value":"evil.example"}`, http.StatusForbidden},
+		{http.MethodPost, "/", `{"key":"sso_issuer_url","value":"https://evil.example"}`, http.StatusForbidden},
 		{http.MethodPost, "/bulk", `{"settings":[{"key":"ai_api_url","value":"https://api.example.com"}]}`, http.StatusForbidden},
 	} {
 		request := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))

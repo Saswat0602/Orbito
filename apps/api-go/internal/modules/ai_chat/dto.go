@@ -17,7 +17,7 @@ type ChatMessage struct {
 // ChatRequest matches NestJS ChatRequestDto.
 type ChatRequest struct {
 	Message               string        `json:"message" validate:"required"`
-	History               []ChatMessage `json:"history"`
+	History               []ChatMessage `json:"history" validate:"omitempty,dive"`
 	WorkspaceID           string        `json:"workspaceId"`
 	ProjectID             string        `json:"projectId"`
 	SessionID             string        `json:"sessionId"`

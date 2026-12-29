@@ -3,6 +3,7 @@ package automation
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -483,4 +484,22 @@ func TestAutomationHandlerMountAndStats(t *testing.T) {
 	r.ServeHTTP(delRec, delReq)
 	assert.Equal(t, http.StatusNoContent, delRec.Code)
 	assert.Equal(t, queue.QueueAutomation, "automation")
+}
+
+func TestIsPermanentAutomationFailure(t *testing.T) {
+	permanent := []string{
+		"rule project scope mismatch",
+		"rule creator no longer holds write permissions in rule scope",
+		"unsupported action type: UNKNOWN",
+		"automation assignee must be an active member of the project",
+		"status 123 does not belong to task project workflow",
+		"rule creator is required to post automation comment",
+		"taskId is required in trigger data",
+		"task abc not found or project archived",
+	}
+	for _, msg := range permanent {
+		assert.True(t, isPermanentAutomationFailure(errors.New(msg)), "expected permanent: %s", msg)
+	}
+	assert.False(t, isPermanentAutomationFailure(errors.New("dial tcp timeout")))
+	assert.False(t, isPermanentAutomationFailure(nil))
 }

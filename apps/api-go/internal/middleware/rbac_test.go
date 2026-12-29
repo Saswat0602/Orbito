@@ -290,3 +290,30 @@ func TestRequireScopeRole_ProjectPublicAndInternal(t *testing.T) {
 		assert.Equal(t, http.StatusCreated, rec.Code)
 	})
 }
+
+func TestRequireOrgRole_CommaSeparatedChecksAllIDs(t *testing.T) {
+	mockRes := new(MockRBACResolver)
+	userUUID := uuid.New()
+	org1 := uuid.New()
+	org2 := uuid.New()
+
+	r := chi.NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			ctx := ctxhelper.WithUserID(req.Context(), userUUID.String())
+			ctx = ctxhelper.WithUserRole(ctx, string(middleware.RoleMember))
+			next.ServeHTTP(w, req.WithContext(ctx))
+		})
+	})
+	r.With(middleware.RequireOrgRole(mockRes, middleware.RoleViewer, "id")).Get("/orgs/{id}", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	mockRes.On("GetOrgMemberRole", mock.Anything, userUUID, org1).Return(middleware.RoleOwner, nil).Once()
+	mockRes.On("GetOrgMemberRole", mock.Anything, userUUID, org2).Return(middleware.Role(""), apperror.NotFound("not found")).Once()
+
+	req := httptest.NewRequest(http.MethodGet, "/orgs/"+org1.String()+","+org2.String(), nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
