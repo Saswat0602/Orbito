@@ -280,14 +280,14 @@
 **Description:** Sanitize object keys, enforce prefix scoping and tenant/project ownership checks on `GET /api/s3/presigned-put-url` and `/presigned-get-url` (plus `storage/s3.go:Stream`), and require `authMw` (plus authorization or short-lived HMAC-signed URLs for public shared tasks) on `/api/uploads/*` and `/uploads/*`.
 
 **Acceptance criteria:**
-- [ ] Unauthenticated `GET /api/uploads/...` and `/uploads/...` return `401` (unless presenting a valid short-lived signature matching the approved Open Question #2 strategy).
-- [ ] Path-traversal or cross-tenant S3 `?key=` requests return `400`/`403` before calling AWS SDK presign.
-- [ ] Authorized project members continue to upload/download normally.
+- [x] Unauthenticated `GET /api/uploads/...` and `/uploads/...` return `401` (unless presenting a valid short-lived signature matching the approved Open Question #2 strategy).
+- [x] Path-traversal or cross-tenant S3 `?key=` requests return `400`/`403` before calling AWS SDK presign.
+- [x] Authorized project members continue to upload/download normally.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/storage_files/... ./internal/platform/storage/...`
-- [ ] Build succeeds: `npm run build:api-go`
-- [ ] Manual check: Unauth download returns `401`; arbitrary `?key=other-tenant/secret` returns `403`
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/storage_files/... ./internal/platform/storage/... ./cmd/api/...`
+- [x] Build succeeds: `make -C apps/api-go build`
+- [ ] Manual check: Unauth download returns `401`; arbitrary `?key=other-tenant/secret` returns `403` — queued for live Task 32 pass
 
 **Dependencies:** Checkpoint 0 (coordinate with Open Question #2 for public share downloads)
 

@@ -167,22 +167,54 @@ func (m *Manager) StreamLocal(w http.ResponseWriter, r *http.Request, key string
 	return m.local.StreamLocal(w, r, key, forceAttachment)
 }
 
+// SanitizeObjectKey validates an S3 object key to prevent path traversal and malformed keys.
+func SanitizeObjectKey(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", apperror.BadRequest("key query parameter is required")
+	}
+	if strings.HasPrefix(trimmed, "/") || strings.Contains(trimmed, `\`) || strings.Contains(trimmed, "\x00") || strings.Contains(trimmed, "..") {
+		return "", apperror.BadRequest("Invalid storage key")
+	}
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7f {
+			return "", apperror.BadRequest("Invalid characters in storage key")
+		}
+	}
+	parts := strings.Split(trimmed, "/")
+	if len(parts) < 2 {
+		return "", apperror.BadRequest("Storage key must include a folder prefix")
+	}
+	cleaned := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p == "" || p == "." || p == ".." {
+			return "", apperror.BadRequest("Invalid storage key segment")
+		}
+		cleaned = append(cleaned, p)
+	}
+	return strings.Join(cleaned, "/"), nil
+}
+
 // Stream serves a stored object from S3 (when active) or local disk with XSS-safe headers.
 func (m *Manager) Stream(w http.ResponseWriter, r *http.Request, key string, forceAttachment bool) error {
+	safeKey, err := SanitizeObjectKey(key)
+	if err != nil {
+		return err
+	}
 	if !m.usingS3 || m.s3Client == nil {
-		return m.local.StreamLocal(w, r, key, forceAttachment)
+		return m.local.StreamLocal(w, r, safeKey, forceAttachment)
 	}
 
 	out, err := m.s3Client.GetObject(r.Context(), &s3.GetObjectInput{
 		Bucket: &m.bucketName,
-		Key:    &key,
+		Key:    &safeKey,
 	})
 	if err != nil {
 		return apperror.NotFound("File not found in storage")
 	}
 	defer func() { _ = out.Body.Close() }()
 
-	fileName := filepath.Base(key)
+	fileName := filepath.Base(safeKey)
 	safeHeaderName := strings.NewReplacer(`"`, "", `\`, "", "\r", "", "\n", "").Replace(fileName)
 	ext := strings.ToLower(filepath.Ext(fileName))
 	contentType := "application/octet-stream"
@@ -205,15 +237,16 @@ func (m *Manager) Stream(w http.ResponseWriter, r *http.Request, key string, for
 
 // PresignPutURL generates a 30-minute presigned S3 PUT URL for the provided object key.
 func (m *Manager) PresignPutURL(ctx context.Context, key string) (string, error) {
-	if strings.TrimSpace(key) == "" {
-		return "", apperror.BadRequest("key query parameter is required")
+	safeKey, err := SanitizeObjectKey(key)
+	if err != nil {
+		return "", err
 	}
 	if m.presignClient == nil {
 		return "", apperror.BadRequest("S3 storage is not configured")
 	}
 	res, err := m.presignClient.PresignPutObject(ctx, &s3.PutObjectInput{
 		Bucket: &m.bucketName,
-		Key:    &key,
+		Key:    &safeKey,
 	}, s3.WithPresignExpires(presignExpiry))
 	if err != nil {
 		return "", fmt.Errorf("presign put url: %w", err)
@@ -223,15 +256,26 @@ func (m *Manager) PresignPutURL(ctx context.Context, key string) (string, error)
 
 // PresignGetURL generates a 30-minute presigned S3 GET URL for the provided object key.
 func (m *Manager) PresignGetURL(ctx context.Context, key string) (string, error) {
-	if strings.TrimSpace(key) == "" {
-		return "", apperror.BadRequest("key query parameter is required")
+	safeKey, err := SanitizeObjectKey(key)
+	if err != nil {
+		return "", err
 	}
 	if m.presignClient == nil {
 		return "", apperror.BadRequest("S3 storage is not configured")
 	}
+	fileName := strings.NewReplacer(`"`, "", `\`, "", "\r", "", "\n", "").Replace(filepath.Base(safeKey))
+	ext := strings.ToLower(filepath.Ext(fileName))
+	contentType := "application/octet-stream"
+	disposition := fmt.Sprintf(`attachment; filename="%s"`, fileName)
+	if safeMime, ok := InlineSafeTypes[ext]; ok {
+		contentType = safeMime
+		disposition = fmt.Sprintf(`inline; filename="%s"`, fileName)
+	}
 	res, err := m.presignClient.PresignGetObject(ctx, &s3.GetObjectInput{
-		Bucket: &m.bucketName,
-		Key:    &key,
+		Bucket:                     &m.bucketName,
+		Key:                        &safeKey,
+		ResponseContentType:        &contentType,
+		ResponseContentDisposition: &disposition,
 	}, s3.WithPresignExpires(presignExpiry))
 	if err != nil {
 		return "", fmt.Errorf("presign get url: %w", err)
@@ -244,7 +288,13 @@ func detectContentType(fileName string, content []byte) string {
 		return mType
 	}
 	if len(content) > 0 {
-		return http.DetectContentType(content)
+		detected := strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(content), ";")[0]))
+		switch detected {
+		case "text/html", "image/svg+xml", "text/javascript", "application/javascript", "application/xml", "text/xml":
+			return "application/octet-stream"
+		default:
+			return detected
+		}
 	}
 	return "application/octet-stream"
 }

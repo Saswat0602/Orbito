@@ -47,11 +47,16 @@ func buildRouterWithDeps(cfg *config.Config, db *database.DB, appLog *slog.Logge
 	r.Handle("/socket.io/*", deps.eventsGW)
 
 	if deps.storageMgr != nil {
-		r.Get("/uploads/*", func(w http.ResponseWriter, req *http.Request) {
+		uploadsHandler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			if err := deps.storageMgr.Stream(w, req, chi.URLParam(req, "*"), false); err != nil {
 				httpx.RespondError(w, req, err)
 			}
 		})
+		if deps.authMw != nil {
+			r.With(deps.authMw).Get("/uploads/*", uploadsHandler)
+		} else {
+			r.Get("/uploads/*", uploadsHandler)
+		}
 	}
 
 	mountCoreRoutes(r, deps)

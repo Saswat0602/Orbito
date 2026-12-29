@@ -140,14 +140,14 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	mimeType := detectUploadMime(header.Header.Get("Content-Type"), content)
+	mimeType := detectUploadMime(content)
 	if !h.allowedTypes[mimeType] {
 		httpx.RespondError(w, r, apperror.BadRequest("Invalid file type"))
 		return
 	}
 
 	ext := strings.ToLower(filepath.Ext(header.Filename))
-	if ext == "" {
+	if !isAllowedImageExt(ext) {
 		ext = extForMime(mimeType)
 	}
 	uniqueName := uuid.NewString() + ext
@@ -178,12 +178,17 @@ func sanitizePathComponent(component string) (string, error) {
 	return cleaned, nil
 }
 
-func detectUploadMime(headerMime string, content []byte) string {
-	trimmed := strings.ToLower(strings.TrimSpace(strings.Split(headerMime, ";")[0]))
-	if trimmed != "" && trimmed != "application/octet-stream" {
-		return trimmed
-	}
+func detectUploadMime(content []byte) string {
 	return strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(content), ";")[0]))
+}
+
+func isAllowedImageExt(ext string) bool {
+	switch ext {
+	case ".jpg", ".jpeg", ".png", ".gif", ".webp":
+		return true
+	default:
+		return false
+	}
 }
 
 func extForMime(m string) string {
