@@ -61,14 +61,14 @@
 **Description:** Leverage native Postgres partial unique index support unlocked by `goose` to add a new reversible migration enforcing at most one non-archived `ACTIVE` sprint per project (`CREATE UNIQUE INDEX sprints_one_active_per_project_idx ON "sprints" ("project_id") WHERE status = 'ACTIVE' AND archive = false`), preventing concurrent double-activation races at the database layer.
 
 **Acceptance criteria:**
-- [ ] Migration checks for existing duplicates safely (or documents remediation) and creates the partial unique index in `-- +goose Up`, dropping it in `-- +goose Down`.
-- [ ] Inserting/updating a second `ACTIVE` non-archived sprint in the same project fails with Postgres `23505`.
-- [ ] `sqlc generate` succeeds cleanly with the new migration.
+- [x] Migration checks for existing duplicates safely (or documents remediation) and creates the partial unique index in `-- +goose Up`, dropping it in `-- +goose Down`.
+- [x] Inserting/updating a second `ACTIVE` non-archived sprint in the same project fails with Postgres `23505`.
+- [x] `sqlc generate` succeeds cleanly with the new migration.
 
 **Verification:**
-- [ ] Tests pass: Fresh DB `up → down → up` + duplicate `ACTIVE` insert rejected (`23505`)
-- [ ] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
-- [ ] Manual check: Confirm `archived` `ACTIVE` sprints or different projects are unaffected
+- [x] Tests pass: Fresh DB `up → down → up` + duplicate `ACTIVE` insert rejected (`23505`)
+- [x] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
+- [x] Manual check: Confirm `archived` `ACTIVE` sprints or different projects are unaffected
 
 **Dependencies:** Task 2
 

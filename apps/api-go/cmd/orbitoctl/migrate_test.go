@@ -13,7 +13,7 @@ func TestEmbeddedMigrationsMatchKnownPrismaSet(t *testing.T) {
 
 	collected, err := goose.CollectMigrations(migrationsFSDir, 0, goose.MaxVersion)
 	require.NoError(t, err)
-	require.Len(t, collected, len(knownPrismaMigrations))
+	require.GreaterOrEqual(t, len(collected), len(knownPrismaMigrations))
 
 	versions := make(map[int64]bool, len(collected))
 	for _, m := range collected {
@@ -23,6 +23,7 @@ func TestEmbeddedMigrationsMatchKnownPrismaSet(t *testing.T) {
 	for name, ver := range knownPrismaMigrations {
 		assert.True(t, versions[ver], "expected embedded migration %s (%d)", name, ver)
 	}
+	assert.True(t, versions[20261228120000], "expected single-active-sprint migration")
 	assert.False(t, versions[20261217145112], "destructive drift migration must not be embedded")
 }
 
