@@ -58,6 +58,8 @@ type Service interface {
 	HandleTaskAssigned(ctx context.Context, taskID, projectID uuid.UUID, assigneeID string, userID uuid.UUID)
 	HandleSprintEvent(ctx context.Context, triggerType string, projectID uuid.UUID, sprintData map[string]any, userID uuid.UUID)
 	HandleCommentAdded(ctx context.Context, taskID, projectID uuid.UUID, commentData map[string]any, userID uuid.UUID)
+	HandleTaskDueSoon(ctx context.Context, taskID, projectID uuid.UUID, taskData map[string]any)
+	HandleTaskOverdue(ctx context.Context, taskID, projectID uuid.UUID, taskData map[string]any)
 	ExecuteJob(ctx context.Context, payload ExecutionJobPayload) error
 }
 
@@ -473,6 +475,22 @@ func (s *service) HandleCommentAdded(ctx context.Context, taskID, projectID uuid
 		"projectId": projectID.String(),
 		"comment":   commentData,
 	}, &userID)
+}
+
+func (s *service) HandleTaskDueSoon(ctx context.Context, taskID, projectID uuid.UUID, taskData map[string]any) {
+	payload := map[string]any{"taskId": taskID.String(), "projectId": projectID.String()}
+	for k, v := range taskData {
+		payload[k] = v
+	}
+	s.dispatchTrigger(ctx, sqlc.TriggerTypeTASKDUEDATEAPPROACHING, &projectID, payload, nil)
+}
+
+func (s *service) HandleTaskOverdue(ctx context.Context, taskID, projectID uuid.UUID, taskData map[string]any) {
+	payload := map[string]any{"taskId": taskID.String(), "projectId": projectID.String()}
+	for k, v := range taskData {
+		payload[k] = v
+	}
+	s.dispatchTrigger(ctx, sqlc.TriggerTypeTASKOVERDUE, &projectID, payload, nil)
 }
 
 func (s *service) dispatchTrigger(ctx context.Context, trig sqlc.TriggerType, projectID *uuid.UUID, triggerData map[string]any, actorID *uuid.UUID) {

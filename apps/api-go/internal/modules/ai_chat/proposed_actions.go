@@ -395,7 +395,7 @@ func resolveProjectAssignees(projectID uuid.UUID, rawTargets []string, data *Sco
 		}
 		if len(members) == 0 {
 			if parsed, err := uuid.Parse(target); err == nil {
-				addResolved(parsed.String(), parsed.String())
+				addResolved(parsed.String(), "Selected member")
 			}
 			continue
 		}

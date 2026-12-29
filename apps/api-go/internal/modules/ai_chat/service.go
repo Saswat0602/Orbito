@@ -259,6 +259,14 @@ func (s *service) Chat(ctx context.Context, userID uuid.UUID, req ChatRequest) (
 	if len(history) == 0 {
 		history = dbHistory
 	}
+	// Strip any client-supplied or legacy "system" role entries to protect the prompt boundary.
+	filteredHistory := make([]ChatMessage, 0, len(history))
+	for _, h := range history {
+		if h.Role == "user" || h.Role == "assistant" {
+			filteredHistory = append(filteredHistory, h)
+		}
+	}
+	history = filteredHistory
 	tone := s.getSetting(ctx, "ai_tone")
 	customSys := s.getSetting(ctx, "ai_system_prompt")
 	maxTokens := s.getIntSetting(ctx, "ai_max_tokens", 2048, 256, 8192)

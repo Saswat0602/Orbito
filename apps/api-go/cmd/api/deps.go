@@ -170,6 +170,7 @@ func buildPlatformDeps(cfg *config.Config, db *database.DB, appLog *slog.Logger)
 	var cronSched *scheduler.Scheduler
 	if db != nil {
 		cronSched = scheduler.New(initRepo(db, scheduler.NewRepository), notifSvc, emailSvc, appLog)
+		scheduler.AttachAutomation(cronSched, automationSvc)
 	}
 
 	var queueEnq inbox.QueueEnqueuer

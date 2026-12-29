@@ -13,6 +13,7 @@ import (
 	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/platform/queue"
+	"github.com/orbito/api-go/internal/shared/sanitize"
 )
 
 // RegisterProcessor binds the automation background worker handler on the queue runtime.
@@ -324,7 +325,11 @@ func (s *service) execAddComment(ctx context.Context, rule *sqlc.GetAutomationRu
 		return nil, fmt.Errorf("rule creator is required to post automation comment")
 	}
 	authorID := uuid.UUID(rule.CreatedByID.Bytes)
-	comment, err := s.repo.AddTaskComment(ctx, taskScope.ID, authorID, content)
+	cleanContent := sanitize.HTML(content)
+	if strings.TrimSpace(cleanContent) == "" {
+		return nil, fmt.Errorf("comment content is required")
+	}
+	comment, err := s.repo.AddTaskComment(ctx, taskScope.ID, authorID, cleanContent)
 	if err != nil {
 		return nil, err
 	}
@@ -453,13 +458,20 @@ func isPermanentAutomationFailure(err error) bool {
 	msg := strings.ToLower(err.Error())
 	permanentPhrases := []string{
 		"no valid tenant scope",
+		"scope mismatch",
 		"outside",
 		"not allowed",
 		"not found",
 		"invalid",
 		"is required",
+		"is required to",
+		"is required in",
 		"unsupported automation action",
+		"unsupported action type",
 		"lacks permission",
+		"no longer holds write permissions",
+		"must be an active member",
+		"does not belong to",
 		"archived",
 	}
 	for _, phrase := range permanentPhrases {

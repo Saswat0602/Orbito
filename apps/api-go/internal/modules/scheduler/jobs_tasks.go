@@ -22,12 +22,17 @@ func (s *Scheduler) CheckDueDateReminders(ctx context.Context) {
 		s.log.Error("CheckDueDateReminders query failed", slog.String("error", err.Error()))
 		return
 	}
-	if s.notifier == nil {
-		return
-	}
 	for _, t := range tasks {
-		if nErr := s.notifier.NotifyTaskDueSoon(ctx, t.ID); nErr != nil {
-			s.log.Warn("Failed to send due-soon notification", slog.String("taskId", t.ID.String()), slog.String("error", nErr.Error()))
+		if s.notifier != nil {
+			if nErr := s.notifier.NotifyTaskDueSoon(ctx, t.ID); nErr != nil {
+				s.log.Warn("Failed to send due-soon notification", slog.String("taskId", t.ID.String()), slog.String("error", nErr.Error()))
+			}
+		}
+		if s.automation != nil {
+			s.automation.HandleTaskDueSoon(ctx, t.ID, t.ProjectID, map[string]any{
+				"title": t.Title,
+				"slug":  t.Slug,
+			})
 		}
 	}
 }
@@ -40,7 +45,23 @@ func (s *Scheduler) CheckOverdueTasks(ctx context.Context) {
 		s.log.Error("CheckOverdueTasks query failed", slog.String("error", err.Error()))
 		return
 	}
-	if len(rows) == 0 || s.emailSvc == nil {
+	if len(rows) == 0 {
+		return
+	}
+	if s.automation != nil {
+		seenTasks := make(map[uuid.UUID]struct{}, len(rows))
+		for _, row := range rows {
+			if _, dup := seenTasks[row.TaskID]; dup {
+				continue
+			}
+			seenTasks[row.TaskID] = struct{}{}
+			s.automation.HandleTaskOverdue(ctx, row.TaskID, row.ProjectID, map[string]any{
+				"title": row.TaskTitle,
+				"slug":  row.TaskSlug,
+			})
+		}
+	}
+	if s.emailSvc == nil {
 		return
 	}
 

@@ -10,7 +10,7 @@ const iso8601UTC = "2006-01-02T15:04:05.000Z"
 
 // ChatMessage represents a single turn in an AI conversation.
 type ChatMessage struct {
-	Role    string `json:"role" validate:"required,oneof=system user assistant"`
+	Role    string `json:"role" validate:"required,oneof=user assistant"`
 	Content string `json:"content" validate:"required"`
 }
 

@@ -21,6 +21,12 @@ type EmailSender interface {
 	SendEmail(ctx context.Context, dto email.SendEmailDTO) error
 }
 
+// AutomationTrigger dispatches scheduled task deadline automation rules.
+type AutomationTrigger interface {
+	HandleTaskDueSoon(ctx context.Context, taskID, projectID uuid.UUID, taskData map[string]any)
+	HandleTaskOverdue(ctx context.Context, taskID, projectID uuid.UUID, taskData map[string]any)
+}
+
 type scheduledJob struct {
 	spec string
 	name string
@@ -31,15 +37,23 @@ type scheduledJob struct {
 type Scheduler struct {
 	cron      *cron.Cron
 	repo      Repository
-	notifier  NotificationCreator
-	emailSvc  EmailSender
-	log       *slog.Logger
+	notifier   NotificationCreator
+	emailSvc   EmailSender
+	automation AutomationTrigger
+	log        *slog.Logger
 	nowFunc   func() time.Time
 	mu        sync.Mutex
 	started   bool
 	extraJobs []scheduledJob
 	baseCtx   context.Context
 	cancelCtx context.CancelFunc
+}
+
+// AttachAutomation connects automation rule triggers for due-date and overdue scans.
+func AttachAutomation(s *Scheduler, trigger AutomationTrigger) {
+	if s != nil {
+		s.automation = trigger
+	}
 }
 
 // RegisterJob appends a periodic background job before Start is called.

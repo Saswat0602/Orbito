@@ -701,13 +701,13 @@
 **Description:** Reject/strip `role: "system"` from client-supplied `req.History` in `ai_chat/dto.go` + `service.go` (and show friendly fallback when member list empty in proposal preview), fix `isPermanentAutomationFailure` phrase matching in `automation/processor.go:428-445` so real permanent auth/scope/validation errors do not retry 3× or trip the circuit breaker, sanitize HTML in `execAddComment` (`:329`), and dispatch `TASK_DUE_DATE_APPROACHING` / `TASK_OVERDUE` triggers from `scheduler/jobs_tasks.go`.
 
 **Acceptance criteria:**
-- [ ] Client-supplied `role: "system"` messages in `POST /api/ai-chat/chat` are rejected or stripped before building LLM messages.
-- [ ] Permanent automation errors (creator permission lost, project scope mismatch, unsupported action, invalid status/label/assignee/recipient) immediately fail without retry or false circuit-breaker pause.
-- [ ] `execAddComment` sanitizes HTML; due-date/overdue cron dispatches matching automation rules cleanly.
+- [x] Client-supplied `role: "system"` messages in `POST /api/ai-chat/chat` are rejected or stripped before building LLM messages.
+- [x] Permanent automation errors (creator permission lost, project scope mismatch, unsupported action, invalid status/label/assignee/recipient) immediately fail without retry or false circuit-breaker pause.
+- [x] `execAddComment` sanitizes HTML; due-date/overdue cron dispatches matching automation rules cleanly.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/ai_chat/... ./internal/modules/automation/... ./internal/modules/scheduler/...`
-- [ ] Build succeeds: `npm run build:api-go`
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/ai_chat/... ./internal/modules/automation/... ./internal/modules/scheduler/...`
+- [x] Build succeeds: `npm run build:api-go`
 
 **Dependencies:** Task 24
 
