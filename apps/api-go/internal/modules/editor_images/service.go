@@ -23,6 +23,7 @@ const defaultMaxEditorImageBytes int64 = 5 * 1024 * 1024
 // StorageBackend abstracts file storage and S3 detection.
 type StorageBackend interface {
 	SaveFile(folder, originalName string, content []byte) (storage.SaveResult, error)
+	DeleteFile(key string) error
 	IsUsingS3() bool
 }
 
@@ -101,6 +102,7 @@ func (s *service) UploadImage(ctx context.Context, in UploadInput, userID uuid.U
 	uniqueName := generateUniqueFilename(in.OriginalName, mimeLower)
 	saved, err := s.store.SaveFile(s.folder, uniqueName, in.Content)
 	if err != nil {
+		_ = s.store.DeleteFile(saved.Key)
 		return nil, err
 	}
 
@@ -120,6 +122,7 @@ func (s *service) UploadImage(ctx context.Context, in UploadInput, userID uuid.U
 		InCloud:    inCloud,
 	})
 	if err != nil {
+		_ = s.store.DeleteFile(saved.Key)
 		return nil, err
 	}
 

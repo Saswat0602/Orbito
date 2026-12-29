@@ -54,7 +54,7 @@ func (h *Handler) UploadImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	mimeType := detectMimeType(header.Header.Get("Content-Type"), content)
+	mimeType := detectMimeType(content)
 	res, upErr := h.service.UploadImage(r.Context(), UploadInput{
 		OriginalName: header.Filename,
 		MimeType:     mimeType,
@@ -67,11 +67,7 @@ func (h *Handler) UploadImage(w http.ResponseWriter, r *http.Request) {
 	httpx.RespondJSON(w, http.StatusOK, res)
 }
 
-func detectMimeType(headerMime string, content []byte) string {
-	trimmed := strings.ToLower(strings.TrimSpace(strings.Split(headerMime, ";")[0]))
-	if trimmed != "" && trimmed != "application/octet-stream" {
-		return trimmed
-	}
+func detectMimeType(content []byte) string {
 	return strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(content), ";")[0]))
 }
 

@@ -282,9 +282,18 @@ func (s *service) CreateWithAttachments(ctx context.Context, req CreateTaskReque
 	}
 
 	if s.storage != nil && len(files) > 0 {
-		folder := "uploads/tasks/" + createdID.String()
+		folder := "tasks/" + createdID.String()
 		for _, f := range files {
-			ext := filepath.Ext(f.FileName)
+			ext := strings.ToLower(filepath.Ext(f.FileName))
+			switch ext {
+			case ".html", ".htm", ".xhtml", ".svg", ".svgz", ".js", ".mjs", ".cjs", ".xml":
+				return nil, apperror.BadRequest("File type not allowed")
+			}
+			sniffed := strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(f.Content), ";")[0]))
+			switch sniffed {
+			case "text/html", "text/xml", "application/xml", "image/svg+xml", "text/javascript", "application/javascript":
+				return nil, apperror.BadRequest("File type not allowed")
+			}
 			uniqueName := uuid.New().String() + ext
 			saved, sErr := s.storage.SaveFile(folder, uniqueName, f.Content)
 			if sErr != nil {

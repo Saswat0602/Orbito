@@ -52,9 +52,10 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondError(w, r, apperror.BadRequest("Failed to read uploaded file"))
 		return
 	}
+	sniffed := http.DetectContentType(data)
 	mimeType := header.Header.Get("Content-Type")
-	if mimeType == "" {
-		mimeType = http.DetectContentType(data)
+	if mimeType == "" || mimeType == "application/octet-stream" {
+		mimeType = sniffed
 	}
 	taskID := chi.URLParam(r, "taskId")
 	res, err := h.service.Upload(r.Context(), taskID, userID, header.Filename, mimeType, data)

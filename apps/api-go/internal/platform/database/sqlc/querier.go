@@ -116,7 +116,7 @@ type Querier interface {
 	CountUserSetting(ctx context.Context, arg CountUserSettingParams) (int64, error)
 	CountWorkflowActiveStatuses(ctx context.Context, workflowID uuid.UUID) (int64, error)
 	CountWorkflowTransitions(ctx context.Context, workflowID uuid.UUID) (int64, error)
-	CountWorkspaceActivityOptimized(ctx context.Context, workspaceID uuid.UUID) (int64, error)
+	CountWorkspaceActivityOptimized(ctx context.Context, arg CountWorkspaceActivityOptimizedParams) (int64, error)
 	CountWorkspaceCompletedTasks(ctx context.Context, workspaceID uuid.UUID) (int64, error)
 	CountWorkspaceExecutionsSince(ctx context.Context, arg CountWorkspaceExecutionsSinceParams) (int64, error)
 	CountWorkspaceMembersFiltered(ctx context.Context, arg CountWorkspaceMembersFilteredParams) (int64, error)
@@ -367,7 +367,7 @@ type Querier interface {
 	GetWorkspaceTenantForProjectMembers(ctx context.Context, id uuid.UUID) (GetWorkspaceTenantForProjectMembersRow, error)
 	GetWorkspaceTenantMeta(ctx context.Context, id uuid.UUID) (GetWorkspaceTenantMetaRow, error)
 	GroupAttachmentStatsByMime(ctx context.Context, taskID uuid.UUID) ([]GroupAttachmentStatsByMimeRow, error)
-	GroupMostWatchedTasks(ctx context.Context, userID pgtype.UUID) ([]GroupMostWatchedTasksRow, error)
+	GroupMostWatchedTasks(ctx context.Context, arg GroupMostWatchedTasksParams) ([]GroupMostWatchedTasksRow, error)
 	GroupNotificationsByPriorityForUserOrg(ctx context.Context, arg GroupNotificationsByPriorityForUserOrgParams) ([]GroupNotificationsByPriorityForUserOrgRow, error)
 	GroupNotificationsByTypeForUser(ctx context.Context, arg GroupNotificationsByTypeForUserParams) ([]GroupNotificationsByTypeForUserRow, error)
 	GroupNotificationsByTypeForUserOrg(ctx context.Context, arg GroupNotificationsByTypeForUserOrgParams) ([]GroupNotificationsByTypeForUserOrgRow, error)
@@ -503,7 +503,7 @@ type Querier interface {
 	ListUserRecentActivities(ctx context.Context, arg ListUserRecentActivitiesParams) ([]ListUserRecentActivitiesRow, error)
 	ListUserSettings(ctx context.Context, arg ListUserSettingsParams) ([]Setting, error)
 	ListUsers(ctx context.Context, arg ListUsersParams) ([]ListUsersRow, error)
-	ListWatchedTasksByUser(ctx context.Context, userID uuid.UUID) ([]ListWatchedTasksByUserRow, error)
+	ListWatchedTasksByUser(ctx context.Context, arg ListWatchedTasksByUserParams) ([]ListWatchedTasksByUserRow, error)
 	ListWatchersForTask(ctx context.Context, taskID uuid.UUID) ([]ListWatchersForTaskRow, error)
 	ListWorkflowsByOrganizationID(ctx context.Context, organizationID uuid.UUID) ([]ListWorkflowsByOrganizationIDRow, error)
 	ListWorkflowsByOrganizationIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]ListWorkflowsByOrganizationIDsRow, error)
@@ -598,6 +598,7 @@ type Querier interface {
 	UpdateTaskStatusForAutomation(ctx context.Context, arg UpdateTaskStatusForAutomationParams) (UpdateTaskStatusForAutomationRow, error)
 	UpdateTaskStatusPositionByID(ctx context.Context, arg UpdateTaskStatusPositionByIDParams) (uuid.UUID, error)
 	UpdateTimeEntryByID(ctx context.Context, arg UpdateTimeEntryByIDParams) (uuid.UUID, error)
+	UpdateUserEmailVerified(ctx context.Context, arg UpdateUserEmailVerifiedParams) error
 	UpdateUserLastLogin(ctx context.Context, id uuid.UUID) error
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (UpdateUserProfileRow, error)

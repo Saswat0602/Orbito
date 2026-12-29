@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 const maxUploadBytes = 50 * 1024 * 1024
 
 var allowedMimeTypes = map[string]bool{
-	"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true, "image/svg+xml": true,
+	"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true,
 	"application/pdf": true, "application/msword": true,
 	"application/vnd.openxmlformats-officedocument.wordprocessingml.document": true,
 	"application/vnd.ms-excel": true,
@@ -27,18 +28,23 @@ var allowedMimeTypes = map[string]bool{
 	"application/vnd.ms-powerpoint":                                             true,
 	"application/vnd.openxmlformats-officedocument.presentationml.presentation": true,
 	"text/plain": true, "text/csv": true, "text/markdown": true, "application/json": true,
-	"application/xml": true, "text/html": true, "text/css": true, "text/javascript": true,
+	"text/css": true,
 	"application/zip": true, "application/x-rar-compressed": true, "application/x-7z-compressed": true,
 	"video/mp4": true, "video/webm": true, "video/ogg": true, "video/mpeg": true,
 	"video/quicktime": true, "video/x-msvideo": true, "video/x-matroska": true,
 }
 
+var blockedUploadExts = map[string]bool{
+	".html": true, ".htm": true, ".xhtml": true, ".svg": true, ".svgz": true,
+	".js": true, ".mjs": true, ".cjs": true, ".xml": true,
+}
+
 var previewableMimeTypes = map[string]bool{
 	"image/jpeg": true, "image/jpg": true, "image/png": true, "image/gif": true,
-	"image/webp": true, "image/svg+xml": true,
+	"image/webp": true,
 	"video/mp4": true, "video/webm": true, "video/ogg": true, "video/quicktime": true,
-	"application/pdf": true, "text/plain": true, "text/html": true, "text/markdown": true,
-	"application/json": true, "application/xml": true, "text/css": true, "text/javascript": true,
+	"application/pdf": true, "text/plain": true, "text/markdown": true,
+	"application/json": true, "text/css": true,
 }
 
 // Service defines business operations for task attachments.
@@ -112,8 +118,21 @@ func (s *service) Upload(ctx context.Context, taskIdentifier string, userID uuid
 	if len(data) > maxUploadBytes {
 		return nil, apperror.BadRequest("File size cannot exceed 50MB")
 	}
-	if !allowedMimeTypes[mimeType] {
+	ext := strings.ToLower(filepath.Ext(fileName))
+	if blockedUploadExts[ext] {
 		return nil, apperror.BadRequest("File type not allowed")
+	}
+	normalizedMime := strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0]))
+	sniffedMime := strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(data), ";")[0]))
+	if sniffedMime == "text/html" || sniffedMime == "text/xml" || sniffedMime == "application/xml" || sniffedMime == "image/svg+xml" || sniffedMime == "text/javascript" || sniffedMime == "application/javascript" {
+		return nil, apperror.BadRequest("File type not allowed")
+	}
+	if !allowedMimeTypes[normalizedMime] {
+		if allowedMimeTypes[sniffedMime] {
+			normalizedMime = sniffedMime
+		} else {
+			return nil, apperror.BadRequest("File type not allowed")
+		}
 	}
 	acc, err := s.checkAccess(ctx, userID, taskIdentifier)
 	if err != nil {
@@ -124,7 +143,8 @@ func (s *service) Upload(ctx context.Context, taskIdentifier string, userID uuid
 	}
 
 	folder := fmt.Sprintf("tasks/%s", acc.TaskID.String())
-	saved, err := s.storage.SaveFile(folder, fileName, data)
+	storedName := uuid.NewString() + ext
+	saved, err := s.storage.SaveFile(folder, storedName, data)
 	if err != nil {
 		return nil, apperror.BadRequest("Failed to upload file: " + err.Error())
 	}
@@ -132,9 +152,9 @@ func (s *service) Upload(ctx context.Context, taskIdentifier string, userID uuid
 	key := saved.Key
 	newID, err := s.repo.Create(ctx, CreateParams{
 		ID:         uuid.New(),
-		FileName:   fileName,
+		FileName:   filepath.Base(fileName),
 		FileSize:   safeInt32(saved.Size),
-		MimeType:   mimeType,
+		MimeType:   normalizedMime,
 		URL:        saved.URL,
 		StorageKey: &key,
 		TaskID:     acc.TaskID,
@@ -226,6 +246,11 @@ func (s *service) StreamFile(ctx context.Context, id, userID uuid.UUID, w http.R
 		return apperror.NotFound("Attachment not found")
 	}
 
+	if streamer, ok := s.storage.(interface {
+		Stream(w http.ResponseWriter, r *http.Request, key string, forceAttachment bool) error
+	}); ok {
+		return streamer.Stream(w, r, key, isDownload)
+	}
 	return s.storage.StreamLocal(w, r, key, isDownload)
 }
 
@@ -289,15 +314,15 @@ func (s *service) Remove(ctx context.Context, id, userID uuid.UUID) (*Attachment
 		return nil, apperror.Forbidden("You do not have permission to delete this attachment")
 	}
 
+	if _, delErr := s.repo.DeleteByID(ctx, id); delErr != nil {
+		return nil, apperror.Internal("Failed to delete attachment")
+	}
+
 	if detail.FilePath.Valid && detail.FilePath.String != "" {
 		_ = os.Remove(detail.FilePath.String)
 	}
 	if detail.StorageKey.Valid && detail.StorageKey.String != "" {
 		_ = s.storage.DeleteFile(detail.StorageKey.String)
-	}
-
-	if _, delErr := s.repo.DeleteByID(ctx, id); delErr != nil {
-		return nil, apperror.Internal("Failed to delete attachment")
 	}
 
 	resp := mapDetailRow(detail, false)

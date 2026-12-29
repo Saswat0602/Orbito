@@ -25,7 +25,17 @@ LEFT JOIN "workspace_members" wm ON wm.workspace_id = p.workspace_id AND wm.user
 LEFT JOIN "organization_members" om ON om.organization_id = w.organization_id AND om.user_id = sqlc.arg(user_id)::uuid
 WHERE NOT p.archive AND NOT w.archive AND NOT o.archive
   AND ((sqlc.arg(is_uuid)::boolean = true AND t.id = sqlc.narg(task_uuid)::uuid)
-    OR (sqlc.arg(is_uuid)::boolean = false AND t.slug = sqlc.arg(task_slug)::text))
+    OR (
+      sqlc.arg(is_uuid)::boolean = false
+      AND t.slug = sqlc.arg(task_slug)::text
+      AND (
+        COALESCE(u.role = 'SUPER_ADMIN', false)
+        OR o.owner_id = sqlc.arg(user_id)::uuid
+        OR pm.user_id IS NOT NULL
+        OR wm.user_id IS NOT NULL
+        OR om.user_id IS NOT NULL
+      )
+    ))
 LIMIT 1;
 
 -- name: CreateTaskAttachmentRecord :one
