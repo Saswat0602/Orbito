@@ -25,6 +25,12 @@ var (
 	ErrDecryption = errors.New("cookie decryption failed")
 )
 
+// HashTokenSHA256 returns the lowercase hex-encoded SHA-256 digest of a random token.
+func HashTokenSHA256(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
 func deriveCookieKey(secret string) []byte {
 	hash := sha256.Sum256([]byte(secret))
 	return hash[:]

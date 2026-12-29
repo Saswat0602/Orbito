@@ -216,7 +216,7 @@ func TestMultiDeviceSessionsAndCrossDeviceRevocation(t *testing.T) {
 	assert.Equal(t, http.StatusOK, recA.Code)
 
 	// Password reset revokes all remaining sessions for user.
-	require.NoError(t, repo.SetResetToken(context.Background(), user.ID, pgtype.Text{String: "reset-tok-123", Valid: true}, pgtype.Timestamp{Time: time.Now().Add(time.Hour), Valid: true}))
+	require.NoError(t, repo.SetResetToken(context.Background(), user.ID, pgtype.Text{String: crypto.HashTokenSHA256("reset-tok-123"), Valid: true}, pgtype.Timestamp{Time: time.Now().Add(time.Hour), Valid: true}))
 	require.NoError(t, authSvc.ResetPassword(context.Background(), ResetPasswordDTO{
 		Token:           "reset-tok-123",
 		Password:        "BrandNewPass99!",

@@ -76,7 +76,7 @@ func TestAuthRegisterAndLogin(t *testing.T) {
 		t.Fatalf("Expected 409 Conflict on duplicate email, got %d", rec.Code)
 	}
 
-	// 3. Login with password (bcrypt cost 12 verification + bootstrap rule to SUPER_ADMIN)
+	// 3. Login with password (bcrypt cost 12 verification; must NOT auto-elevate to SUPER_ADMIN)
 	loginBody, _ := json.Marshal(LoginDTO{
 		Email:    "admin@orbito.io",
 		Password: "Secret1234!",
@@ -91,8 +91,8 @@ func TestAuthRegisterAndLogin(t *testing.T) {
 	}
 	var loginRes ResponseDTO
 	_ = json.Unmarshal(rec.Body.Bytes(), &loginRes)
-	if loginRes.User.Role != string(sqlc.RoleSUPERADMIN) {
-		t.Fatalf("Expected bootstrap elevation to SUPER_ADMIN, got %s", loginRes.User.Role)
+	if loginRes.User.Role != string(sqlc.RoleMEMBER) {
+		t.Fatalf("Expected login to keep MEMBER role without auto-elevation, got %s", loginRes.User.Role)
 	}
 
 	// 4. GET /me (using access token cookie)

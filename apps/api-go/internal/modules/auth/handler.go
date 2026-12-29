@@ -100,11 +100,12 @@ func (h *Handler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie("refresh_token"); err == nil && cookie.Value != "" {
 		if h.cookieSecret != "" {
 			decrypted, decErr := crypto.DecryptCookieValue(cookie.Value, h.cookieSecret)
-			if decErr == nil && decrypted != "" {
-				token = decrypted
+			if decErr != nil || decrypted == "" {
+				httpx.RespondError(w, r, apperror.Unauthorized("Invalid or tampered refresh cookie"))
+				return
 			}
-		}
-		if token == "" {
+			token = decrypted
+		} else if !h.isProd {
 			token = cookie.Value
 		}
 	}
@@ -324,12 +325,19 @@ func (h *Handler) OIDCExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	decrypted := cookie.Value
+	var decrypted string
 	if h.cookieSecret != "" {
 		dec, decErr := crypto.DecryptCookieValue(cookie.Value, h.cookieSecret)
-		if decErr == nil && dec != "" {
-			decrypted = dec
+		if decErr != nil || dec == "" {
+			httpx.RespondError(w, r, apperror.Unauthorized("Invalid SSO session"))
+			return
 		}
+		decrypted = dec
+	} else if !h.isProd {
+		decrypted = cookie.Value
+	} else {
+		httpx.RespondError(w, r, apperror.Unauthorized("SSO cookie encryption is not configured"))
+		return
 	}
 
 	var result ResponseDTO

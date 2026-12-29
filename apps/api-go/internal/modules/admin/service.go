@@ -308,10 +308,7 @@ func (s *Service) ResetUserPassword(ctx context.Context, id uuid.UUID) (map[stri
 	}
 	plainToken := hex.EncodeToString(tokenBytes)
 
-	hashedToken, err := crypto.HashPasswordWithCost(plainToken, 10)
-	if err != nil {
-		return nil, fmt.Errorf("failed to hash reset token: %w", err)
-	}
+	hashedToken := crypto.HashTokenSHA256(plainToken)
 
 	expiry := time.Now().Add(24 * time.Hour)
 	err = s.repo.SetUserResetToken(ctx, id,
@@ -322,9 +319,11 @@ func (s *Service) ResetUserPassword(ctx context.Context, id uuid.UUID) (map[stri
 		return nil, fmt.Errorf("failed to save reset token: %w", err)
 	}
 
-	frontendURL := "http://localhost:3000"
-	if s.cfg != nil && len(s.cfg.CORSOrigins) > 0 && s.cfg.CORSOrigins[0] != "" {
-		frontendURL = s.cfg.CORSOrigins[0]
+	frontendURL := "http://localhost:3001"
+	if s.cfg != nil && strings.TrimSpace(s.cfg.FrontendURL) != "" {
+		frontendURL = strings.TrimRight(strings.TrimSpace(s.cfg.FrontendURL), "/")
+	} else if s.cfg != nil && len(s.cfg.CORSOrigins) > 0 && s.cfg.CORSOrigins[0] != "" {
+		frontendURL = strings.TrimRight(s.cfg.CORSOrigins[0], "/")
 	}
 
 	resetURL := fmt.Sprintf("%s/reset-password?token=%s", frontendURL, plainToken)

@@ -3,10 +3,12 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/orbito/api-go/internal/shared/apperror"
 	"github.com/orbito/api-go/internal/platform/database"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 )
@@ -19,6 +21,7 @@ type Repository interface {
 	CountSuperAdmins(ctx context.Context) (int64, error)
 	CountTotalUsers(ctx context.Context) (int64, error)
 	CreateUser(ctx context.Context, params sqlc.CreateUserParams) (*sqlc.User, error)
+	SetupSuperAdminTx(ctx context.Context, params sqlc.CreateUserParams) (*sqlc.User, error)
 	UpdateLastLogin(ctx context.Context, id uuid.UUID) error
 	UpdateRole(ctx context.Context, id uuid.UUID, role sqlc.Role) error
 	UpdateRefreshToken(ctx context.Context, id uuid.UUID, token pgtype.Text) error
@@ -30,13 +33,16 @@ type Repository interface {
 	GetOrganizationByID(ctx context.Context, id uuid.UUID) (*sqlc.Organization, error)
 }
 
+const setupSuperAdminAdvisoryLockID int64 = 784129305
+
 type pgRepository struct {
+	db      *database.DB
 	queries *sqlc.Queries
 }
 
 // NewRepository constructs a new PostgreSQL auth repository.
 func NewRepository(db *database.DB) Repository {
-	return &pgRepository{queries: db.Queries()}
+	return &pgRepository{db: db, queries: db.Queries()}
 }
 
 func (r *pgRepository) GetUserByID(ctx context.Context, id uuid.UUID) (*sqlc.User, error) {
@@ -87,6 +93,40 @@ func (r *pgRepository) CreateUser(ctx context.Context, params sqlc.CreateUserPar
 	row, err := r.queries.CreateUser(ctx, params)
 	if err != nil {
 		return nil, err
+	}
+	u := mapCreateUserRow(row)
+	return &u, nil
+}
+
+func (r *pgRepository) SetupSuperAdminTx(ctx context.Context, params sqlc.CreateUserParams) (*sqlc.User, error) {
+	if r.db == nil || r.db.Pool() == nil {
+		return nil, fmt.Errorf("database pool is not initialized")
+	}
+	tx, err := r.db.Pool().Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to begin setup transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", setupSuperAdminAdvisoryLockID); err != nil {
+		return nil, fmt.Errorf("failed to acquire setup advisory lock: %w", err)
+	}
+
+	qtx := r.queries.WithTx(tx)
+	count, err := qtx.CountSuperAdmins(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to count super admins: %w", err)
+	}
+	if count > 0 {
+		return nil, apperror.Conflict("System setup has already been completed")
+	}
+
+	row, err := qtx.CreateUser(ctx, params)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create super admin: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("failed to commit setup transaction: %w", err)
 	}
 	u := mapCreateUserRow(row)
 	return &u, nil

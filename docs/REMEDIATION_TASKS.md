@@ -440,14 +440,14 @@
 **Description:** Change both `admin/service.go:315` and `auth/service.go:223-268` (+ `auth.sql:70-75`) to store and compare SHA-256 hashes of random reset tokens, eliminate `404`/`409` user enumeration on `ForgotPassword` (and confirm safe messaging on `Register`), remove silent plaintext cookie fallback in `auth/cookies.go` & `auth/handler.go` when `cookieSecret` is empty/decryption fails, add a Postgres advisory lock around `SetupSuperAdmin`, and stop unconditional first-login auto-promotion when `adminCount == 0` (require explicit setup endpoint/seed).
 
 **Acceptance criteria:**
-- [ ] Admin-initiated AND self-service password reset tokens both work end-to-end and expire/invalidate after single use.
-- [ ] Unknown email on `ForgotPassword` returns the same `200` response as known email.
-- [ ] Corrupt/tampered encrypted refresh/`sso_auth` cookies are rejected (`401`), never decoded as plaintext.
+- [x] Admin-initiated AND self-service password reset tokens both work end-to-end and expire/invalidate after single use.
+- [x] Unknown email on `ForgotPassword` returns the same `200` response as known email.
+- [x] Corrupt/tampered encrypted refresh/`sso_auth` cookies are rejected (`401`), never decoded as plaintext.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/auth/... ./internal/modules/admin/...`
-- [ ] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
-- [ ] Manual check: Trigger admin reset + self-service reset against fake SMTP and redeem both tokens
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/auth/... ./internal/modules/admin/...`
+- [x] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
+- [ ] Manual check: Trigger admin reset + self-service reset against fake SMTP and redeem both tokens (queued for Task 31)
 
 **Dependencies:** Checkpoint 2
 
@@ -467,12 +467,12 @@
 **Description:** Send `confirmPassword` from `apps/frontend/src/app/settings/page.tsx:154-157` and type it properly in `apps/frontend/src/lib/store/api/usersApi.ts:18-21` so `users/dto.go:37` `validate:"required"` succeeds cleanly.
 
 **Acceptance criteria:**
-- [ ] Changing password from `/settings` returns `200` instead of `400 "confirmPassword should not be empty"`.
-- [ ] Mismatched `newPassword`/`confirmPassword` still shows validation error before/at API boundary.
+- [x] Changing password from `/settings` returns `200` instead of `400 "confirmPassword should not be empty"`.
+- [x] Mismatched `newPassword`/`confirmPassword` still shows validation error before/at API boundary.
 
 **Verification:**
-- [ ] Tests pass: `npm run typecheck && npm run lint:frontend`
-- [ ] Build succeeds: `npm run build:frontend`
+- [x] Tests pass: `npm run typecheck && npm run lint:frontend`
+- [x] Build succeeds: `npm run build:frontend`
 - [ ] Manual check: Tested live in Task 31 Chrome flow
 
 **Dependencies:** Task 10

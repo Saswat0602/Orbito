@@ -87,8 +87,8 @@ flowchart TD
 - [x] **Checkpoint 2**: Security hardening checks pass with zero unauthenticated/open-relay/SSRF/default-secret paths
 
 ### Phase 3 — P0 Broken Flows & Frontend↔Go Contract Alignment
-- [ ] **Task 17**: Unify password reset tokens on SHA-256, remove user enumeration, drop plaintext cookie fallback, lock `SetupSuperAdmin`
-- [ ] **Task 18**: Fix `/settings` Change Password (`confirmPassword` in `settings/page.tsx` + `usersApi.ts`)
+- [x] **Task 17**: Unify password reset tokens on SHA-256, remove user enumeration, drop plaintext cookie fallback, lock `SetupSuperAdmin`
+- [x] **Task 18**: Fix `/settings` Change Password (`confirmPassword` in `settings/page.tsx` + `usersApi.ts`)
 - [ ] **Task 19**: Fix `workspaces.sql`/`organizations.sql` (`t.deleted_at` → `is_archived`), org `RoleViewer` read access, org charts/members routes & `endpoint.ts`
 - [ ] **Task 20**: Add `sprint-burndown` API route, fix `timeEntriesApi` active timer & empty-body `stopTimer`, wire `TaskTimeTracking.tsx`
 - [ ] **Task 21**: Fix `resolveFrontendURL`, all 5 `/tasks/` deep links, and `public/task/[token]/page.tsx` (URL, JSON unwrap, HTML description)

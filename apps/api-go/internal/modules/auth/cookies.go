@@ -11,9 +11,11 @@ func SetAuthCookies(w http.ResponseWriter, accessToken, refreshToken string, isP
 	encryptedRefresh := refreshToken
 	if cookieSecret != "" {
 		enc, err := crypto.EncryptCookieValue(refreshToken, cookieSecret)
-		if err == nil {
-			encryptedRefresh = enc
+		if err != nil {
+			// Fail closed: never emit a plaintext refresh token cookie when encryption is configured.
+			return
 		}
+		encryptedRefresh = enc
 	}
 
 	sameSite := http.SameSiteLaxMode

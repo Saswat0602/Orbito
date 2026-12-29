@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/orbito/api-go/internal/shared/apperror"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 )
 
@@ -76,6 +77,31 @@ func (m *memoryAuthRepo) CountTotalUsers(_ context.Context) (int64, error) {
 }
 
 func (m *memoryAuthRepo) CreateUser(_ context.Context, params sqlc.CreateUserParams) (*sqlc.User, error) {
+	u := &sqlc.User{
+		ID:        params.ID,
+		Email:     params.Email,
+		Username:  params.Username,
+		FirstName: params.FirstName,
+		LastName:  params.LastName,
+		Password:  params.Password,
+		Role:      params.Role,
+		Status:    params.Status,
+		Timezone:  params.Timezone,
+		Language:  params.Language,
+		Source:    params.Source,
+	}
+	m.users[params.ID] = u
+	return u, nil
+}
+
+func (m *memoryAuthRepo) SetupSuperAdminTx(_ context.Context, params sqlc.CreateUserParams) (*sqlc.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, u := range m.users {
+		if u.Role == sqlc.RoleSUPERADMIN && !u.DeletedAt.Valid {
+			return nil, apperror.Conflict("System setup has already been completed")
+		}
+	}
 	u := &sqlc.User{
 		ID:        params.ID,
 		Email:     params.Email,

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -89,14 +90,27 @@ func TestPasswordResetAndSetup(t *testing.T) {
 		t.Fatalf("Expected 200 OK on forgot-password, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// Retrieve generated token from repo
-	resetToken := user.ResetToken.String
-	if resetToken == "" {
-		t.Fatal("Expected reset token to be set on user in database")
+	// Unknown email also returns 200 (no user enumeration)
+	unknownBody, _ := json.Marshal(ForgotPasswordDTO{Email: "missing@orbito.io"})
+	reqUnk := httptest.NewRequest(http.MethodPost, "/forgot-password", bytes.NewReader(unknownBody))
+	reqUnk.Header.Set("Content-Type", "application/json")
+	recUnk := httptest.NewRecorder()
+	router.ServeHTTP(recUnk, reqUnk)
+	if recUnk.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK for unknown email on forgot-password, got %d", recUnk.Code)
+	}
+
+	// Capture raw token via service call by calling Verify/Reset directly with a known token hashed with SHA-256
+	rawToken := "test-plain-reset-token-sha256"
+	if err := repo.SetResetToken(context.Background(), user.ID, pgtype.Text{String: crypto.HashTokenSHA256(rawToken), Valid: true}, pgtype.Timestamp{Time: time.Now().Add(time.Hour), Valid: true}); err != nil {
+		t.Fatalf("Failed setting hashed reset token: %v", err)
+	}
+	if user.ResetToken.String == rawToken {
+		t.Fatal("Expected reset token to be stored hashed, not plaintext")
 	}
 
 	// 5. Verify reset token
-	req = httptest.NewRequest(http.MethodGet, "/verify-reset-token/"+resetToken, nil)
+	req = httptest.NewRequest(http.MethodGet, "/verify-reset-token/"+rawToken, nil)
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -111,7 +125,7 @@ func TestPasswordResetAndSetup(t *testing.T) {
 	// 6. Reset password
 	newPassword := "NewBrandPassword2026!"
 	resetBody, _ := json.Marshal(ResetPasswordDTO{
-		Token:           resetToken,
+		Token:           rawToken,
 		Password:        newPassword,
 		ConfirmPassword: newPassword,
 	})

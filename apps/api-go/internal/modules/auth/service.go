@@ -68,15 +68,6 @@ func (s *Service) Login(ctx context.Context, dto LoginDTO) (*ResponseDTO, error)
 		return nil, err
 	}
 
-	// Bootstrap rule: first user on a fresh instance without any super admin becomes super admin
-	if user.Role != sqlc.RoleSUPERADMIN {
-		adminCount, countErr := s.repo.CountSuperAdmins(ctx)
-		if countErr == nil && adminCount == 0 {
-			_ = s.repo.UpdateRole(ctx, user.ID, sqlc.RoleSUPERADMIN)
-			user.Role = sqlc.RoleSUPERADMIN
-		}
-	}
-
 	_ = s.repo.UpdateLastLogin(ctx, user.ID)
 
 	return s.generateAuthResponse(ctx, user)
@@ -218,7 +209,8 @@ func (s *Service) ForgotPassword(ctx context.Context, emailStr string) error {
 		return fmt.Errorf("failed to lookup user: %w", err)
 	}
 	if user == nil {
-		return apperror.NotFound("User not found")
+		// Return nil to avoid leaking whether an email address is registered.
+		return nil
 	}
 
 	tokenBytes := make([]byte, 32)
@@ -226,9 +218,10 @@ func (s *Service) ForgotPassword(ctx context.Context, emailStr string) error {
 		return fmt.Errorf("failed to generate random token: %w", err)
 	}
 	resetToken := hex.EncodeToString(tokenBytes)
+	hashedToken := crypto.HashTokenSHA256(resetToken)
 	expiry := pgtype.Timestamp{Time: time.Now().Add(24 * time.Hour), Valid: true}
 
-	if err := s.repo.SetResetToken(ctx, user.ID, pgtype.Text{String: resetToken, Valid: true}, expiry); err != nil {
+	if err := s.repo.SetResetToken(ctx, user.ID, pgtype.Text{String: hashedToken, Valid: true}, expiry); err != nil {
 		return fmt.Errorf("failed to save reset token: %w", err)
 	}
 
@@ -247,7 +240,8 @@ func (s *Service) ForgotPassword(ctx context.Context, emailStr string) error {
 
 // VerifyResetToken checks if a reset token is valid and unexpired.
 func (s *Service) VerifyResetToken(ctx context.Context, token string) (bool, error) {
-	user, err := s.repo.GetUserByResetToken(ctx, token)
+	hashedToken := crypto.HashTokenSHA256(strings.TrimSpace(token))
+	user, err := s.repo.GetUserByResetToken(ctx, hashedToken)
 	if err != nil {
 		return false, err
 	}
@@ -260,7 +254,8 @@ func (s *Service) ResetPassword(ctx context.Context, dto ResetPasswordDTO) error
 		return apperror.BadRequest("Passwords do not match")
 	}
 
-	user, err := s.repo.GetUserByResetToken(ctx, dto.Token)
+	hashedToken := crypto.HashTokenSHA256(strings.TrimSpace(dto.Token))
+	user, err := s.repo.GetUserByResetToken(ctx, hashedToken)
 	if err != nil || user == nil {
 		return apperror.BadRequest("Invalid or expired reset token")
 	}
@@ -302,14 +297,6 @@ func (s *Service) IsSetupRequired(ctx context.Context) (required bool, canSetup 
 
 // SetupSuperAdmin performs one-time initialization of the first super admin.
 func (s *Service) SetupSuperAdmin(ctx context.Context, dto SetupAdminDTO) (*ResponseDTO, error) {
-	required, _, _, err := s.IsSetupRequired(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !required {
-		return nil, apperror.Conflict("System setup has already been completed")
-	}
-
 	emailClean := strings.ToLower(strings.TrimSpace(dto.Email))
 	username := strings.Split(emailClean, "@")[0]
 	if dto.Username != nil && *dto.Username != "" {
@@ -321,7 +308,7 @@ func (s *Service) SetupSuperAdmin(ctx context.Context, dto SetupAdminDTO) (*Resp
 		return nil, fmt.Errorf("failed to hash password: %w", err)
 	}
 
-	adminUser, err := s.repo.CreateUser(ctx, sqlc.CreateUserParams{
+	adminUser, err := s.repo.SetupSuperAdminTx(ctx, sqlc.CreateUserParams{
 		ID:        uuid.New(),
 		Email:     emailClean,
 		Username:  pgtype.Text{String: username, Valid: true},
@@ -335,7 +322,7 @@ func (s *Service) SetupSuperAdmin(ctx context.Context, dto SetupAdminDTO) (*Resp
 		Source:    sqlc.UserSourceMANUAL,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to create super admin: %w", err)
+		return nil, err
 	}
 
 	return s.generateAuthResponse(ctx, adminUser)
