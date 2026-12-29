@@ -16,8 +16,9 @@ export interface UpdateProfileRequest {
 }
 
 export interface ChangePasswordRequest {
-  currentPassword?: string;
-  newPassword?: string;
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
 }
 
 export const usersApi = apiSlice.injectEndpoints({

@@ -153,6 +153,7 @@ export default function SettingsPage() {
       await changePassword({
         currentPassword,
         newPassword,
+        confirmPassword,
       }).unwrap();
       toast.success('Password changed successfully');
       setCurrentPassword('');
