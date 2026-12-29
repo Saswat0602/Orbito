@@ -10,10 +10,23 @@ INSERT INTO "activity_logs" (
 ) RETURNING *;
 
 -- name: ResolveActivityTaskByIDOrSlug :one
-SELECT id, slug, project_id
-FROM "tasks"
-WHERE (sqlc.arg(is_uuid)::boolean = true AND id = sqlc.narg(task_uuid)::uuid)
-   OR (sqlc.arg(is_uuid)::boolean = false AND slug = sqlc.arg(task_slug)::text)
+SELECT t.id, t.slug, t.project_id
+FROM "tasks" t
+JOIN "projects" p ON t.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE (sqlc.arg(is_uuid)::boolean = true AND t.id = sqlc.narg(task_uuid)::uuid)
+   OR (
+       sqlc.arg(is_uuid)::boolean = false
+       AND t.slug = sqlc.arg(task_slug)::text
+       AND (
+           sqlc.arg(is_super_admin)::boolean = true
+           OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+           OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+           OR EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+           OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+       )
+   )
 LIMIT 1;
 
 -- name: ResolveActivityProjectByIDOrSlug :one
@@ -35,8 +48,19 @@ SELECT w.organization_id
 FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
 WHERE (sqlc.arg(is_uuid)::boolean = true AND t.id = sqlc.narg(task_uuid)::uuid)
-   OR (sqlc.arg(is_uuid)::boolean = false AND t.slug = sqlc.arg(task_slug)::text)
+   OR (
+       sqlc.arg(is_uuid)::boolean = false
+       AND t.slug = sqlc.arg(task_slug)::text
+       AND (
+           sqlc.arg(is_super_admin)::boolean = true
+           OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+           OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+           OR EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+           OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+       )
+   )
 LIMIT 1;
 
 -- name: GetOrganizationIDForProject :one
@@ -85,30 +109,117 @@ FROM "activity_logs" al
 WHERE
     (al.entity_type = 'Workspace' AND al.entity_id = sqlc.arg(workspace_id)::uuid)
     OR (al.entity_type = 'Project' AND al.entity_id IN (
-        SELECT p.id FROM "projects" p WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+        SELECT p.id
+        FROM "projects" p
+        JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
+        WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+          AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              sqlc.arg(is_super_admin)::boolean = true
+              OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+              ))
+          )
     ))
     OR (al.entity_type IN ('Task', 'Task Label', 'TaskAttachment', 'Task Attchment') AND al.entity_id IN (
-        SELECT t.id FROM "tasks" t
+        SELECT t.id
+        FROM "tasks" t
         JOIN "projects" p ON t.project_id = p.id
+        JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
         WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+          AND t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              sqlc.arg(is_super_admin)::boolean = true
+              OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+              ))
+          )
     ))
     OR (al.entity_type IN ('Task Comment', 'TaskComment') AND al.entity_id IN (
-        SELECT tc.id FROM "task_comments" tc
+        SELECT tc.id
+        FROM "task_comments" tc
         JOIN "tasks" t ON tc.task_id = t.id
         JOIN "projects" p ON t.project_id = p.id
+        JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
         WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+          AND t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              sqlc.arg(is_super_admin)::boolean = true
+              OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+              ))
+          )
     ))
     OR (al.entity_type = 'Sprint' AND (
         al.entity_id IN (
-            SELECT s.id FROM "sprints" s
+            SELECT s.id
+            FROM "sprints" s
             JOIN "projects" p ON s.project_id = p.id
+            JOIN "workspaces" w ON p.workspace_id = w.id
+            JOIN "organizations" o ON w.organization_id = o.id
             WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+              AND p.archive = false AND w.archive = false AND o.archive = false
+              AND (
+                  sqlc.arg(is_super_admin)::boolean = true
+                  OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+                  OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+                  OR (p.visibility = 'PUBLIC' AND (
+                      EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                      OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+                  ))
+              )
         )
         OR (al.new_value->>'projectId' IN (
-            SELECT p.id::text FROM "projects" p WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+            SELECT p.id::text
+            FROM "projects" p
+            JOIN "workspaces" w ON p.workspace_id = w.id
+            JOIN "organizations" o ON w.organization_id = o.id
+            WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+              AND p.archive = false AND w.archive = false AND o.archive = false
+              AND (
+                  sqlc.arg(is_super_admin)::boolean = true
+                  OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+                  OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+                  OR (p.visibility = 'PUBLIC' AND (
+                      EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                      OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+                  ))
+              )
         ))
         OR (al.old_value->>'projectId' IN (
-            SELECT p.id::text FROM "projects" p WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+            SELECT p.id::text
+            FROM "projects" p
+            JOIN "workspaces" w ON p.workspace_id = w.id
+            JOIN "organizations" o ON w.organization_id = o.id
+            WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+              AND p.archive = false AND w.archive = false AND o.archive = false
+              AND (
+                  sqlc.arg(is_super_admin)::boolean = true
+                  OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+                  OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+                  OR (p.visibility = 'PUBLIC' AND (
+                      EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                      OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+                  ))
+              )
         ))
     ));
 
@@ -125,15 +236,18 @@ SELECT
     u.last_name,
     u.email,
     u.avatar,
-    COALESCE(t.slug, ct.slug)::text AS task_slug,
-    COALESCE(tp.slug, ctp.slug)::text AS task_project_slug,
-    COALESCE(tw.slug, ctw.slug)::text AS task_workspace_slug,
-    pp.slug::text AS project_slug,
-    pw.slug::text AS project_workspace_slug,
-    ws.slug::text AS workspace_slug,
-    sp.slug::text AS sprint_slug,
-    spp.slug::text AS sprint_project_slug,
-    spw.slug::text AS sprint_workspace_slug
+    t.slug AS direct_task_slug,
+    ct.slug AS comment_task_slug,
+    tp.slug AS direct_task_project_slug,
+    ctp.slug AS comment_task_project_slug,
+    tw.slug AS direct_task_workspace_slug,
+    ctw.slug AS comment_task_workspace_slug,
+    pp.slug AS project_slug,
+    pw.slug AS project_workspace_slug,
+    ws.slug AS workspace_slug,
+    sp.slug AS sprint_slug,
+    spp.slug AS sprint_project_slug,
+    spw.slug AS sprint_workspace_slug
 FROM "activity_logs" al
 JOIN "users" u ON al.user_id = u.id
 LEFT JOIN "tasks" t ON (al.entity_type IN ('Task', 'Task Label', 'TaskAttachment', 'Task Attchment')) AND al.entity_id = t.id
@@ -152,30 +266,117 @@ LEFT JOIN "workspaces" spw ON spp.workspace_id = spw.id
 WHERE
     (al.entity_type = 'Workspace' AND al.entity_id = sqlc.arg(workspace_id)::uuid)
     OR (al.entity_type = 'Project' AND al.entity_id IN (
-        SELECT p.id FROM "projects" p WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+        SELECT p.id
+        FROM "projects" p
+        JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
+        WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+          AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              sqlc.arg(is_super_admin)::boolean = true
+              OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+              ))
+          )
     ))
     OR (al.entity_type IN ('Task', 'Task Label', 'TaskAttachment', 'Task Attchment') AND al.entity_id IN (
-        SELECT t2.id FROM "tasks" t2
+        SELECT t2.id
+        FROM "tasks" t2
         JOIN "projects" p2 ON t2.project_id = p2.id
+        JOIN "workspaces" w2 ON p2.workspace_id = w2.id
+        JOIN "organizations" o2 ON w2.organization_id = o2.id
         WHERE p2.workspace_id = sqlc.arg(workspace_id)::uuid
+          AND t2.is_archived = false AND p2.archive = false AND w2.archive = false AND o2.archive = false
+          AND (
+              sqlc.arg(is_super_admin)::boolean = true
+              OR o2.owner_id = sqlc.arg(caller_user_id)::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p2.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+              OR (p2.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w2.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+              OR (p2.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w2.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o2.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+              ))
+          )
     ))
     OR (al.entity_type IN ('Task Comment', 'TaskComment') AND al.entity_id IN (
-        SELECT tc2.id FROM "task_comments" tc2
+        SELECT tc2.id
+        FROM "task_comments" tc2
         JOIN "tasks" t3 ON tc2.task_id = t3.id
         JOIN "projects" p3 ON t3.project_id = p3.id
+        JOIN "workspaces" w3 ON p3.workspace_id = w3.id
+        JOIN "organizations" o3 ON w3.organization_id = o3.id
         WHERE p3.workspace_id = sqlc.arg(workspace_id)::uuid
+          AND t3.is_archived = false AND p3.archive = false AND w3.archive = false AND o3.archive = false
+          AND (
+              sqlc.arg(is_super_admin)::boolean = true
+              OR o3.owner_id = sqlc.arg(caller_user_id)::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p3.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+              OR (p3.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w3.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+              OR (p3.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w3.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o3.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+              ))
+          )
     ))
     OR (al.entity_type = 'Sprint' AND (
         al.entity_id IN (
-            SELECT s2.id FROM "sprints" s2
+            SELECT s2.id
+            FROM "sprints" s2
             JOIN "projects" p4 ON s2.project_id = p4.id
+            JOIN "workspaces" w4 ON p4.workspace_id = w4.id
+            JOIN "organizations" o4 ON w4.organization_id = o4.id
             WHERE p4.workspace_id = sqlc.arg(workspace_id)::uuid
+              AND p4.archive = false AND w4.archive = false AND o4.archive = false
+              AND (
+                  sqlc.arg(is_super_admin)::boolean = true
+                  OR o4.owner_id = sqlc.arg(caller_user_id)::uuid
+                  OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p4.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR (p4.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w4.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+                  OR (p4.visibility = 'PUBLIC' AND (
+                      EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w4.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                      OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o4.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+                  ))
+              )
         )
         OR (al.new_value->>'projectId' IN (
-            SELECT p5.id::text FROM "projects" p5 WHERE p5.workspace_id = sqlc.arg(workspace_id)::uuid
+            SELECT p5.id::text
+            FROM "projects" p5
+            JOIN "workspaces" w5 ON p5.workspace_id = w5.id
+            JOIN "organizations" o5 ON w5.organization_id = o5.id
+            WHERE p5.workspace_id = sqlc.arg(workspace_id)::uuid
+              AND p5.archive = false AND w5.archive = false AND o5.archive = false
+              AND (
+                  sqlc.arg(is_super_admin)::boolean = true
+                  OR o5.owner_id = sqlc.arg(caller_user_id)::uuid
+                  OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p5.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR (p5.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w5.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+                  OR (p5.visibility = 'PUBLIC' AND (
+                      EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w5.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                      OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o5.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+                  ))
+              )
         ))
         OR (al.old_value->>'projectId' IN (
-            SELECT p6.id::text FROM "projects" p6 WHERE p6.workspace_id = sqlc.arg(workspace_id)::uuid
+            SELECT p6.id::text
+            FROM "projects" p6
+            JOIN "workspaces" w6 ON p6.workspace_id = w6.id
+            JOIN "organizations" o6 ON w6.organization_id = o6.id
+            WHERE p6.workspace_id = sqlc.arg(workspace_id)::uuid
+              AND p6.archive = false AND w6.archive = false AND o6.archive = false
+              AND (
+                  sqlc.arg(is_super_admin)::boolean = true
+                  OR o6.owner_id = sqlc.arg(caller_user_id)::uuid
+                  OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p6.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR (p6.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w6.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+                  OR (p6.visibility = 'PUBLIC' AND (
+                      EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w6.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                      OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o6.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+                  ))
+              )
         ))
     ))
 ORDER BY al.created_at DESC
@@ -187,7 +388,7 @@ SELECT COUNT(*)::bigint
 FROM "activity_logs" al
 WHERE (al.entity_type = 'Project' AND al.entity_id = sqlc.arg(project_id)::uuid)
    OR (al.entity_type = 'Task' AND al.entity_id IN (
-       SELECT t.id FROM "tasks" t WHERE t.project_id = sqlc.arg(project_id)::uuid
+       SELECT t.id FROM "tasks" t WHERE t.project_id = sqlc.arg(project_id)::uuid AND t.is_archived = false
    ));
 
 -- name: ListProjectActivities :many
@@ -198,7 +399,7 @@ FROM "activity_logs" al
 JOIN "users" u ON al.user_id = u.id
 WHERE (al.entity_type = 'Project' AND al.entity_id = sqlc.arg(project_id)::uuid)
    OR (al.entity_type = 'Task' AND al.entity_id IN (
-       SELECT t.id FROM "tasks" t WHERE t.project_id = sqlc.arg(project_id)::uuid
+       SELECT t.id FROM "tasks" t WHERE t.project_id = sqlc.arg(project_id)::uuid AND t.is_archived = false
    ))
 ORDER BY al.created_at DESC
 LIMIT sqlc.arg(limit_val)::integer
@@ -208,33 +409,81 @@ OFFSET sqlc.arg(offset_val)::integer;
 SELECT COUNT(*)::bigint
 FROM "activity_logs" al
 WHERE (
-    al.organization_id = sqlc.arg(organization_id)::uuid
+    (al.organization_id = sqlc.arg(organization_id)::uuid AND al.entity_type NOT IN ('Workspace', 'Project', 'Task', 'Task Label', 'TaskAttachment', 'Task Attchment', 'Task Comment', 'TaskComment', 'Sprint'))
     OR (al.entity_type = 'Workspace' AND al.entity_id IN (
-        SELECT w.id FROM "workspaces" w WHERE w.organization_id = sqlc.arg(organization_id)::uuid
+        SELECT w.id FROM "workspaces" w WHERE w.organization_id = sqlc.arg(organization_id)::uuid AND w.archive = false
     ))
     OR (al.entity_type = 'Project' AND al.entity_id IN (
         SELECT p.id FROM "projects" p
         JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
         WHERE w.organization_id = sqlc.arg(organization_id)::uuid
+          AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              sqlc.arg(is_super_admin)::boolean = true
+              OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+              ))
+          )
     ))
     OR (al.entity_type IN ('Task', 'Task Label', 'TaskAttachment', 'Task Attchment') AND al.entity_id IN (
         SELECT t.id FROM "tasks" t
         JOIN "projects" p ON t.project_id = p.id
         JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
         WHERE w.organization_id = sqlc.arg(organization_id)::uuid
+          AND t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              sqlc.arg(is_super_admin)::boolean = true
+              OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+              ))
+          )
     ))
     OR (al.entity_type IN ('Task Comment', 'TaskComment') AND al.entity_id IN (
         SELECT tc.id FROM "task_comments" tc
         JOIN "tasks" t ON tc.task_id = t.id
         JOIN "projects" p ON t.project_id = p.id
         JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
         WHERE w.organization_id = sqlc.arg(organization_id)::uuid
+          AND t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              sqlc.arg(is_super_admin)::boolean = true
+              OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+              ))
+          )
     ))
     OR (al.entity_type = 'Sprint' AND al.entity_id IN (
         SELECT s.id FROM "sprints" s
         JOIN "projects" p ON s.project_id = p.id
         JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
         WHERE w.organization_id = sqlc.arg(organization_id)::uuid
+          AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              sqlc.arg(is_super_admin)::boolean = true
+              OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+              ))
+          )
     ))
 )
 AND (sqlc.narg(entity_type)::text IS NULL OR al.entity_type = sqlc.narg(entity_type)::text)
@@ -256,15 +505,18 @@ SELECT
     u.last_name,
     u.email,
     u.avatar,
-    COALESCE(t.slug, ct.slug)::text AS task_slug,
-    COALESCE(tp.slug, ctp.slug)::text AS task_project_slug,
-    COALESCE(tw.slug, ctw.slug)::text AS task_workspace_slug,
-    pp.slug::text AS project_slug,
-    pw.slug::text AS project_workspace_slug,
-    ws.slug::text AS workspace_slug,
-    sp.slug::text AS sprint_slug,
-    spp.slug::text AS sprint_project_slug,
-    spw.slug::text AS sprint_workspace_slug
+    t.slug AS direct_task_slug,
+    ct.slug AS comment_task_slug,
+    tp.slug AS direct_task_project_slug,
+    ctp.slug AS comment_task_project_slug,
+    tw.slug AS direct_task_workspace_slug,
+    ctw.slug AS comment_task_workspace_slug,
+    pp.slug AS project_slug,
+    pw.slug AS project_workspace_slug,
+    ws.slug AS workspace_slug,
+    sp.slug AS sprint_slug,
+    spp.slug AS sprint_project_slug,
+    spw.slug AS sprint_workspace_slug
 FROM "activity_logs" al
 JOIN "users" u ON al.user_id = u.id
 LEFT JOIN "tasks" t ON (al.entity_type IN ('Task', 'Task Label', 'TaskAttachment', 'Task Attchment')) AND al.entity_id = t.id
@@ -281,33 +533,81 @@ LEFT JOIN "sprints" sp ON al.entity_type = 'Sprint' AND al.entity_id = sp.id
 LEFT JOIN "projects" spp ON sp.project_id = spp.id
 LEFT JOIN "workspaces" spw ON spp.workspace_id = spw.id
 WHERE (
-    al.organization_id = sqlc.arg(organization_id)::uuid
+    (al.organization_id = sqlc.arg(organization_id)::uuid AND al.entity_type NOT IN ('Workspace', 'Project', 'Task', 'Task Label', 'TaskAttachment', 'Task Attchment', 'Task Comment', 'TaskComment', 'Sprint'))
     OR (al.entity_type = 'Workspace' AND al.entity_id IN (
-        SELECT w.id FROM "workspaces" w WHERE w.organization_id = sqlc.arg(organization_id)::uuid
+        SELECT w.id FROM "workspaces" w WHERE w.organization_id = sqlc.arg(organization_id)::uuid AND w.archive = false
     ))
     OR (al.entity_type = 'Project' AND al.entity_id IN (
         SELECT p.id FROM "projects" p
         JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
         WHERE w.organization_id = sqlc.arg(organization_id)::uuid
+          AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              sqlc.arg(is_super_admin)::boolean = true
+              OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+              ))
+          )
     ))
     OR (al.entity_type IN ('Task', 'Task Label', 'TaskAttachment', 'Task Attchment') AND al.entity_id IN (
         SELECT t2.id FROM "tasks" t2
         JOIN "projects" p2 ON t2.project_id = p2.id
         JOIN "workspaces" w2 ON p2.workspace_id = w2.id
+        JOIN "organizations" o2 ON w2.organization_id = o2.id
         WHERE w2.organization_id = sqlc.arg(organization_id)::uuid
+          AND t2.is_archived = false AND p2.archive = false AND w2.archive = false AND o2.archive = false
+          AND (
+              sqlc.arg(is_super_admin)::boolean = true
+              OR o2.owner_id = sqlc.arg(caller_user_id)::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p2.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+              OR (p2.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w2.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+              OR (p2.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w2.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o2.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+              ))
+          )
     ))
     OR (al.entity_type IN ('Task Comment', 'TaskComment') AND al.entity_id IN (
         SELECT tc2.id FROM "task_comments" tc2
         JOIN "tasks" t3 ON tc2.task_id = t3.id
         JOIN "projects" p3 ON t3.project_id = p3.id
         JOIN "workspaces" w3 ON p3.workspace_id = w3.id
+        JOIN "organizations" o3 ON w3.organization_id = o3.id
         WHERE w3.organization_id = sqlc.arg(organization_id)::uuid
+          AND t3.is_archived = false AND p3.archive = false AND w3.archive = false AND o3.archive = false
+          AND (
+              sqlc.arg(is_super_admin)::boolean = true
+              OR o3.owner_id = sqlc.arg(caller_user_id)::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p3.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+              OR (p3.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w3.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+              OR (p3.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w3.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o3.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+              ))
+          )
     ))
     OR (al.entity_type = 'Sprint' AND al.entity_id IN (
         SELECT s2.id FROM "sprints" s2
         JOIN "projects" p4 ON s2.project_id = p4.id
         JOIN "workspaces" w4 ON p4.workspace_id = w4.id
+        JOIN "organizations" o4 ON w4.organization_id = o4.id
         WHERE w4.organization_id = sqlc.arg(organization_id)::uuid
+          AND p4.archive = false AND w4.archive = false AND o4.archive = false
+          AND (
+              sqlc.arg(is_super_admin)::boolean = true
+              OR o4.owner_id = sqlc.arg(caller_user_id)::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p4.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+              OR (p4.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w4.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+              OR (p4.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w4.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o4.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+              ))
+          )
     ))
 )
 AND (sqlc.narg(entity_type)::text IS NULL OR al.entity_type = sqlc.narg(entity_type)::text)
@@ -324,14 +624,89 @@ SELECT
     u.first_name, u.last_name
 FROM "activity_logs" al
 JOIN "users" u ON al.user_id = u.id
-WHERE al.organization_id = $1
-  AND al.created_at >= $2;
+WHERE al.organization_id = sqlc.arg(organization_id)::uuid
+  AND al.created_at >= sqlc.arg(created_at)::timestamp
+  AND (
+      al.entity_type NOT IN ('Project', 'Task', 'Task Label', 'TaskAttachment', 'Task Attchment', 'Task Comment', 'TaskComment', 'Sprint')
+      OR (al.entity_type = 'Project' AND al.entity_id IN (
+          SELECT p.id FROM "projects" p
+          JOIN "workspaces" w ON p.workspace_id = w.id
+          JOIN "organizations" o ON w.organization_id = o.id
+          WHERE w.organization_id = sqlc.arg(organization_id)::uuid
+            AND p.archive = false AND w.archive = false AND o.archive = false
+            AND (
+                sqlc.arg(is_super_admin)::boolean = true
+                OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+                OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+                OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+                OR (p.visibility = 'PUBLIC' AND (
+                    EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                    OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+                ))
+            )
+      ))
+      OR (al.entity_type IN ('Task', 'Task Label', 'TaskAttachment', 'Task Attchment') AND al.entity_id IN (
+          SELECT t.id FROM "tasks" t
+          JOIN "projects" p ON t.project_id = p.id
+          JOIN "workspaces" w ON p.workspace_id = w.id
+          JOIN "organizations" o ON w.organization_id = o.id
+          WHERE w.organization_id = sqlc.arg(organization_id)::uuid
+            AND t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false
+            AND (
+                sqlc.arg(is_super_admin)::boolean = true
+                OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+                OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+                OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+                OR (p.visibility = 'PUBLIC' AND (
+                    EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                    OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+                ))
+            )
+      ))
+      OR (al.entity_type IN ('Task Comment', 'TaskComment') AND al.entity_id IN (
+          SELECT tc.id FROM "task_comments" tc
+          JOIN "tasks" t ON tc.task_id = t.id
+          JOIN "projects" p ON t.project_id = p.id
+          JOIN "workspaces" w ON p.workspace_id = w.id
+          JOIN "organizations" o ON w.organization_id = o.id
+          WHERE w.organization_id = sqlc.arg(organization_id)::uuid
+            AND t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false
+            AND (
+                sqlc.arg(is_super_admin)::boolean = true
+                OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+                OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+                OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+                OR (p.visibility = 'PUBLIC' AND (
+                    EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                    OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+                ))
+            )
+      ))
+      OR (al.entity_type = 'Sprint' AND al.entity_id IN (
+          SELECT s.id FROM "sprints" s
+          JOIN "projects" p ON s.project_id = p.id
+          JOIN "workspaces" w ON p.workspace_id = w.id
+          JOIN "organizations" o ON w.organization_id = o.id
+          WHERE w.organization_id = sqlc.arg(organization_id)::uuid
+            AND p.archive = false AND w.archive = false AND o.archive = false
+            AND (
+                sqlc.arg(is_super_admin)::boolean = true
+                OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+                OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+                OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+                OR (p.visibility = 'PUBLIC' AND (
+                    EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                    OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+                ))
+            )
+      ))
+  );
 
 -- name: CountUserRecentActivities :one
 SELECT COUNT(*)::bigint
-FROM "activity_logs"
-WHERE user_id = sqlc.arg(user_id)::uuid
-  AND (sqlc.narg(organization_id)::uuid IS NULL OR organization_id = sqlc.narg(organization_id)::uuid);
+FROM "activity_logs" al
+WHERE al.user_id = sqlc.arg(user_id)::uuid
+  AND (sqlc.narg(organization_id)::uuid IS NULL OR al.organization_id = sqlc.narg(organization_id)::uuid);
 
 -- name: ListUserRecentActivities :many
 SELECT
@@ -347,4 +722,3 @@ WHERE al.user_id = sqlc.arg(user_id)::uuid
 ORDER BY al.created_at DESC
 LIMIT sqlc.arg(limit_val)::integer
 OFFSET sqlc.arg(offset_val)::integer;
-

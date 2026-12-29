@@ -35,43 +35,93 @@ const countOrganizationActivityComprehensive = `-- name: CountOrganizationActivi
 SELECT COUNT(*)::bigint
 FROM "activity_logs" al
 WHERE (
-    al.organization_id = $1::uuid
+    (al.organization_id = $1::uuid AND al.entity_type NOT IN ('Workspace', 'Project', 'Task', 'Task Label', 'TaskAttachment', 'Task Attchment', 'Task Comment', 'TaskComment', 'Sprint'))
     OR (al.entity_type = 'Workspace' AND al.entity_id IN (
-        SELECT w.id FROM "workspaces" w WHERE w.organization_id = $1::uuid
+        SELECT w.id FROM "workspaces" w WHERE w.organization_id = $1::uuid AND w.archive = false
     ))
     OR (al.entity_type = 'Project' AND al.entity_id IN (
         SELECT p.id FROM "projects" p
         JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
         WHERE w.organization_id = $1::uuid
+          AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              $2::boolean = true
+              OR o.owner_id = $3::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+              ))
+          )
     ))
     OR (al.entity_type IN ('Task', 'Task Label', 'TaskAttachment', 'Task Attchment') AND al.entity_id IN (
         SELECT t.id FROM "tasks" t
         JOIN "projects" p ON t.project_id = p.id
         JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
         WHERE w.organization_id = $1::uuid
+          AND t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              $2::boolean = true
+              OR o.owner_id = $3::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+              ))
+          )
     ))
     OR (al.entity_type IN ('Task Comment', 'TaskComment') AND al.entity_id IN (
         SELECT tc.id FROM "task_comments" tc
         JOIN "tasks" t ON tc.task_id = t.id
         JOIN "projects" p ON t.project_id = p.id
         JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
         WHERE w.organization_id = $1::uuid
+          AND t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              $2::boolean = true
+              OR o.owner_id = $3::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+              ))
+          )
     ))
     OR (al.entity_type = 'Sprint' AND al.entity_id IN (
         SELECT s.id FROM "sprints" s
         JOIN "projects" p ON s.project_id = p.id
         JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
         WHERE w.organization_id = $1::uuid
+          AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              $2::boolean = true
+              OR o.owner_id = $3::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+              ))
+          )
     ))
 )
-AND ($2::text IS NULL OR al.entity_type = $2::text)
-AND ($3::uuid IS NULL OR al.user_id = $3::uuid)
-AND ($4::timestamp IS NULL OR al.created_at >= $4::timestamp)
-AND ($5::timestamp IS NULL OR al.created_at <= $5::timestamp)
+AND ($4::text IS NULL OR al.entity_type = $4::text)
+AND ($5::uuid IS NULL OR al.user_id = $5::uuid)
+AND ($6::timestamp IS NULL OR al.created_at >= $6::timestamp)
+AND ($7::timestamp IS NULL OR al.created_at <= $7::timestamp)
 `
 
 type CountOrganizationActivityComprehensiveParams struct {
 	OrganizationID uuid.UUID        `json:"organization_id"`
+	IsSuperAdmin   bool             `json:"is_super_admin"`
+	CallerUserID   uuid.UUID        `json:"caller_user_id"`
 	EntityType     pgtype.Text      `json:"entity_type"`
 	UserID         pgtype.UUID      `json:"user_id"`
 	StartDate      pgtype.Timestamp `json:"start_date"`
@@ -81,6 +131,8 @@ type CountOrganizationActivityComprehensiveParams struct {
 func (q *Queries) CountOrganizationActivityComprehensive(ctx context.Context, arg CountOrganizationActivityComprehensiveParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countOrganizationActivityComprehensive,
 		arg.OrganizationID,
+		arg.IsSuperAdmin,
+		arg.CallerUserID,
 		arg.EntityType,
 		arg.UserID,
 		arg.StartDate,
@@ -96,7 +148,7 @@ SELECT COUNT(*)::bigint
 FROM "activity_logs" al
 WHERE (al.entity_type = 'Project' AND al.entity_id = $1::uuid)
    OR (al.entity_type = 'Task' AND al.entity_id IN (
-       SELECT t.id FROM "tasks" t WHERE t.project_id = $1::uuid
+       SELECT t.id FROM "tasks" t WHERE t.project_id = $1::uuid AND t.is_archived = false
    ))
 `
 
@@ -122,9 +174,9 @@ func (q *Queries) CountTaskActivities(ctx context.Context, entityID uuid.UUID) (
 
 const countUserRecentActivities = `-- name: CountUserRecentActivities :one
 SELECT COUNT(*)::bigint
-FROM "activity_logs"
-WHERE user_id = $1::uuid
-  AND ($2::uuid IS NULL OR organization_id = $2::uuid)
+FROM "activity_logs" al
+WHERE al.user_id = $1::uuid
+  AND ($2::uuid IS NULL OR al.organization_id = $2::uuid)
 `
 
 type CountUserRecentActivitiesParams struct {
@@ -145,36 +197,129 @@ FROM "activity_logs" al
 WHERE
     (al.entity_type = 'Workspace' AND al.entity_id = $1::uuid)
     OR (al.entity_type = 'Project' AND al.entity_id IN (
-        SELECT p.id FROM "projects" p WHERE p.workspace_id = $1::uuid
+        SELECT p.id
+        FROM "projects" p
+        JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
+        WHERE p.workspace_id = $1::uuid
+          AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              $2::boolean = true
+              OR o.owner_id = $3::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+              ))
+          )
     ))
     OR (al.entity_type IN ('Task', 'Task Label', 'TaskAttachment', 'Task Attchment') AND al.entity_id IN (
-        SELECT t.id FROM "tasks" t
+        SELECT t.id
+        FROM "tasks" t
         JOIN "projects" p ON t.project_id = p.id
+        JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
         WHERE p.workspace_id = $1::uuid
+          AND t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              $2::boolean = true
+              OR o.owner_id = $3::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+              ))
+          )
     ))
     OR (al.entity_type IN ('Task Comment', 'TaskComment') AND al.entity_id IN (
-        SELECT tc.id FROM "task_comments" tc
+        SELECT tc.id
+        FROM "task_comments" tc
         JOIN "tasks" t ON tc.task_id = t.id
         JOIN "projects" p ON t.project_id = p.id
+        JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
         WHERE p.workspace_id = $1::uuid
+          AND t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              $2::boolean = true
+              OR o.owner_id = $3::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+              ))
+          )
     ))
     OR (al.entity_type = 'Sprint' AND (
         al.entity_id IN (
-            SELECT s.id FROM "sprints" s
+            SELECT s.id
+            FROM "sprints" s
             JOIN "projects" p ON s.project_id = p.id
+            JOIN "workspaces" w ON p.workspace_id = w.id
+            JOIN "organizations" o ON w.organization_id = o.id
             WHERE p.workspace_id = $1::uuid
+              AND p.archive = false AND w.archive = false AND o.archive = false
+              AND (
+                  $2::boolean = true
+                  OR o.owner_id = $3::uuid
+                  OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+                  OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+                  OR (p.visibility = 'PUBLIC' AND (
+                      EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+                      OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+                  ))
+              )
         )
         OR (al.new_value->>'projectId' IN (
-            SELECT p.id::text FROM "projects" p WHERE p.workspace_id = $1::uuid
+            SELECT p.id::text
+            FROM "projects" p
+            JOIN "workspaces" w ON p.workspace_id = w.id
+            JOIN "organizations" o ON w.organization_id = o.id
+            WHERE p.workspace_id = $1::uuid
+              AND p.archive = false AND w.archive = false AND o.archive = false
+              AND (
+                  $2::boolean = true
+                  OR o.owner_id = $3::uuid
+                  OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+                  OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+                  OR (p.visibility = 'PUBLIC' AND (
+                      EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+                      OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+                  ))
+              )
         ))
         OR (al.old_value->>'projectId' IN (
-            SELECT p.id::text FROM "projects" p WHERE p.workspace_id = $1::uuid
+            SELECT p.id::text
+            FROM "projects" p
+            JOIN "workspaces" w ON p.workspace_id = w.id
+            JOIN "organizations" o ON w.organization_id = o.id
+            WHERE p.workspace_id = $1::uuid
+              AND p.archive = false AND w.archive = false AND o.archive = false
+              AND (
+                  $2::boolean = true
+                  OR o.owner_id = $3::uuid
+                  OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+                  OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+                  OR (p.visibility = 'PUBLIC' AND (
+                      EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+                      OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+                  ))
+              )
         ))
     ))
 `
 
-func (q *Queries) CountWorkspaceActivityOptimized(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countWorkspaceActivityOptimized, workspaceID)
+type CountWorkspaceActivityOptimizedParams struct {
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	IsSuperAdmin bool      `json:"is_super_admin"`
+	CallerUserID uuid.UUID `json:"caller_user_id"`
+}
+
+func (q *Queries) CountWorkspaceActivityOptimized(ctx context.Context, arg CountWorkspaceActivityOptimizedParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countWorkspaceActivityOptimized, arg.WorkspaceID, arg.IsSuperAdmin, arg.CallerUserID)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -273,19 +418,38 @@ SELECT w.organization_id
 FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
 WHERE ($1::boolean = true AND t.id = $2::uuid)
-   OR ($1::boolean = false AND t.slug = $3::text)
+   OR (
+       $1::boolean = false
+       AND t.slug = $3::text
+       AND (
+           $4::boolean = true
+           OR o.owner_id = $5::uuid
+           OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $5::uuid)
+           OR EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $5::uuid)
+           OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $5::uuid)
+       )
+   )
 LIMIT 1
 `
 
 type GetOrganizationIDForTaskParams struct {
-	IsUuid   bool        `json:"is_uuid"`
-	TaskUuid pgtype.UUID `json:"task_uuid"`
-	TaskSlug string      `json:"task_slug"`
+	IsUuid       bool        `json:"is_uuid"`
+	TaskUuid     pgtype.UUID `json:"task_uuid"`
+	TaskSlug     string      `json:"task_slug"`
+	IsSuperAdmin bool        `json:"is_super_admin"`
+	CallerUserID uuid.UUID   `json:"caller_user_id"`
 }
 
 func (q *Queries) GetOrganizationIDForTask(ctx context.Context, arg GetOrganizationIDForTaskParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, getOrganizationIDForTask, arg.IsUuid, arg.TaskUuid, arg.TaskSlug)
+	row := q.db.QueryRow(ctx, getOrganizationIDForTask,
+		arg.IsUuid,
+		arg.TaskUuid,
+		arg.TaskSlug,
+		arg.IsSuperAdmin,
+		arg.CallerUserID,
+	)
 	var organization_id uuid.UUID
 	err := row.Scan(&organization_id)
 	return organization_id, err
@@ -311,13 +475,90 @@ SELECT
     u.first_name, u.last_name
 FROM "activity_logs" al
 JOIN "users" u ON al.user_id = u.id
-WHERE al.organization_id = $1
-  AND al.created_at >= $2
+WHERE al.organization_id = $1::uuid
+  AND al.created_at >= $2::timestamp
+  AND (
+      al.entity_type NOT IN ('Project', 'Task', 'Task Label', 'TaskAttachment', 'Task Attchment', 'Task Comment', 'TaskComment', 'Sprint')
+      OR (al.entity_type = 'Project' AND al.entity_id IN (
+          SELECT p.id FROM "projects" p
+          JOIN "workspaces" w ON p.workspace_id = w.id
+          JOIN "organizations" o ON w.organization_id = o.id
+          WHERE w.organization_id = $1::uuid
+            AND p.archive = false AND w.archive = false AND o.archive = false
+            AND (
+                $3::boolean = true
+                OR o.owner_id = $4::uuid
+                OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $4::uuid)
+                OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $4::uuid))
+                OR (p.visibility = 'PUBLIC' AND (
+                    EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $4::uuid)
+                    OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $4::uuid)
+                ))
+            )
+      ))
+      OR (al.entity_type IN ('Task', 'Task Label', 'TaskAttachment', 'Task Attchment') AND al.entity_id IN (
+          SELECT t.id FROM "tasks" t
+          JOIN "projects" p ON t.project_id = p.id
+          JOIN "workspaces" w ON p.workspace_id = w.id
+          JOIN "organizations" o ON w.organization_id = o.id
+          WHERE w.organization_id = $1::uuid
+            AND t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false
+            AND (
+                $3::boolean = true
+                OR o.owner_id = $4::uuid
+                OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $4::uuid)
+                OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $4::uuid))
+                OR (p.visibility = 'PUBLIC' AND (
+                    EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $4::uuid)
+                    OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $4::uuid)
+                ))
+            )
+      ))
+      OR (al.entity_type IN ('Task Comment', 'TaskComment') AND al.entity_id IN (
+          SELECT tc.id FROM "task_comments" tc
+          JOIN "tasks" t ON tc.task_id = t.id
+          JOIN "projects" p ON t.project_id = p.id
+          JOIN "workspaces" w ON p.workspace_id = w.id
+          JOIN "organizations" o ON w.organization_id = o.id
+          WHERE w.organization_id = $1::uuid
+            AND t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false
+            AND (
+                $3::boolean = true
+                OR o.owner_id = $4::uuid
+                OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $4::uuid)
+                OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $4::uuid))
+                OR (p.visibility = 'PUBLIC' AND (
+                    EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $4::uuid)
+                    OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $4::uuid)
+                ))
+            )
+      ))
+      OR (al.entity_type = 'Sprint' AND al.entity_id IN (
+          SELECT s.id FROM "sprints" s
+          JOIN "projects" p ON s.project_id = p.id
+          JOIN "workspaces" w ON p.workspace_id = w.id
+          JOIN "organizations" o ON w.organization_id = o.id
+          WHERE w.organization_id = $1::uuid
+            AND p.archive = false AND w.archive = false AND o.archive = false
+            AND (
+                $3::boolean = true
+                OR o.owner_id = $4::uuid
+                OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $4::uuid)
+                OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $4::uuid))
+                OR (p.visibility = 'PUBLIC' AND (
+                    EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $4::uuid)
+                    OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $4::uuid)
+                ))
+            )
+      ))
+  )
 `
 
 type ListOrganizationActivitiesForStatsParams struct {
-	OrganizationID pgtype.UUID      `json:"organization_id"`
+	OrganizationID uuid.UUID        `json:"organization_id"`
 	CreatedAt      pgtype.Timestamp `json:"created_at"`
+	IsSuperAdmin   bool             `json:"is_super_admin"`
+	CallerUserID   uuid.UUID        `json:"caller_user_id"`
 }
 
 type ListOrganizationActivitiesForStatsRow struct {
@@ -329,7 +570,12 @@ type ListOrganizationActivitiesForStatsRow struct {
 }
 
 func (q *Queries) ListOrganizationActivitiesForStats(ctx context.Context, arg ListOrganizationActivitiesForStatsParams) ([]ListOrganizationActivitiesForStatsRow, error) {
-	rows, err := q.db.Query(ctx, listOrganizationActivitiesForStats, arg.OrganizationID, arg.CreatedAt)
+	rows, err := q.db.Query(ctx, listOrganizationActivitiesForStats,
+		arg.OrganizationID,
+		arg.CreatedAt,
+		arg.IsSuperAdmin,
+		arg.CallerUserID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -368,15 +614,18 @@ SELECT
     u.last_name,
     u.email,
     u.avatar,
-    COALESCE(t.slug, ct.slug)::text AS task_slug,
-    COALESCE(tp.slug, ctp.slug)::text AS task_project_slug,
-    COALESCE(tw.slug, ctw.slug)::text AS task_workspace_slug,
-    pp.slug::text AS project_slug,
-    pw.slug::text AS project_workspace_slug,
-    ws.slug::text AS workspace_slug,
-    sp.slug::text AS sprint_slug,
-    spp.slug::text AS sprint_project_slug,
-    spw.slug::text AS sprint_workspace_slug
+    t.slug AS direct_task_slug,
+    ct.slug AS comment_task_slug,
+    tp.slug AS direct_task_project_slug,
+    ctp.slug AS comment_task_project_slug,
+    tw.slug AS direct_task_workspace_slug,
+    ctw.slug AS comment_task_workspace_slug,
+    pp.slug AS project_slug,
+    pw.slug AS project_workspace_slug,
+    ws.slug AS workspace_slug,
+    sp.slug AS sprint_slug,
+    spp.slug AS sprint_project_slug,
+    spw.slug AS sprint_workspace_slug
 FROM "activity_logs" al
 JOIN "users" u ON al.user_id = u.id
 LEFT JOIN "tasks" t ON (al.entity_type IN ('Task', 'Task Label', 'TaskAttachment', 'Task Attchment')) AND al.entity_id = t.id
@@ -393,46 +642,96 @@ LEFT JOIN "sprints" sp ON al.entity_type = 'Sprint' AND al.entity_id = sp.id
 LEFT JOIN "projects" spp ON sp.project_id = spp.id
 LEFT JOIN "workspaces" spw ON spp.workspace_id = spw.id
 WHERE (
-    al.organization_id = $1::uuid
+    (al.organization_id = $1::uuid AND al.entity_type NOT IN ('Workspace', 'Project', 'Task', 'Task Label', 'TaskAttachment', 'Task Attchment', 'Task Comment', 'TaskComment', 'Sprint'))
     OR (al.entity_type = 'Workspace' AND al.entity_id IN (
-        SELECT w.id FROM "workspaces" w WHERE w.organization_id = $1::uuid
+        SELECT w.id FROM "workspaces" w WHERE w.organization_id = $1::uuid AND w.archive = false
     ))
     OR (al.entity_type = 'Project' AND al.entity_id IN (
         SELECT p.id FROM "projects" p
         JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
         WHERE w.organization_id = $1::uuid
+          AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              $2::boolean = true
+              OR o.owner_id = $3::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+              ))
+          )
     ))
     OR (al.entity_type IN ('Task', 'Task Label', 'TaskAttachment', 'Task Attchment') AND al.entity_id IN (
         SELECT t2.id FROM "tasks" t2
         JOIN "projects" p2 ON t2.project_id = p2.id
         JOIN "workspaces" w2 ON p2.workspace_id = w2.id
+        JOIN "organizations" o2 ON w2.organization_id = o2.id
         WHERE w2.organization_id = $1::uuid
+          AND t2.is_archived = false AND p2.archive = false AND w2.archive = false AND o2.archive = false
+          AND (
+              $2::boolean = true
+              OR o2.owner_id = $3::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p2.id AND pm.user_id = $3::uuid)
+              OR (p2.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w2.id AND wm.user_id = $3::uuid))
+              OR (p2.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w2.id AND wm.user_id = $3::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o2.id AND om.user_id = $3::uuid)
+              ))
+          )
     ))
     OR (al.entity_type IN ('Task Comment', 'TaskComment') AND al.entity_id IN (
         SELECT tc2.id FROM "task_comments" tc2
         JOIN "tasks" t3 ON tc2.task_id = t3.id
         JOIN "projects" p3 ON t3.project_id = p3.id
         JOIN "workspaces" w3 ON p3.workspace_id = w3.id
+        JOIN "organizations" o3 ON w3.organization_id = o3.id
         WHERE w3.organization_id = $1::uuid
+          AND t3.is_archived = false AND p3.archive = false AND w3.archive = false AND o3.archive = false
+          AND (
+              $2::boolean = true
+              OR o3.owner_id = $3::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p3.id AND pm.user_id = $3::uuid)
+              OR (p3.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w3.id AND wm.user_id = $3::uuid))
+              OR (p3.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w3.id AND wm.user_id = $3::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o3.id AND om.user_id = $3::uuid)
+              ))
+          )
     ))
     OR (al.entity_type = 'Sprint' AND al.entity_id IN (
         SELECT s2.id FROM "sprints" s2
         JOIN "projects" p4 ON s2.project_id = p4.id
         JOIN "workspaces" w4 ON p4.workspace_id = w4.id
+        JOIN "organizations" o4 ON w4.organization_id = o4.id
         WHERE w4.organization_id = $1::uuid
+          AND p4.archive = false AND w4.archive = false AND o4.archive = false
+          AND (
+              $2::boolean = true
+              OR o4.owner_id = $3::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p4.id AND pm.user_id = $3::uuid)
+              OR (p4.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w4.id AND wm.user_id = $3::uuid))
+              OR (p4.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w4.id AND wm.user_id = $3::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o4.id AND om.user_id = $3::uuid)
+              ))
+          )
     ))
 )
-AND ($2::text IS NULL OR al.entity_type = $2::text)
-AND ($3::uuid IS NULL OR al.user_id = $3::uuid)
-AND ($4::timestamp IS NULL OR al.created_at >= $4::timestamp)
-AND ($5::timestamp IS NULL OR al.created_at <= $5::timestamp)
+AND ($4::text IS NULL OR al.entity_type = $4::text)
+AND ($5::uuid IS NULL OR al.user_id = $5::uuid)
+AND ($6::timestamp IS NULL OR al.created_at >= $6::timestamp)
+AND ($7::timestamp IS NULL OR al.created_at <= $7::timestamp)
 ORDER BY al.created_at DESC
-LIMIT $7::integer
-OFFSET $6::integer
+LIMIT $9::integer
+OFFSET $8::integer
 `
 
 type ListOrganizationActivityComprehensiveParams struct {
 	OrganizationID uuid.UUID        `json:"organization_id"`
+	IsSuperAdmin   bool             `json:"is_super_admin"`
+	CallerUserID   uuid.UUID        `json:"caller_user_id"`
 	EntityType     pgtype.Text      `json:"entity_type"`
 	UserID         pgtype.UUID      `json:"user_id"`
 	StartDate      pgtype.Timestamp `json:"start_date"`
@@ -442,32 +741,37 @@ type ListOrganizationActivityComprehensiveParams struct {
 }
 
 type ListOrganizationActivityComprehensiveRow struct {
-	ID                   uuid.UUID        `json:"id"`
-	Type                 ActivityType     `json:"type"`
-	Description          string           `json:"description"`
-	EntityType           string           `json:"entity_type"`
-	EntityID             uuid.UUID        `json:"entity_id"`
-	NewValue             []byte           `json:"new_value"`
-	CreatedAt            pgtype.Timestamp `json:"created_at"`
-	UserID               uuid.UUID        `json:"user_id"`
-	FirstName            string           `json:"first_name"`
-	LastName             string           `json:"last_name"`
-	Email                string           `json:"email"`
-	Avatar               pgtype.Text      `json:"avatar"`
-	TaskSlug             string           `json:"task_slug"`
-	TaskProjectSlug      string           `json:"task_project_slug"`
-	TaskWorkspaceSlug    string           `json:"task_workspace_slug"`
-	ProjectSlug          string           `json:"project_slug"`
-	ProjectWorkspaceSlug string           `json:"project_workspace_slug"`
-	WorkspaceSlug        string           `json:"workspace_slug"`
-	SprintSlug           string           `json:"sprint_slug"`
-	SprintProjectSlug    string           `json:"sprint_project_slug"`
-	SprintWorkspaceSlug  string           `json:"sprint_workspace_slug"`
+	ID                       uuid.UUID        `json:"id"`
+	Type                     ActivityType     `json:"type"`
+	Description              string           `json:"description"`
+	EntityType               string           `json:"entity_type"`
+	EntityID                 uuid.UUID        `json:"entity_id"`
+	NewValue                 []byte           `json:"new_value"`
+	CreatedAt                pgtype.Timestamp `json:"created_at"`
+	UserID                   uuid.UUID        `json:"user_id"`
+	FirstName                string           `json:"first_name"`
+	LastName                 string           `json:"last_name"`
+	Email                    string           `json:"email"`
+	Avatar                   pgtype.Text      `json:"avatar"`
+	DirectTaskSlug           pgtype.Text      `json:"direct_task_slug"`
+	CommentTaskSlug          pgtype.Text      `json:"comment_task_slug"`
+	DirectTaskProjectSlug    pgtype.Text      `json:"direct_task_project_slug"`
+	CommentTaskProjectSlug   pgtype.Text      `json:"comment_task_project_slug"`
+	DirectTaskWorkspaceSlug  pgtype.Text      `json:"direct_task_workspace_slug"`
+	CommentTaskWorkspaceSlug pgtype.Text      `json:"comment_task_workspace_slug"`
+	ProjectSlug              pgtype.Text      `json:"project_slug"`
+	ProjectWorkspaceSlug     pgtype.Text      `json:"project_workspace_slug"`
+	WorkspaceSlug            pgtype.Text      `json:"workspace_slug"`
+	SprintSlug               pgtype.Text      `json:"sprint_slug"`
+	SprintProjectSlug        pgtype.Text      `json:"sprint_project_slug"`
+	SprintWorkspaceSlug      pgtype.Text      `json:"sprint_workspace_slug"`
 }
 
 func (q *Queries) ListOrganizationActivityComprehensive(ctx context.Context, arg ListOrganizationActivityComprehensiveParams) ([]ListOrganizationActivityComprehensiveRow, error) {
 	rows, err := q.db.Query(ctx, listOrganizationActivityComprehensive,
 		arg.OrganizationID,
+		arg.IsSuperAdmin,
+		arg.CallerUserID,
 		arg.EntityType,
 		arg.UserID,
 		arg.StartDate,
@@ -495,9 +799,12 @@ func (q *Queries) ListOrganizationActivityComprehensive(ctx context.Context, arg
 			&i.LastName,
 			&i.Email,
 			&i.Avatar,
-			&i.TaskSlug,
-			&i.TaskProjectSlug,
-			&i.TaskWorkspaceSlug,
+			&i.DirectTaskSlug,
+			&i.CommentTaskSlug,
+			&i.DirectTaskProjectSlug,
+			&i.CommentTaskProjectSlug,
+			&i.DirectTaskWorkspaceSlug,
+			&i.CommentTaskWorkspaceSlug,
 			&i.ProjectSlug,
 			&i.ProjectWorkspaceSlug,
 			&i.WorkspaceSlug,
@@ -523,7 +830,7 @@ FROM "activity_logs" al
 JOIN "users" u ON al.user_id = u.id
 WHERE (al.entity_type = 'Project' AND al.entity_id = $1::uuid)
    OR (al.entity_type = 'Task' AND al.entity_id IN (
-       SELECT t.id FROM "tasks" t WHERE t.project_id = $1::uuid
+       SELECT t.id FROM "tasks" t WHERE t.project_id = $1::uuid AND t.is_archived = false
    ))
 ORDER BY al.created_at DESC
 LIMIT $3::integer
@@ -764,15 +1071,18 @@ SELECT
     u.last_name,
     u.email,
     u.avatar,
-    COALESCE(t.slug, ct.slug)::text AS task_slug,
-    COALESCE(tp.slug, ctp.slug)::text AS task_project_slug,
-    COALESCE(tw.slug, ctw.slug)::text AS task_workspace_slug,
-    pp.slug::text AS project_slug,
-    pw.slug::text AS project_workspace_slug,
-    ws.slug::text AS workspace_slug,
-    sp.slug::text AS sprint_slug,
-    spp.slug::text AS sprint_project_slug,
-    spw.slug::text AS sprint_workspace_slug
+    t.slug AS direct_task_slug,
+    ct.slug AS comment_task_slug,
+    tp.slug AS direct_task_project_slug,
+    ctp.slug AS comment_task_project_slug,
+    tw.slug AS direct_task_workspace_slug,
+    ctw.slug AS comment_task_workspace_slug,
+    pp.slug AS project_slug,
+    pw.slug AS project_workspace_slug,
+    ws.slug AS workspace_slug,
+    sp.slug AS sprint_slug,
+    spp.slug AS sprint_project_slug,
+    spw.slug AS sprint_workspace_slug
 FROM "activity_logs" al
 JOIN "users" u ON al.user_id = u.id
 LEFT JOIN "tasks" t ON (al.entity_type IN ('Task', 'Task Label', 'TaskAttachment', 'Task Attchment')) AND al.entity_id = t.id
@@ -791,68 +1101,166 @@ LEFT JOIN "workspaces" spw ON spp.workspace_id = spw.id
 WHERE
     (al.entity_type = 'Workspace' AND al.entity_id = $1::uuid)
     OR (al.entity_type = 'Project' AND al.entity_id IN (
-        SELECT p.id FROM "projects" p WHERE p.workspace_id = $1::uuid
+        SELECT p.id
+        FROM "projects" p
+        JOIN "workspaces" w ON p.workspace_id = w.id
+        JOIN "organizations" o ON w.organization_id = o.id
+        WHERE p.workspace_id = $1::uuid
+          AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              $2::boolean = true
+              OR o.owner_id = $3::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+              ))
+          )
     ))
     OR (al.entity_type IN ('Task', 'Task Label', 'TaskAttachment', 'Task Attchment') AND al.entity_id IN (
-        SELECT t2.id FROM "tasks" t2
+        SELECT t2.id
+        FROM "tasks" t2
         JOIN "projects" p2 ON t2.project_id = p2.id
+        JOIN "workspaces" w2 ON p2.workspace_id = w2.id
+        JOIN "organizations" o2 ON w2.organization_id = o2.id
         WHERE p2.workspace_id = $1::uuid
+          AND t2.is_archived = false AND p2.archive = false AND w2.archive = false AND o2.archive = false
+          AND (
+              $2::boolean = true
+              OR o2.owner_id = $3::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p2.id AND pm.user_id = $3::uuid)
+              OR (p2.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w2.id AND wm.user_id = $3::uuid))
+              OR (p2.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w2.id AND wm.user_id = $3::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o2.id AND om.user_id = $3::uuid)
+              ))
+          )
     ))
     OR (al.entity_type IN ('Task Comment', 'TaskComment') AND al.entity_id IN (
-        SELECT tc2.id FROM "task_comments" tc2
+        SELECT tc2.id
+        FROM "task_comments" tc2
         JOIN "tasks" t3 ON tc2.task_id = t3.id
         JOIN "projects" p3 ON t3.project_id = p3.id
+        JOIN "workspaces" w3 ON p3.workspace_id = w3.id
+        JOIN "organizations" o3 ON w3.organization_id = o3.id
         WHERE p3.workspace_id = $1::uuid
+          AND t3.is_archived = false AND p3.archive = false AND w3.archive = false AND o3.archive = false
+          AND (
+              $2::boolean = true
+              OR o3.owner_id = $3::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p3.id AND pm.user_id = $3::uuid)
+              OR (p3.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w3.id AND wm.user_id = $3::uuid))
+              OR (p3.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w3.id AND wm.user_id = $3::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o3.id AND om.user_id = $3::uuid)
+              ))
+          )
     ))
     OR (al.entity_type = 'Sprint' AND (
         al.entity_id IN (
-            SELECT s2.id FROM "sprints" s2
+            SELECT s2.id
+            FROM "sprints" s2
             JOIN "projects" p4 ON s2.project_id = p4.id
+            JOIN "workspaces" w4 ON p4.workspace_id = w4.id
+            JOIN "organizations" o4 ON w4.organization_id = o4.id
             WHERE p4.workspace_id = $1::uuid
+              AND p4.archive = false AND w4.archive = false AND o4.archive = false
+              AND (
+                  $2::boolean = true
+                  OR o4.owner_id = $3::uuid
+                  OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p4.id AND pm.user_id = $3::uuid)
+                  OR (p4.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w4.id AND wm.user_id = $3::uuid))
+                  OR (p4.visibility = 'PUBLIC' AND (
+                      EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w4.id AND wm.user_id = $3::uuid)
+                      OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o4.id AND om.user_id = $3::uuid)
+                  ))
+              )
         )
         OR (al.new_value->>'projectId' IN (
-            SELECT p5.id::text FROM "projects" p5 WHERE p5.workspace_id = $1::uuid
+            SELECT p5.id::text
+            FROM "projects" p5
+            JOIN "workspaces" w5 ON p5.workspace_id = w5.id
+            JOIN "organizations" o5 ON w5.organization_id = o5.id
+            WHERE p5.workspace_id = $1::uuid
+              AND p5.archive = false AND w5.archive = false AND o5.archive = false
+              AND (
+                  $2::boolean = true
+                  OR o5.owner_id = $3::uuid
+                  OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p5.id AND pm.user_id = $3::uuid)
+                  OR (p5.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w5.id AND wm.user_id = $3::uuid))
+                  OR (p5.visibility = 'PUBLIC' AND (
+                      EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w5.id AND wm.user_id = $3::uuid)
+                      OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o5.id AND om.user_id = $3::uuid)
+                  ))
+              )
         ))
         OR (al.old_value->>'projectId' IN (
-            SELECT p6.id::text FROM "projects" p6 WHERE p6.workspace_id = $1::uuid
+            SELECT p6.id::text
+            FROM "projects" p6
+            JOIN "workspaces" w6 ON p6.workspace_id = w6.id
+            JOIN "organizations" o6 ON w6.organization_id = o6.id
+            WHERE p6.workspace_id = $1::uuid
+              AND p6.archive = false AND w6.archive = false AND o6.archive = false
+              AND (
+                  $2::boolean = true
+                  OR o6.owner_id = $3::uuid
+                  OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p6.id AND pm.user_id = $3::uuid)
+                  OR (p6.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w6.id AND wm.user_id = $3::uuid))
+                  OR (p6.visibility = 'PUBLIC' AND (
+                      EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w6.id AND wm.user_id = $3::uuid)
+                      OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o6.id AND om.user_id = $3::uuid)
+                  ))
+              )
         ))
     ))
 ORDER BY al.created_at DESC
-LIMIT $3::integer
-OFFSET $2::integer
+LIMIT $5::integer
+OFFSET $4::integer
 `
 
 type ListWorkspaceActivityOptimizedParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	OffsetVal   int32     `json:"offset_val"`
-	LimitVal    int32     `json:"limit_val"`
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	IsSuperAdmin bool      `json:"is_super_admin"`
+	CallerUserID uuid.UUID `json:"caller_user_id"`
+	OffsetVal    int32     `json:"offset_val"`
+	LimitVal     int32     `json:"limit_val"`
 }
 
 type ListWorkspaceActivityOptimizedRow struct {
-	ID                   uuid.UUID        `json:"id"`
-	Type                 ActivityType     `json:"type"`
-	Description          string           `json:"description"`
-	EntityType           string           `json:"entity_type"`
-	EntityID             uuid.UUID        `json:"entity_id"`
-	CreatedAt            pgtype.Timestamp `json:"created_at"`
-	UserID               uuid.UUID        `json:"user_id"`
-	FirstName            string           `json:"first_name"`
-	LastName             string           `json:"last_name"`
-	Email                string           `json:"email"`
-	Avatar               pgtype.Text      `json:"avatar"`
-	TaskSlug             string           `json:"task_slug"`
-	TaskProjectSlug      string           `json:"task_project_slug"`
-	TaskWorkspaceSlug    string           `json:"task_workspace_slug"`
-	ProjectSlug          string           `json:"project_slug"`
-	ProjectWorkspaceSlug string           `json:"project_workspace_slug"`
-	WorkspaceSlug        string           `json:"workspace_slug"`
-	SprintSlug           string           `json:"sprint_slug"`
-	SprintProjectSlug    string           `json:"sprint_project_slug"`
-	SprintWorkspaceSlug  string           `json:"sprint_workspace_slug"`
+	ID                       uuid.UUID        `json:"id"`
+	Type                     ActivityType     `json:"type"`
+	Description              string           `json:"description"`
+	EntityType               string           `json:"entity_type"`
+	EntityID                 uuid.UUID        `json:"entity_id"`
+	CreatedAt                pgtype.Timestamp `json:"created_at"`
+	UserID                   uuid.UUID        `json:"user_id"`
+	FirstName                string           `json:"first_name"`
+	LastName                 string           `json:"last_name"`
+	Email                    string           `json:"email"`
+	Avatar                   pgtype.Text      `json:"avatar"`
+	DirectTaskSlug           pgtype.Text      `json:"direct_task_slug"`
+	CommentTaskSlug          pgtype.Text      `json:"comment_task_slug"`
+	DirectTaskProjectSlug    pgtype.Text      `json:"direct_task_project_slug"`
+	CommentTaskProjectSlug   pgtype.Text      `json:"comment_task_project_slug"`
+	DirectTaskWorkspaceSlug  pgtype.Text      `json:"direct_task_workspace_slug"`
+	CommentTaskWorkspaceSlug pgtype.Text      `json:"comment_task_workspace_slug"`
+	ProjectSlug              pgtype.Text      `json:"project_slug"`
+	ProjectWorkspaceSlug     pgtype.Text      `json:"project_workspace_slug"`
+	WorkspaceSlug            pgtype.Text      `json:"workspace_slug"`
+	SprintSlug               pgtype.Text      `json:"sprint_slug"`
+	SprintProjectSlug        pgtype.Text      `json:"sprint_project_slug"`
+	SprintWorkspaceSlug      pgtype.Text      `json:"sprint_workspace_slug"`
 }
 
 func (q *Queries) ListWorkspaceActivityOptimized(ctx context.Context, arg ListWorkspaceActivityOptimizedParams) ([]ListWorkspaceActivityOptimizedRow, error) {
-	rows, err := q.db.Query(ctx, listWorkspaceActivityOptimized, arg.WorkspaceID, arg.OffsetVal, arg.LimitVal)
+	rows, err := q.db.Query(ctx, listWorkspaceActivityOptimized,
+		arg.WorkspaceID,
+		arg.IsSuperAdmin,
+		arg.CallerUserID,
+		arg.OffsetVal,
+		arg.LimitVal,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -872,9 +1280,12 @@ func (q *Queries) ListWorkspaceActivityOptimized(ctx context.Context, arg ListWo
 			&i.LastName,
 			&i.Email,
 			&i.Avatar,
-			&i.TaskSlug,
-			&i.TaskProjectSlug,
-			&i.TaskWorkspaceSlug,
+			&i.DirectTaskSlug,
+			&i.CommentTaskSlug,
+			&i.DirectTaskProjectSlug,
+			&i.CommentTaskProjectSlug,
+			&i.DirectTaskWorkspaceSlug,
+			&i.CommentTaskWorkspaceSlug,
 			&i.ProjectSlug,
 			&i.ProjectWorkspaceSlug,
 			&i.WorkspaceSlug,
@@ -921,17 +1332,32 @@ func (q *Queries) ResolveActivityProjectByIDOrSlug(ctx context.Context, arg Reso
 }
 
 const resolveActivityTaskByIDOrSlug = `-- name: ResolveActivityTaskByIDOrSlug :one
-SELECT id, slug, project_id
-FROM "tasks"
-WHERE ($1::boolean = true AND id = $2::uuid)
-   OR ($1::boolean = false AND slug = $3::text)
+SELECT t.id, t.slug, t.project_id
+FROM "tasks" t
+JOIN "projects" p ON t.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE ($1::boolean = true AND t.id = $2::uuid)
+   OR (
+       $1::boolean = false
+       AND t.slug = $3::text
+       AND (
+           $4::boolean = true
+           OR o.owner_id = $5::uuid
+           OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $5::uuid)
+           OR EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $5::uuid)
+           OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $5::uuid)
+       )
+   )
 LIMIT 1
 `
 
 type ResolveActivityTaskByIDOrSlugParams struct {
-	IsUuid   bool        `json:"is_uuid"`
-	TaskUuid pgtype.UUID `json:"task_uuid"`
-	TaskSlug string      `json:"task_slug"`
+	IsUuid       bool        `json:"is_uuid"`
+	TaskUuid     pgtype.UUID `json:"task_uuid"`
+	TaskSlug     string      `json:"task_slug"`
+	IsSuperAdmin bool        `json:"is_super_admin"`
+	CallerUserID uuid.UUID   `json:"caller_user_id"`
 }
 
 type ResolveActivityTaskByIDOrSlugRow struct {
@@ -941,7 +1367,13 @@ type ResolveActivityTaskByIDOrSlugRow struct {
 }
 
 func (q *Queries) ResolveActivityTaskByIDOrSlug(ctx context.Context, arg ResolveActivityTaskByIDOrSlugParams) (ResolveActivityTaskByIDOrSlugRow, error) {
-	row := q.db.QueryRow(ctx, resolveActivityTaskByIDOrSlug, arg.IsUuid, arg.TaskUuid, arg.TaskSlug)
+	row := q.db.QueryRow(ctx, resolveActivityTaskByIDOrSlug,
+		arg.IsUuid,
+		arg.TaskUuid,
+		arg.TaskSlug,
+		arg.IsSuperAdmin,
+		arg.CallerUserID,
+	)
 	var i ResolveActivityTaskByIDOrSlugRow
 	err := row.Scan(&i.ID, &i.Slug, &i.ProjectID)
 	return i, err

@@ -75,7 +75,7 @@ func (m *mockActivityRepo) Create(_ context.Context, arg sqlc.CreateActivityLogR
 	return rec, nil
 }
 
-func (m *mockActivityRepo) ResolveTaskByIDOrSlug(_ context.Context, identifier string) (*sqlc.ResolveActivityTaskByIDOrSlugRow, error) {
+func (m *mockActivityRepo) ResolveTaskByIDOrSlug(_ context.Context, identifier string, _ uuid.UUID, _ bool) (*sqlc.ResolveActivityTaskByIDOrSlugRow, error) {
 	if identifier == m.taskID.String() || identifier == m.taskSlug {
 		return &sqlc.ResolveActivityTaskByIDOrSlugRow{ID: m.taskID, Slug: m.taskSlug, ProjectID: m.projectID}, nil
 	}
@@ -100,7 +100,7 @@ func (m *mockActivityRepo) CheckWorkspaceExists(_ context.Context, workspaceID u
 	return nil, nil
 }
 
-func (m *mockActivityRepo) GetOrganizationIDForTask(_ context.Context, _ string) (*uuid.UUID, error) {
+func (m *mockActivityRepo) GetOrganizationIDForTask(_ context.Context, _ string, _ uuid.UUID, _ bool) (*uuid.UUID, error) {
 	return &m.orgID, nil
 }
 func (m *mockActivityRepo) GetOrganizationIDForProject(_ context.Context, _ uuid.UUID) (*uuid.UUID, error) {
@@ -149,27 +149,27 @@ func (m *mockActivityRepo) ListTaskActivities(_ context.Context, taskID uuid.UUI
 	return out, nil
 }
 
-func (m *mockActivityRepo) CountWorkspaceActivityOptimized(_ context.Context, _ uuid.UUID) (int64, error) {
+func (m *mockActivityRepo) CountWorkspaceActivityOptimized(_ context.Context, _, _ uuid.UUID, _ bool) (int64, error) {
 	return int64(len(m.logs)), nil
 }
 
-func (m *mockActivityRepo) ListWorkspaceActivityOptimized(_ context.Context, _ uuid.UUID, _, _ int32) ([]sqlc.ListWorkspaceActivityOptimizedRow, error) {
+func (m *mockActivityRepo) ListWorkspaceActivityOptimized(_ context.Context, _, _ uuid.UUID, _ bool, _, _ int32) ([]sqlc.ListWorkspaceActivityOptimizedRow, error) {
 	var out []sqlc.ListWorkspaceActivityOptimizedRow
 	for _, l := range m.logs {
 		out = append(out, sqlc.ListWorkspaceActivityOptimizedRow{
-			ID:                l.ID,
-			Type:              l.Type,
-			Description:       l.Description,
-			EntityType:        l.EntityType,
-			EntityID:          l.EntityID,
-			CreatedAt:         l.CreatedAt,
-			UserID:            l.UserID,
-			FirstName:         "Saswat",
-			LastName:          "Mohanty",
-			Email:             "saswat@orbito.io",
-			TaskSlug:          m.taskSlug,
-			TaskProjectSlug:   m.projectSlug,
-			TaskWorkspaceSlug: "main-ws",
+			ID:                      l.ID,
+			Type:                    l.Type,
+			Description:             l.Description,
+			EntityType:              l.EntityType,
+			EntityID:                l.EntityID,
+			CreatedAt:               l.CreatedAt,
+			UserID:                  l.UserID,
+			FirstName:               "Saswat",
+			LastName:                "Mohanty",
+			Email:                   "saswat@orbito.io",
+			DirectTaskSlug:          pgtype.Text{String: m.taskSlug, Valid: true},
+			DirectTaskProjectSlug:   pgtype.Text{String: m.projectSlug, Valid: true},
+			DirectTaskWorkspaceSlug: pgtype.Text{String: "main-ws", Valid: true},
 		})
 	}
 	return out, nil
@@ -206,26 +206,26 @@ func (m *mockActivityRepo) ListOrganizationActivityComprehensive(_ context.Conte
 	var out []sqlc.ListOrganizationActivityComprehensiveRow
 	for _, l := range m.logs {
 		out = append(out, sqlc.ListOrganizationActivityComprehensiveRow{
-			ID:                l.ID,
-			Type:              l.Type,
-			Description:       l.Description,
-			EntityType:        l.EntityType,
-			EntityID:          l.EntityID,
-			NewValue:          l.NewValue,
-			CreatedAt:         l.CreatedAt,
-			UserID:            l.UserID,
-			FirstName:         "Saswat",
-			LastName:          "Mohanty",
-			Email:             "saswat@orbito.io",
-			TaskSlug:          m.taskSlug,
-			TaskProjectSlug:   m.projectSlug,
-			TaskWorkspaceSlug: "main-ws",
+			ID:                      l.ID,
+			Type:                    l.Type,
+			Description:             l.Description,
+			EntityType:              l.EntityType,
+			EntityID:                l.EntityID,
+			NewValue:                l.NewValue,
+			CreatedAt:               l.CreatedAt,
+			UserID:                  l.UserID,
+			FirstName:               "Saswat",
+			LastName:                "Mohanty",
+			Email:                   "saswat@orbito.io",
+			DirectTaskSlug:          pgtype.Text{String: m.taskSlug, Valid: true},
+			DirectTaskProjectSlug:   pgtype.Text{String: m.projectSlug, Valid: true},
+			DirectTaskWorkspaceSlug: pgtype.Text{String: "main-ws", Valid: true},
 		})
 	}
 	return out, nil
 }
 
-func (m *mockActivityRepo) ListOrganizationActivitiesForStats(_ context.Context, _ uuid.UUID, _ pgtype.Timestamp) ([]sqlc.ListOrganizationActivitiesForStatsRow, error) {
+func (m *mockActivityRepo) ListOrganizationActivitiesForStats(_ context.Context, _, _ uuid.UUID, _ bool, _ pgtype.Timestamp) ([]sqlc.ListOrganizationActivitiesForStatsRow, error) {
 	var out []sqlc.ListOrganizationActivitiesForStatsRow
 	for _, l := range m.logs {
 		out = append(out, sqlc.ListOrganizationActivitiesForStatsRow{

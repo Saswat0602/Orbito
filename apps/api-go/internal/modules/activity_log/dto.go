@@ -143,18 +143,10 @@ func pgTextPtr(t pgtype.Text) *string {
 	return &v
 }
 
-func nonEmptyPtr(s string) *string {
-	if s == "" {
-		return nil
-	}
-	v := s
-	return &v
-}
-
-func firstNonEmpty(vals ...string) *string {
+func firstNonEmptyText(vals ...pgtype.Text) *string {
 	for _, v := range vals {
-		if v != "" {
-			cp := v
+		if v.Valid && v.String != "" {
+			cp := v.String
 			return &cp
 		}
 	}

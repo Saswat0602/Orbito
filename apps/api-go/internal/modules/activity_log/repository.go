@@ -14,10 +14,10 @@ import (
 // Repository defines database persistence for activity logs.
 type Repository interface {
 	Create(ctx context.Context, arg sqlc.CreateActivityLogRecordParams) (sqlc.ActivityLog, error)
-	ResolveTaskByIDOrSlug(ctx context.Context, identifier string) (*sqlc.ResolveActivityTaskByIDOrSlugRow, error)
+	ResolveTaskByIDOrSlug(ctx context.Context, identifier string, callerID uuid.UUID, isSuperAdmin bool) (*sqlc.ResolveActivityTaskByIDOrSlugRow, error)
 	ResolveProjectByIDOrSlug(ctx context.Context, identifier string) (*sqlc.ResolveActivityProjectByIDOrSlugRow, error)
 	CheckWorkspaceExists(ctx context.Context, workspaceID uuid.UUID) (*sqlc.CheckWorkspaceExistsForActivityRow, error)
-	GetOrganizationIDForTask(ctx context.Context, identifier string) (*uuid.UUID, error)
+	GetOrganizationIDForTask(ctx context.Context, identifier string, callerID uuid.UUID, isSuperAdmin bool) (*uuid.UUID, error)
 	GetOrganizationIDForProject(ctx context.Context, projectID uuid.UUID) (*uuid.UUID, error)
 	GetOrganizationIDForWorkspace(ctx context.Context, workspaceID uuid.UUID) (*uuid.UUID, error)
 	GetOrganizationIDForSprint(ctx context.Context, sprintID uuid.UUID) (*uuid.UUID, error)
@@ -25,8 +25,8 @@ type Repository interface {
 	CountTaskActivities(ctx context.Context, taskID uuid.UUID) (int64, error)
 	ListTaskActivities(ctx context.Context, taskID uuid.UUID, limit, offset int32) ([]sqlc.ListTaskActivitiesRow, error)
 
-	CountWorkspaceActivityOptimized(ctx context.Context, workspaceID uuid.UUID) (int64, error)
-	ListWorkspaceActivityOptimized(ctx context.Context, workspaceID uuid.UUID, limit, offset int32) ([]sqlc.ListWorkspaceActivityOptimizedRow, error)
+	CountWorkspaceActivityOptimized(ctx context.Context, workspaceID, callerID uuid.UUID, isSuperAdmin bool) (int64, error)
+	ListWorkspaceActivityOptimized(ctx context.Context, workspaceID, callerID uuid.UUID, isSuperAdmin bool, limit, offset int32) ([]sqlc.ListWorkspaceActivityOptimizedRow, error)
 
 	CountProjectActivities(ctx context.Context, projectID uuid.UUID) (int64, error)
 	ListProjectActivities(ctx context.Context, projectID uuid.UUID, limit, offset int32) ([]sqlc.ListProjectActivitiesRow, error)
@@ -34,7 +34,7 @@ type Repository interface {
 	CountOrganizationActivityComprehensive(ctx context.Context, arg sqlc.CountOrganizationActivityComprehensiveParams) (int64, error)
 	ListOrganizationActivityComprehensive(ctx context.Context, arg sqlc.ListOrganizationActivityComprehensiveParams) ([]sqlc.ListOrganizationActivityComprehensiveRow, error)
 
-	ListOrganizationActivitiesForStats(ctx context.Context, orgID uuid.UUID, since pgtype.Timestamp) ([]sqlc.ListOrganizationActivitiesForStatsRow, error)
+	ListOrganizationActivitiesForStats(ctx context.Context, orgID, callerID uuid.UUID, isSuperAdmin bool, since pgtype.Timestamp) ([]sqlc.ListOrganizationActivitiesForStatsRow, error)
 
 	CountUserRecentActivities(ctx context.Context, arg sqlc.CountUserRecentActivitiesParams) (int64, error)
 	ListUserRecentActivities(ctx context.Context, arg sqlc.ListUserRecentActivitiesParams) ([]sqlc.ListUserRecentActivitiesRow, error)
@@ -53,7 +53,7 @@ func (r *pgRepository) Create(ctx context.Context, arg sqlc.CreateActivityLogRec
 	return r.queries.CreateActivityLogRecord(ctx, arg)
 }
 
-func (r *pgRepository) ResolveTaskByIDOrSlug(ctx context.Context, identifier string) (*sqlc.ResolveActivityTaskByIDOrSlugRow, error) {
+func (r *pgRepository) ResolveTaskByIDOrSlug(ctx context.Context, identifier string, callerID uuid.UUID, isSuperAdmin bool) (*sqlc.ResolveActivityTaskByIDOrSlugRow, error) {
 	parsed, parseErr := uuid.Parse(identifier)
 	isUUID := parseErr == nil
 	var taskUUID pgtype.UUID
@@ -61,9 +61,11 @@ func (r *pgRepository) ResolveTaskByIDOrSlug(ctx context.Context, identifier str
 		taskUUID = pgtype.UUID{Bytes: parsed, Valid: true}
 	}
 	row, err := r.queries.ResolveActivityTaskByIDOrSlug(ctx, sqlc.ResolveActivityTaskByIDOrSlugParams{
-		IsUuid:   isUUID,
-		TaskUuid: taskUUID,
-		TaskSlug: identifier,
+		IsUuid:       isUUID,
+		TaskUuid:     taskUUID,
+		TaskSlug:     identifier,
+		IsSuperAdmin: isSuperAdmin,
+		CallerUserID: callerID,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -106,7 +108,7 @@ func (r *pgRepository) CheckWorkspaceExists(ctx context.Context, workspaceID uui
 	return &row, nil
 }
 
-func (r *pgRepository) GetOrganizationIDForTask(ctx context.Context, identifier string) (*uuid.UUID, error) {
+func (r *pgRepository) GetOrganizationIDForTask(ctx context.Context, identifier string, callerID uuid.UUID, isSuperAdmin bool) (*uuid.UUID, error) {
 	parsed, parseErr := uuid.Parse(identifier)
 	isUUID := parseErr == nil
 	var taskUUID pgtype.UUID
@@ -114,9 +116,11 @@ func (r *pgRepository) GetOrganizationIDForTask(ctx context.Context, identifier 
 		taskUUID = pgtype.UUID{Bytes: parsed, Valid: true}
 	}
 	id, err := r.queries.GetOrganizationIDForTask(ctx, sqlc.GetOrganizationIDForTaskParams{
-		IsUuid:   isUUID,
-		TaskUuid: taskUUID,
-		TaskSlug: identifier,
+		IsUuid:       isUUID,
+		TaskUuid:     taskUUID,
+		TaskSlug:     identifier,
+		IsSuperAdmin: isSuperAdmin,
+		CallerUserID: callerID,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -172,15 +176,21 @@ func (r *pgRepository) ListTaskActivities(ctx context.Context, taskID uuid.UUID,
 	})
 }
 
-func (r *pgRepository) CountWorkspaceActivityOptimized(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
-	return r.queries.CountWorkspaceActivityOptimized(ctx, workspaceID)
+func (r *pgRepository) CountWorkspaceActivityOptimized(ctx context.Context, workspaceID, callerID uuid.UUID, isSuperAdmin bool) (int64, error) {
+	return r.queries.CountWorkspaceActivityOptimized(ctx, sqlc.CountWorkspaceActivityOptimizedParams{
+		WorkspaceID:  workspaceID,
+		IsSuperAdmin: isSuperAdmin,
+		CallerUserID: callerID,
+	})
 }
 
-func (r *pgRepository) ListWorkspaceActivityOptimized(ctx context.Context, workspaceID uuid.UUID, limit, offset int32) ([]sqlc.ListWorkspaceActivityOptimizedRow, error) {
+func (r *pgRepository) ListWorkspaceActivityOptimized(ctx context.Context, workspaceID, callerID uuid.UUID, isSuperAdmin bool, limit, offset int32) ([]sqlc.ListWorkspaceActivityOptimizedRow, error) {
 	return r.queries.ListWorkspaceActivityOptimized(ctx, sqlc.ListWorkspaceActivityOptimizedParams{
-		WorkspaceID: workspaceID,
-		LimitVal:    limit,
-		OffsetVal:   offset,
+		WorkspaceID:  workspaceID,
+		IsSuperAdmin: isSuperAdmin,
+		CallerUserID: callerID,
+		LimitVal:     limit,
+		OffsetVal:    offset,
 	})
 }
 
@@ -204,10 +214,12 @@ func (r *pgRepository) ListOrganizationActivityComprehensive(ctx context.Context
 	return r.queries.ListOrganizationActivityComprehensive(ctx, arg)
 }
 
-func (r *pgRepository) ListOrganizationActivitiesForStats(ctx context.Context, orgID uuid.UUID, since pgtype.Timestamp) ([]sqlc.ListOrganizationActivitiesForStatsRow, error) {
+func (r *pgRepository) ListOrganizationActivitiesForStats(ctx context.Context, orgID, callerID uuid.UUID, isSuperAdmin bool, since pgtype.Timestamp) ([]sqlc.ListOrganizationActivitiesForStatsRow, error) {
 	return r.queries.ListOrganizationActivitiesForStats(ctx, sqlc.ListOrganizationActivitiesForStatsParams{
-		OrganizationID: pgtype.UUID{Bytes: orgID, Valid: true},
+		OrganizationID: orgID,
 		CreatedAt:      since,
+		IsSuperAdmin:   isSuperAdmin,
+		CallerUserID:   callerID,
 	})
 }
 

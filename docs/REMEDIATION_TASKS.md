@@ -197,14 +197,14 @@
 **Description:** Remove non-nullable `::text` casts on `LEFT JOIN` columns in `activity_log.sql` (`ListWorkspaceActivityOptimized`, `ListOrganizationActivityComprehensive`) so sqlc emits `pgtype.Text`, add `projects.visibility` / `project_members` / `workspace_members` filtering to feeds and `ListOrganizationActivitiesForStats`, filter `t.is_archived = false`, and org-scope `ResolveActivityTaskByIDOrSlug` / `GetOrganizationIDForTask`.
 
 **Acceptance criteria:**
-- [ ] `GET /api/workspaces/recent/{id}`, `GET /api/activity-logs/organization/{id}/recent`, and `GET /api/activity-logs?workspaceId=...&limit=4` return `200` when activity rows have NULL joined fields.
-- [ ] Org-only members and Workspace Viewers never see titles, comments, `new_value` JSON, or stats counts from `PRIVATE` projects.
-- [ ] Slug resolution never crosses tenant/org boundaries.
+- [x] `GET /api/workspaces/recent/{id}`, `GET /api/activity-logs/organization/{id}/recent`, and `GET /api/activity-logs?workspaceId=...&limit=4` return `200` when activity rows have NULL joined fields.
+- [x] Org-only members and Workspace Viewers never see titles, comments, `new_value` JSON, or stats counts from `PRIVATE` projects.
+- [x] Slug resolution never crosses tenant/org boundaries.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/activity_log/...`
-- [ ] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
-- [ ] Manual check: Load `/{wsSlug}` with non-empty activity rows in Chrome (zero `500`s)
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/activity_log/...`
+- [x] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
+- [ ] Manual check: Load `/{wsSlug}` with non-empty activity rows in Chrome (zero `500`s) — queued for live Checkpoint 1/Task 31 pass
 
 **Dependencies:** Checkpoint 0
 

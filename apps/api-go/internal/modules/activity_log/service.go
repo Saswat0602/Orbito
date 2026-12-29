@@ -177,7 +177,7 @@ func (s *service) LogActivity(ctx context.Context, in LogInput) error {
 	resolvedIDStr := in.EntityID
 	if strings.EqualFold(in.EntityType, "task") {
 		if _, parseErr := uuid.Parse(resolvedIDStr); parseErr != nil {
-			taskRow, tErr := s.repo.ResolveTaskByIDOrSlug(ctx, resolvedIDStr)
+			taskRow, tErr := s.repo.ResolveTaskByIDOrSlug(ctx, resolvedIDStr, in.UserID, false)
 			if tErr == nil && taskRow != nil {
 				resolvedIDStr = taskRow.ID.String()
 			}
@@ -273,7 +273,15 @@ func (s *service) GetOrganizationIDFromEntity(ctx context.Context, entityType, e
 	}
 	switch strings.ToLower(strings.TrimSpace(entityType)) {
 	case "task":
-		return s.repo.GetOrganizationIDForTask(ctx, entityID)
+		callerID, isSA := uuid.Nil, true
+		if s.rbacResolver != nil {
+			if id, sa, err := s.extractCaller(ctx); err == nil {
+				callerID, isSA = id, sa
+			} else {
+				isSA = false
+			}
+		}
+		return s.repo.GetOrganizationIDForTask(ctx, entityID, callerID, isSA)
 	case "project":
 		pid, err := uuid.Parse(entityID)
 		if err != nil {
@@ -320,7 +328,16 @@ func (s *service) GetTaskActivities(ctx context.Context, taskIdentifier string, 
 		}, nil
 	}
 
-	taskRow, err := s.repo.ResolveTaskByIDOrSlug(ctx, taskIdentifier)
+	callerID, isSA := uuid.Nil, true
+	if s.rbacResolver != nil {
+		var err error
+		callerID, isSA, err = s.extractCaller(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	taskRow, err := s.repo.ResolveTaskByIDOrSlug(ctx, taskIdentifier, callerID, isSA)
 	if err != nil {
 		return nil, fmt.Errorf("resolve task: %w", err)
 	}
@@ -402,13 +419,22 @@ func (s *service) GetRecentActivityByWorkspaceOptimized(ctx context.Context, wor
 		return nil, authErr
 	}
 
-	total, err := s.repo.CountWorkspaceActivityOptimized(ctx, workspaceID)
+	callerID, isSA := uuid.Nil, true
+	if s.rbacResolver != nil {
+		var authErr error
+		callerID, isSA, authErr = s.extractCaller(ctx)
+		if authErr != nil {
+			return nil, authErr
+		}
+	}
+
+	total, err := s.repo.CountWorkspaceActivityOptimized(ctx, workspaceID, callerID, isSA)
 	if err != nil {
 		return nil, fmt.Errorf("count workspace activity: %w", err)
 	}
 
 	offset := pagination.Offset(page, limit)
-	rows, err := s.repo.ListWorkspaceActivityOptimized(ctx, workspaceID, safeInt32(limit), safeInt32(offset))
+	rows, err := s.repo.ListWorkspaceActivityOptimized(ctx, workspaceID, callerID, isSA, safeInt32(limit), safeInt32(offset))
 	if err != nil {
 		return nil, fmt.Errorf("list workspace activity: %w", err)
 	}
@@ -422,10 +448,10 @@ func (s *service) GetRecentActivityByWorkspaceOptimized(ctx context.Context, wor
 			EntityType:    r.EntityType,
 			EntityID:      r.EntityID.String(),
 			CreatedAt:     pgTSISO(r.CreatedAt),
-			TaskSlug:      nonEmptyPtr(r.TaskSlug),
-			ProjectSlug:   firstNonEmpty(r.TaskProjectSlug, r.ProjectSlug, r.SprintProjectSlug),
-			WorkspaceSlug: firstNonEmpty(r.TaskWorkspaceSlug, r.ProjectWorkspaceSlug, r.WorkspaceSlug, r.SprintWorkspaceSlug),
-			SprintSlug:    nonEmptyPtr(r.SprintSlug),
+			TaskSlug:      firstNonEmptyText(r.DirectTaskSlug, r.CommentTaskSlug),
+			ProjectSlug:   firstNonEmptyText(r.DirectTaskProjectSlug, r.CommentTaskProjectSlug, r.ProjectSlug, r.SprintProjectSlug),
+			WorkspaceSlug: firstNonEmptyText(r.DirectTaskWorkspaceSlug, r.CommentTaskWorkspaceSlug, r.ProjectWorkspaceSlug, r.WorkspaceSlug, r.SprintWorkspaceSlug),
+			SprintSlug:    firstNonEmptyText(r.SprintSlug),
 			User: ActorSummary{
 				ID:     r.UserID.String(),
 				Name:   fullName(r.FirstName, r.LastName),
@@ -531,8 +557,19 @@ func (s *service) GetRecentActivityByOrganizationComprehensive(ctx context.Conte
 		return nil, authErr
 	}
 
+	callerID, isSA := uuid.Nil, true
+	if s.rbacResolver != nil {
+		var authErr error
+		callerID, isSA, authErr = s.extractCaller(ctx)
+		if authErr != nil {
+			return nil, authErr
+		}
+	}
+
 	total, err := s.repo.CountOrganizationActivityComprehensive(ctx, sqlc.CountOrganizationActivityComprehensiveParams{
 		OrganizationID: orgID,
+		IsSuperAdmin:   isSA,
+		CallerUserID:   callerID,
 		EntityType:     toPgText(f.EntityType),
 		UserID:         toPgUUID(f.UserID),
 		StartDate:      toPgTS(f.StartDate),
@@ -545,6 +582,8 @@ func (s *service) GetRecentActivityByOrganizationComprehensive(ctx context.Conte
 	offset := pagination.Offset(page, limit)
 	rows, err := s.repo.ListOrganizationActivityComprehensive(ctx, sqlc.ListOrganizationActivityComprehensiveParams{
 		OrganizationID: orgID,
+		IsSuperAdmin:   isSA,
+		CallerUserID:   callerID,
 		EntityType:     toPgText(f.EntityType),
 		UserID:         toPgUUID(f.UserID),
 		StartDate:      toPgTS(f.StartDate),
@@ -566,10 +605,10 @@ func (s *service) GetRecentActivityByOrganizationComprehensive(ctx context.Conte
 			EntityID:      r.EntityID.String(),
 			NewValue:      rawJSONOrNull(r.NewValue),
 			CreatedAt:     pgTSISO(r.CreatedAt),
-			TaskSlug:      nonEmptyPtr(r.TaskSlug),
-			ProjectSlug:   firstNonEmpty(r.TaskProjectSlug, r.ProjectSlug, r.SprintProjectSlug),
-			WorkspaceSlug: firstNonEmpty(r.TaskWorkspaceSlug, r.ProjectWorkspaceSlug, r.WorkspaceSlug, r.SprintWorkspaceSlug),
-			SprintSlug:    nonEmptyPtr(r.SprintSlug),
+			TaskSlug:      firstNonEmptyText(r.DirectTaskSlug, r.CommentTaskSlug),
+			ProjectSlug:   firstNonEmptyText(r.DirectTaskProjectSlug, r.CommentTaskProjectSlug, r.ProjectSlug, r.SprintProjectSlug),
+			WorkspaceSlug: firstNonEmptyText(r.DirectTaskWorkspaceSlug, r.CommentTaskWorkspaceSlug, r.ProjectWorkspaceSlug, r.WorkspaceSlug, r.SprintWorkspaceSlug),
+			SprintSlug:    firstNonEmptyText(r.SprintSlug),
 			User: ActorSummary{
 				ID:     r.UserID.String(),
 				Name:   fullName(r.FirstName, r.LastName),
@@ -604,7 +643,15 @@ func (s *service) GetOrganizationActivityStats(ctx context.Context, orgID uuid.U
 	if authErr := s.assertOrgReadAccess(ctx, orgID); authErr != nil {
 		return nil, authErr
 	}
-	rows, err := s.repo.ListOrganizationActivitiesForStats(ctx, orgID, pgtype.Timestamp{Time: since, Valid: true})
+	callerID, isSA := uuid.Nil, true
+	if s.rbacResolver != nil {
+		var authErr error
+		callerID, isSA, authErr = s.extractCaller(ctx)
+		if authErr != nil {
+			return nil, authErr
+		}
+	}
+	rows, err := s.repo.ListOrganizationActivitiesForStats(ctx, orgID, callerID, isSA, pgtype.Timestamp{Time: since, Valid: true})
 	if err != nil {
 		return nil, fmt.Errorf("list org activity stats: %w", err)
 	}
