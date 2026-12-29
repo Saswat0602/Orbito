@@ -41,9 +41,8 @@ focus-flow-task-manager/
 │   ├── ui/                        # Shared UI tokens & primitives (@orbito/ui)
 │   ├── tsconfig/                  # Shared TS configs (@orbito/tsconfig)
 │   └── eslint-config/             # Shared ESLint rules (@orbito/eslint-config)
-├── prisma/                        # PostgreSQL 16 schema & migrations (single DB authority)
-├── docker/                        # Frontend Dockerfile & reverse-proxy config
-├── docs/                          # Architecture & Go migration documentation
+├── docker/                        # Dockerfiles, entrypoint & reverse-proxy config
+├── docs/                          # Project overview, migration, staging & audit docs
 ├── scripts/                       # Production readiness & verification scripts
 ├── turbo.json                     # Turborepo pipeline configuration
 ├── docker-compose.dev.yml         # Development stack (PostgreSQL 16, Redis 7, App)

@@ -66,8 +66,8 @@ flowchart TD
 - [x] **Task 2**: Point `sqlc.yaml` to `apps/api-go/db/migrations/` and verify zero-diff codegen + fresh/baseline DB flow
 - [x] **Task 3**: Add partial unique index migration for single `ACTIVE` sprint per project
 - [x] **Task 4**: Rewire `package.json`, `apps/api-go/Makefile`, `.github/workflows/preview.yml`, and verification scripts to `goose`
-- [ ] **Task 5**: Rewire `docker-compose.prod.yml` / Dockerfiles / `docs/DATABASE_MIGRATIONS.md` and remove obsolete Prisma files/deps
-- [ ] **Checkpoint 0**: Migration cutover verified (fresh DB up→down→up, existing DB baseline, `sqlc generate`, Go build/tests)
+- [x] **Task 5**: Rewire `docker-compose.prod.yml` / Dockerfiles / `docs/DATABASE_MIGRATIONS.md` and remove obsolete Prisma files/deps
+- [x] **Checkpoint 0**: Migration cutover verified (fresh DB up→down→up, existing DB baseline, `sqlc generate`, Go build/tests)
 
 ### Phase 1 — P0 Data Leaks & Multi-Tenant RBAC
 - [ ] **Task 6**: Fix `tasks/model.go` `evaluateTaskAccess` (`ProjectContentRole` + archive checks) and `tasks.sql` deleted-user filter

@@ -21,3 +21,4 @@ CREATE UNIQUE INDEX IF NOT EXISTS "sprints_one_active_per_project_idx"
 
 -- +goose Down
 DROP INDEX IF EXISTS "sprints_one_active_per_project_idx";
+

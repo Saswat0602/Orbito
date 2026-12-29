@@ -58,7 +58,6 @@
     "docker:ps": "docker compose -f docker-compose.prod.yml ps"
   },
   "dependencies": {
-    "@prisma/client": "^6.19.3",
     "engine.io-client": "6.6.8"
   },
   "overrides": {
@@ -69,7 +68,6 @@
   "devDependencies": {
     "concurrently": "^9.1.2",
     "dotenv-cli": "^7.4.4",
-    "prisma": "^6.19.3",
     "turbo": "^2.11.10"
   }
 }

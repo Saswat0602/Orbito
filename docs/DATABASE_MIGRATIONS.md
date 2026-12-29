@@ -1,80 +1,78 @@
-# Orbito Database Migrations, Sqlc Sync & Rollback Manual
+# Orbito Database Migrations (`goose` + `sqlc`) & Rollback Manual
 
 > **Database:** PostgreSQL 16  
-> **Schema Authority:** `prisma/schema.prisma` (`prisma/migrations/`)  
-> **Go Codegen:** `apps/api-go/db/sqlc.yaml` (`sqlc generate`)
+> **Migration Authority:** `apps/api-go/db/migrations/*.sql` (embedded in `orbitoctl` via `//go:embed`)  
+> **Go Codegen:** `apps/api-go/db/sqlc.yaml` (`schema: "migrations"`)
 
 ---
 
 ## 1. Migration Safety Rules
 
 1. **Zero Destructive Commands in Staging/Production:**
-   - **NEVER** run `prisma migrate reset` or `prisma db push` in staging or production.
+   - **NEVER** drop tables or run destructive resets in staging/production.
    - **ALWAYS** take a backup snapshot (`pg_dump`) prior to applying migrations in staging/production.
-   - **ALWAYS** use `npm run db:migrate:deploy` (`npx --yes prisma@6 migrate deploy --schema=prisma/schema.prisma`).
+   - **ALWAYS** deploy via `npm run db:migrate:deploy` (or `./apps/api-go/bin/orbitoctl db migrate up` inside containers — zero Node/Prisma dependency).
 2. **Backward-Compatible Expand/Contract Pattern:**
-   - New columns must provide a safe `DEFAULT` or be nullable (`?`) so running application pods survive pre/post-migration rollouts cleanly.
-   - Every migration added to `prisma/migrations/` must also be listed chronologically under `schema:` in `apps/api-go/db/sqlc.yaml`, followed by `cd apps/api-go/db && sqlc generate`.
+   - Add new columns as nullable or with safe `DEFAULT` values so rolling deployments remain compatible.
+   - Every migration file must include both `-- +goose Up` and reversible `-- +goose Down` SQL.
+   - The base migration (`20261106114254_init_the_orbit.sql`) intentionally refuses automatic `-- +goose Down` to prevent wiping a live database; restore from a `pg_dump` snapshot instead.
+3. **Keep `sqlc` In Sync:**
+   - After adding or editing a migration under `apps/api-go/db/migrations/`, run `make -C apps/api-go generate` (`sqlc generate -f db/sqlc.yaml`).
 
 ---
 
 ## 2. Standard Migration Workflow
 
-### Authoring & Regenerating Queries
+### Authoring a New Migration
 ```bash
-# 1. Edit prisma/schema.prisma and create timestamped SQL under prisma/migrations/<ts>_<name>/migration.sql
-# 2. Register the migration path in apps/api-go/db/sqlc.yaml
+# 1. Create a timestamped SQL migration file in apps/api-go/db/migrations/
+./apps/api-go/bin/orbitoctl db migrate create add_example_index
+
+# 2. Fill in -- +goose Up and -- +goose Down SQL
 # 3. Regenerate Go type-safe SQL bindings
-cd apps/api-go/db && sqlc generate
+make -C apps/api-go generate
 ```
 
-### Pre-Deploy Backup & Apply
+### Pre-Deploy Backup, Apply & Verify
 ```bash
 # 1. Snapshot target database before applying pending migrations
 pg_dump -U root -h localhost -p 5433 -d orbito -F c -b -v -f "/tmp/orbito_pre_deploy_$(date +%Y%m%d_%H%M%S).dump"
 
-# 2. Apply pending migrations safely
+# 2. Apply pending embedded migrations
 npm run db:migrate:deploy
 
-# 3. Verify status
-npx --yes prisma@6 migrate status --schema=prisma/schema.prisma
+# 3. Verify zero pending migrations
+npm run db:status
 ```
+
+### One-Time Baseline for Existing Prisma-Migrated Databases
+Databases previously migrated with Prisma already contain the first 5 migrations (`20261106114254_init_the_orbit` through `20261210150000_automation_controls`) in `_prisma_migrations`. Stamp them into `goose_db_version` **once** before running `up` so `init_the_orbit` is not re-executed:
+
+```bash
+npm run db:migrate:baseline
+npm run db:migrate:deploy   # applies newer goose-only migrations (e.g. 20261228120000)
+npm run db:status
+```
+
+`baseline` is idempotent, refuses empty databases (checks `public.users` exists), and only stamps completed rows found in `_prisma_migrations`.
 
 ---
 
 ## 3. Rollback & Recovery Procedures
 
-### Option A: Point-in-Time Snapshot Restore (Preferred for destructive/failed state)
+### Option A: Revert Recent Migrations with `goose`
+```bash
+# Step back one migration
+npm run db:migrate:down
+
+# Or roll back to a specific version (e.g., before all post-init expand migrations)
+./apps/api-go/bin/orbitoctl db migrate down-to 20261106114254
+
+# Verify current version
+./apps/api-go/bin/orbitoctl db migrate version
+```
+
+### Option B: Point-in-Time Snapshot Restore (Destructive / Failed State)
 ```bash
 pg_restore -U root -h localhost -p 5433 -d orbito --clean --if-exists -v "/tmp/orbito_pre_deploy.dump"
 ```
-
-### Option B: Targeted Forward-Down Revert for Expand Migrations
-For non-destructive additive migrations (`20261210120000`–`20261210150000`), revert schema cleanly if rolling back binaries before re-deploying:
-
-```sql
--- Revert 20261210150000_automation_controls
-DROP INDEX IF EXISTS "automation_rules_ws_status_idx";
-DROP INDEX IF EXISTS "rule_executions_created_at_idx";
-ALTER TABLE "automation_rules"
-    DROP COLUMN IF EXISTS "max_runs_per_hour",
-    DROP COLUMN IF EXISTS "consecutive_failures",
-    DROP COLUMN IF EXISTS "paused_reason",
-    DROP COLUMN IF EXISTS "paused_at";
-ALTER TABLE "workspaces" DROP COLUMN IF EXISTS "automations_paused";
-DELETE FROM "_prisma_migrations" WHERE migration_name = '20261210150000_automation_controls';
-
--- Revert 20261210140000_background_job_outbox
-DROP TABLE IF EXISTS "background_job_outbox";
-DELETE FROM "_prisma_migrations" WHERE migration_name = '20261210140000_background_job_outbox';
-
--- Revert 20261210130000_task_optimistic_version
-ALTER TABLE "tasks" DROP COLUMN IF EXISTS "version";
-DELETE FROM "_prisma_migrations" WHERE migration_name = '20261210130000_task_optimistic_version';
-
--- Revert 20261210120000_user_sessions
-DROP TABLE IF EXISTS "user_sessions";
-DELETE FROM "_prisma_migrations" WHERE migration_name = '20261210120000_user_sessions';
-```
-
-After manual revert SQL, run `npx --yes prisma@6 migrate status --schema=prisma/schema.prisma` to confirm pending state, then restore previous application binary.

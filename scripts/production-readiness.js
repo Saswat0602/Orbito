@@ -49,10 +49,9 @@ check(
 );
 
 check(
-  'Prisma Client Generated',
-  fs.existsSync(path.join(ROOT_DIR, 'node_modules/.prisma/client')) ||
-    fs.existsSync(path.join(ROOT_DIR, 'node_modules/@prisma/client')),
-  'Prisma client not generated. Run: npm run db:generate'
+  'Go orbitoctl Binary Built',
+  fs.existsSync(path.join(ROOT_DIR, 'apps/api-go/bin/orbitoctl')),
+  'apps/api-go/bin/orbitoctl is missing. Run: npm run ctl --workspace=@orbito/api-go'
 );
 
 // 2. Check Docker & Orchestration Files
@@ -158,16 +157,16 @@ if (fs.existsSync(envFilePath)) {
 console.log('\n🗄️  4. Checking Database Migrations...');
 try {
   const migrationStatus = execSync(
-    'npx --yes prisma@6 migrate status --schema=prisma/schema.prisma',
-    { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], env: process.env }
+    './apps/api-go/bin/orbitoctl db migrate status',
+    { cwd: ROOT_DIR, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], env: process.env }
   );
-  const isUpToDate = migrationStatus.includes('Database schema is up to date');
-  check('Prisma Database Migrations In Sync', isUpToDate, migrationStatus.trim());
+  const isUpToDate = !migrationStatus.includes('Pending');
+  check('Goose Database Migrations In Sync', isUpToDate, migrationStatus.trim());
 } catch (err) {
   check(
-    'Prisma Database Migrations In Sync',
+    'Goose Database Migrations In Sync',
     false,
-    'Failed to query database migration status. Ensure PostgreSQL is reachable.',
+    'Failed to query database migration status. Ensure PostgreSQL is reachable and orbitoctl is built.',
     true
   );
 }

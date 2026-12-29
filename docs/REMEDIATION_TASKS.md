@@ -111,14 +111,14 @@
 **Description:** Remove `prisma/` (including `20261217145112_update` and `schema.prisma`), drop `@prisma/client` and `prisma` from `package.json` (plus lockfile), update `docker/Dockerfile.backend.prod` and `docker/entrypoint.sh` from dead NestJS/Prisma commands to Go `api` + `orbitoctl db migrate`, and rewrite `docs/DATABASE_MIGRATIONS.md` for `goose` + `sqlc`.
 
 **Acceptance criteria:**
-- [ ] `prisma/` directory and `@prisma/client` / `prisma` npm dependencies are cleanly removed with updated `package-lock.json`.
-- [ ] `docker/Dockerfile.backend.prod` and `docker/entrypoint.sh` build/run `apps/api-go` (`api` + `orbitoctl`) without Node or Prisma.
-- [ ] `docs/DATABASE_MIGRATIONS.md` documents authoring `goose` migrations, `sqlc generate`, one-time Prisma→`goose` baseline, backup, and `down` rollback.
+- [x] `prisma/` directory and `@prisma/client` / `prisma` npm dependencies are cleanly removed with updated `package-lock.json`.
+- [x] `docker/Dockerfile.backend.prod` and `docker/entrypoint.sh` build/run `apps/api-go` (`api` + `orbitoctl`) without Node or Prisma.
+- [x] `docs/DATABASE_MIGRATIONS.md` documents authoring `goose` migrations, `sqlc generate`, one-time Prisma→`goose` baseline, backup, and `down` rollback.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./...`
-- [ ] Build succeeds: `npm run build` (and `docker build -f docker/Dockerfile.backend.prod .` if Docker daemon available)
-- [ ] Manual check: Confirm zero runtime or build errors after deleting `node_modules/.prisma`
+- [x] Tests pass: `go test -C apps/api-go -race ./...`
+- [x] Build succeeds: `npm run build` (and `docker build -f docker/Dockerfile.backend.prod .` if Docker daemon available)
+- [x] Manual check: Confirm zero runtime or build errors after deleting `node_modules/.prisma`
 
 **Dependencies:** Task 4
 
@@ -132,10 +132,10 @@
 **Estimated scope:** Medium (4 files + dir removal)
 
 ### Checkpoint: After Tasks 1–5 (Phase 0 Complete)
-- [ ] Fresh DB `up → down → up` passes including single-active-sprint index
-- [ ] Cloned `orbito` DB baseline verified with 0 pending migrations
-- [ ] `sqlc generate` and `npm run build:api-go` clean
-- [ ] Zero active Prisma CLI/runtime references left in repo
+- [x] Fresh DB `up → down → up` passes including single-active-sprint index
+- [x] Cloned `orbito` DB baseline verified with 0 pending migrations
+- [x] `sqlc generate` and `npm run build:api-go` clean
+- [x] Zero active Prisma CLI/runtime references left in repo
 - [ ] Review with human before proceeding (and confirm baselining primary `localhost:5433/orbito`)
 
 ---

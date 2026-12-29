@@ -68,24 +68,16 @@ services:
       - "${REDIS_PORT:-6379}:6379"
 
   # ---------------------------------------------------------------------------
-  # 3. Database Migration Runner (Zero-Downtime Schema Sync)
+  # 3. Database Migration Runner (Embedded goose migrations via orbitoctl)
   # ---------------------------------------------------------------------------
   migration:
-    image: node:22-alpine
-    working_dir: /app
+    build:
+      context: ./apps/api-go
+      dockerfile: deploy/Dockerfile
     container_name: orbito-prod-migration
-    volumes:
-      - ./prisma:/app/prisma:ro
-    command: >
-      sh -c "
-        echo '⏳ Waiting for PostgreSQL...' &&
-        until nc -z postgres 5432; do sleep 2; done &&
-        echo '🗄️ Applying Prisma database migrations...' &&
-        npx --yes prisma@6 migrate deploy --schema=/app/prisma/schema.prisma &&
-        echo '✅ Migrations applied successfully!'
-      "
+    entrypoint: ["/app/bin/orbitoctl", "db", "migrate", "up"]
     environment:
-      DATABASE_URL: ${DATABASE_URL:-postgresql://orbito:orbito_secure_password_replace_in_prod@postgres:5432/orbito?schema=public}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://orbito:orbito_secure_password_replace_in_prod@postgres:5432/orbito?sslmode=disable}
     depends_on:
       postgres:
         condition: service_healthy
