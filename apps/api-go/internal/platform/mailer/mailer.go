@@ -12,12 +12,14 @@ import (
 
 // Config holds SMTP connection and credential parameters.
 type Config struct {
-	Host     string
-	Port     int
-	User     string
-	Pass     string
-	From     string
-	Insecure bool
+	Host               string
+	Port               int
+	User               string
+	Pass               string
+	From               string
+	Insecure           bool
+	RequireTLS         bool
+	FailOnUnconfigured bool
 }
 
 // Message represents an email message to be sent.
@@ -49,6 +51,10 @@ func New(cfg Config) Mailer {
 	return &smtpMailer{cfg: cfg}
 }
 
+func stripCRLF(s string) string {
+	return strings.NewReplacer("\r", "", "\n", "").Replace(s)
+}
+
 func (m *smtpMailer) isSimulated() bool {
 	return m.cfg.Host == "" || m.cfg.Host == "smtp.example.com" || m.cfg.Pass == ""
 }
@@ -56,6 +62,9 @@ func (m *smtpMailer) isSimulated() bool {
 // Verify checks SMTP host reachability and credentials handshake.
 func (m *smtpMailer) Verify(ctx context.Context) error {
 	if m.isSimulated() {
+		if m.cfg.FailOnUnconfigured {
+			return fmt.Errorf("SMTP is not configured for production")
+		}
 		return nil
 	}
 
@@ -78,12 +87,29 @@ func (m *smtpMailer) Verify(ctx context.Context) error {
 // Send sends an email message via SMTP.
 func (m *smtpMailer) Send(ctx context.Context, msg Message) error {
 	if m.isSimulated() {
+		if m.cfg.FailOnUnconfigured {
+			return fmt.Errorf("SMTP is not configured for production")
+		}
 		return nil
 	}
 
 	if len(msg.To) == 0 {
 		return fmt.Errorf("no recipients provided")
 	}
+
+	safeFrom := strings.TrimSpace(stripCRLF(m.cfg.From))
+	safeTo := make([]string, 0, len(msg.To))
+	for _, rcpt := range msg.To {
+		cleaned := strings.TrimSpace(stripCRLF(rcpt))
+		if cleaned != "" {
+			safeTo = append(safeTo, cleaned)
+		}
+	}
+	if len(safeTo) == 0 {
+		return fmt.Errorf("no valid recipients provided")
+	}
+	msg.To = safeTo
+	msg.Subject = stripCRLF(msg.Subject)
 
 	client, err := m.dial(ctx)
 	if err != nil {
@@ -98,12 +124,12 @@ func (m *smtpMailer) Send(ctx context.Context, msg Message) error {
 		return fmt.Errorf("failed SMTP authentication: %w", err)
 	}
 
-	err = client.Mail(m.cfg.From)
+	err = client.Mail(safeFrom)
 	if err != nil {
 		return fmt.Errorf("failed to set sender: %w", err)
 	}
 
-	for _, recipient := range msg.To {
+	for _, recipient := range safeTo {
 		err = client.Rcpt(recipient)
 		if err != nil {
 			return fmt.Errorf("failed to set recipient %s: %w", recipient, err)
@@ -135,6 +161,7 @@ func (m *smtpMailer) dial(ctx context.Context) (*smtp.Client, error) {
 
 	tlsConfig := &tls.Config{
 		ServerName:         m.cfg.Host,
+		MinVersion:         tls.VersionTLS12,
 		InsecureSkipVerify: m.cfg.Insecure, //nolint:gosec
 	}
 
@@ -162,6 +189,9 @@ func (m *smtpMailer) dial(ctx context.Context) (*smtp.Client, error) {
 			_ = client.Close()
 			return nil, fmt.Errorf("failed to start TLS: %w", err)
 		}
+	} else if m.cfg.RequireTLS {
+		_ = client.Close()
+		return nil, fmt.Errorf("SMTP server does not support STARTTLS")
 	}
 
 	return client, nil
@@ -178,7 +208,12 @@ func (m *smtpMailer) auth(client *smtp.Client) error {
 }
 
 func (m *smtpMailer) buildMimeMessage(msg Message) string {
-	toHeader := strings.Join(msg.To, ", ")
+	safeFrom := stripCRLF(m.cfg.From)
+	safeTo := make([]string, 0, len(msg.To))
+	for _, r := range msg.To {
+		safeTo = append(safeTo, stripCRLF(r))
+	}
+	toHeader := strings.Join(safeTo, ", ")
 	body := msg.HTML
 	contentType := "text/html; charset=UTF-8"
 	if body == "" {
@@ -187,9 +222,9 @@ func (m *smtpMailer) buildMimeMessage(msg Message) string {
 	}
 
 	return fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: %s\r\n\r\n%s",
-		m.cfg.From,
+		safeFrom,
 		toHeader,
-		msg.Subject,
+		stripCRLF(msg.Subject),
 		contentType,
 		body,
 	)

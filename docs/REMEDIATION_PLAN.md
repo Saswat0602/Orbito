@@ -80,7 +80,7 @@ flowchart TD
 ### Phase 2 — P0 Storage, Email, SSRF, Secrets & Deployment Hardening
 - [x] **Task 11**: Lock down S3 presign/stream key scoping and authenticate `/api/uploads/*` + `/uploads/*`
 - [x] **Task 12**: Harden attachment MIME allowlist + magic-byte sniffing, fix `CreateWithAttachments` path, switch `StreamLocal` → `Stream`
-- [ ] **Task 13**: Gate `/api/email/*` to `SUPER_ADMIN` + strip CRLF in `mailer.go` + enforce TLS 1.2 & no silent prod simulation
+- [x] **Task 13**: Gate `/api/email/*` to `SUPER_ADMIN` + strip CRLF in `mailer.go` + enforce TLS 1.2 & no silent prod simulation
 - [ ] **Task 14**: Add `safehttp` SSRF guard & CRLF stripping to `inbox` IMAP/SMTP + real SMTP check + `404` on missing template
 - [ ] **Task 15**: Fail-closed prod config validation (`config.go`, `deps.go`, `queue`), align `MAX_FILE_SIZE`/`WriteTimeout`, add rate limiting
 - [ ] **Task 16**: Harden `docker-compose.prod.yml` (Nginx/TLS, internal DB/Redis, required secrets) and fix `preflight` false green

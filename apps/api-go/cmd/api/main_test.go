@@ -62,7 +62,14 @@ func TestBuildRouter(t *testing.T) {
 
 	t.Run("GET /api/email/queue/stats routes correctly through mounted email subrouter", func(t *testing.T) {
 		tokenSvc := auth.NewTokenService(cfg.JWTSecret, cfg.JWTRefreshSecret, 15*time.Minute, 7*24*time.Hour)
-		tok, _ := tokenSvc.MintAccessToken(uuid.New(), "test@orbito.io", "MEMBER")
+		memberTok, _ := tokenSvc.MintAccessToken(uuid.New(), "member@orbito.io", "MEMBER")
+		denyReq := httptest.NewRequest(http.MethodGet, "/api/email/queue/stats", nil)
+		denyReq.Header.Set("Authorization", "Bearer "+memberTok)
+		denyRR := httptest.NewRecorder()
+		router.ServeHTTP(denyRR, denyReq)
+		assert.Equal(t, http.StatusForbidden, denyRR.Code)
+
+		tok, _ := tokenSvc.MintAccessToken(uuid.New(), "test@orbito.io", "SUPER_ADMIN")
 
 		req := httptest.NewRequest(http.MethodGet, "/api/email/queue/stats", nil)
 		req.Header.Set("Authorization", "Bearer "+tok)

@@ -109,7 +109,10 @@ func buildPlatformDeps(cfg *config.Config, db *database.DB, appLog *slog.Logger)
 
 	mailerClient := mailer.New(mailer.Config{
 		Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser,
-		Pass: cfg.SMTPPass, From: cfg.SMTPFrom, Insecure: !cfg.IsProduction(),
+		Pass: cfg.SMTPPass, From: cfg.SMTPFrom,
+		Insecure:           !cfg.IsProduction(),
+		RequireTLS:         cfg.IsProduction(),
+		FailOnUnconfigured: cfg.IsProduction(),
 	})
 	emailSvc := email.NewService(mailerClient, 2)
 

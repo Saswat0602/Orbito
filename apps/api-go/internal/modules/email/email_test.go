@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/orbito/api-go/internal/platform/mailer"
+	"github.com/orbito/api-go/internal/shared/ctxhelper"
 )
 
 type mockMailer struct {
@@ -79,7 +80,31 @@ func TestEmailHTTPHandler(t *testing.T) {
 	defer svc.Close()
 
 	handler := NewHandler(svc)
-	router := Routes(handler, nil)
+	router := Routes(handler, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			role := r.Header.Get("X-Test-Role")
+			if role == "" {
+				role = "SUPER_ADMIN"
+			}
+			next.ServeHTTP(w, r.WithContext(ctxhelper.WithUserRole(r.Context(), role)))
+		})
+	})
+
+	t.Run("non-SUPER_ADMIN receives 403 on email endpoints", func(t *testing.T) {
+		for _, tc := range []struct{ method, path string }{
+			{http.MethodPost, "/send"},
+			{http.MethodPost, "/send-bulk"},
+			{http.MethodGet, "/queue/stats"},
+		} {
+			req := httptest.NewRequest(tc.method, tc.path, bytes.NewReader([]byte(`{}`)))
+			req.Header.Set("X-Test-Role", "MEMBER")
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("Expected 403 for %s %s as MEMBER, got %d", tc.method, tc.path, rec.Code)
+			}
+		}
+	})
 
 	t.Run("POST /send queues email successfully", func(t *testing.T) {
 		body, _ := json.Marshal(SendEmailDTO{
