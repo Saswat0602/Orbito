@@ -101,37 +101,131 @@ INSERT INTO "workspace_members" (
 ) RETURNING *;
 
 -- name: CountWorkspaceProjects :one
-SELECT COUNT(*) FROM "projects"
-WHERE workspace_id = $1 AND archive = false;
+SELECT COUNT(*) FROM "projects" p
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+  AND p.archive = false AND w.archive = false AND o.archive = false
+  AND (
+      sqlc.arg(is_super_admin)::boolean = true
+      OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+      ))
+  );
 
 -- name: CountWorkspaceProjectsByStatus :one
-SELECT COUNT(*) FROM "projects"
-WHERE workspace_id = $1 AND status = $2 AND archive = false;
+SELECT COUNT(*) FROM "projects" p
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+  AND p.status = sqlc.arg(status)
+  AND p.archive = false AND w.archive = false AND o.archive = false
+  AND (
+      sqlc.arg(is_super_admin)::boolean = true
+      OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+      ))
+  );
 
 -- name: CountWorkspaceTasks :one
 SELECT COUNT(*) FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
-WHERE p.workspace_id = $1 AND p.archive = false AND t.deleted_at IS NULL;
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+  AND p.archive = false AND w.archive = false AND o.archive = false AND t.is_archived = false
+  AND (
+      sqlc.arg(is_super_admin)::boolean = true
+      OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+      ))
+  );
 
 -- name: CountWorkspaceCompletedTasks :one
 SELECT COUNT(*) FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
-WHERE p.workspace_id = $1 AND p.archive = false AND t.completed_at IS NOT NULL AND t.deleted_at IS NULL;
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+  AND p.archive = false AND w.archive = false AND o.archive = false
+  AND t.completed_at IS NOT NULL AND t.is_archived = false
+  AND (
+      sqlc.arg(is_super_admin)::boolean = true
+      OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+      ))
+  );
 
 -- name: CountWorkspaceOverdueTasks :one
 SELECT COUNT(*) FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
-WHERE p.workspace_id = $1 AND p.archive = false AND t.due_date < CURRENT_TIMESTAMP AND t.completed_at IS NULL AND t.deleted_at IS NULL;
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+  AND p.archive = false AND w.archive = false AND o.archive = false
+  AND t.due_date < CURRENT_TIMESTAMP AND t.completed_at IS NULL AND t.is_archived = false
+  AND (
+      sqlc.arg(is_super_admin)::boolean = true
+      OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+      ))
+  );
 
 -- name: WorkspaceProjectStatusStats :many
-SELECT status, COUNT(*) AS count
-FROM "projects"
-WHERE workspace_id = $1 AND archive = false
-GROUP BY status;
+SELECT p.status, COUNT(*) AS count
+FROM "projects" p
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+  AND p.archive = false AND w.archive = false AND o.archive = false
+  AND (
+      sqlc.arg(is_super_admin)::boolean = true
+      OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+      ))
+  )
+GROUP BY p.status;
 
 -- name: WorkspaceTaskPriorityStats :many
 SELECT t.priority, COUNT(*) AS count
 FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
-WHERE p.workspace_id = $1 AND p.archive = false AND t.deleted_at IS NULL
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+  AND p.archive = false AND w.archive = false AND o.archive = false AND t.is_archived = false
+  AND (
+      sqlc.arg(is_super_admin)::boolean = true
+      OR o.owner_id = sqlc.arg(caller_user_id)::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+      ))
+  )
 GROUP BY t.priority;

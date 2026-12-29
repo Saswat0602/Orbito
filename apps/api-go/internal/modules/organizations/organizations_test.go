@@ -118,12 +118,20 @@ func (m *MockRepo) CreateDefaultWorkflow(ctx context.Context, orgID, userID uuid
 	return args.Get(0).(*sqlc.Workflow), args.Error(1)
 }
 
-func (m *MockRepo) GetStats(ctx context.Context, orgID uuid.UUID) (*organizations.OrganizationStatsResponse, error) {
-	args := m.Called(ctx, orgID)
+func (m *MockRepo) GetStats(ctx context.Context, orgID, callerUserID uuid.UUID, isSuperAdmin bool) (*organizations.OrganizationStatsResponse, error) {
+	args := m.Called(ctx, orgID, callerUserID, isSuperAdmin)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
 	}
 	return args.Get(0).(*organizations.OrganizationStatsResponse), args.Error(1)
+}
+
+func (m *MockRepo) GetCharts(ctx context.Context, orgID, callerUserID uuid.UUID, isSuperAdmin bool, workspaceID, projectID *uuid.UUID, types []string) (map[string]any, error) {
+	args := m.Called(ctx, orgID, callerUserID, isSuperAdmin, workspaceID, projectID, types)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(map[string]any), args.Error(1)
 }
 
 func (m *MockRepo) GetUserByID(ctx context.Context, id uuid.UUID) (*sqlc.GetUserByIDRow, error) {
@@ -256,6 +264,32 @@ func TestOrganizationsService_TransferOwnership(t *testing.T) {
 	})
 }
 
+type stubOrgRBACResolver struct {
+	role middleware.Role
+}
+
+func (s *stubOrgRBACResolver) GetOrgMemberRole(context.Context, uuid.UUID, uuid.UUID) (middleware.Role, error) {
+	return s.role, nil
+}
+func (s *stubOrgRBACResolver) GetOrgIDBySlug(context.Context, string) (uuid.UUID, error) {
+	return uuid.Nil, nil
+}
+func (s *stubOrgRBACResolver) GetWorkspaceMemberRole(context.Context, uuid.UUID, uuid.UUID) (middleware.Role, error) {
+	return "", nil
+}
+func (s *stubOrgRBACResolver) GetWorkspaceIDBySlug(context.Context, string) (uuid.UUID, error) {
+	return uuid.Nil, nil
+}
+func (s *stubOrgRBACResolver) GetProjectMemberRole(context.Context, uuid.UUID, uuid.UUID) (middleware.Role, error) {
+	return "", nil
+}
+func (s *stubOrgRBACResolver) GetProjectScopeInfo(context.Context, uuid.UUID) (*middleware.ProjectScopeInfo, error) {
+	return nil, nil
+}
+func (s *stubOrgRBACResolver) GetProjectScopeInfoBySlug(context.Context, string) (*middleware.ProjectScopeInfo, error) {
+	return nil, nil
+}
+
 func TestOrganizationsHandler_HTTP(t *testing.T) {
 	mockRepo := new(MockRepo)
 	svc := organizations.NewService(mockRepo)
@@ -265,12 +299,12 @@ func TestOrganizationsHandler_HTTP(t *testing.T) {
 	authMw := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := ctxhelper.WithUserID(r.Context(), userID.String())
-			ctx = ctxhelper.WithUserRole(ctx, string(middleware.RoleOwner))
+			ctx = ctxhelper.WithUserRole(ctx, string(middleware.RoleViewer))
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 
-	router := organizations.Routes(handler, authMw, nil)
+	router := organizations.Routes(handler, authMw, &stubOrgRBACResolver{role: middleware.RoleViewer})
 
 	t.Run("POST / creates organization", func(t *testing.T) {
 		mockRepo.On("CheckSlugExists", mock.Anything, "my-org", (*uuid.UUID)(nil)).Return(false, nil).Once()
@@ -294,5 +328,23 @@ func TestOrganizationsHandler_HTTP(t *testing.T) {
 		router.ServeHTTP(rec, req)
 		assert.Equal(t, http.StatusCreated, rec.Code)
 		assert.Contains(t, rec.Body.String(), `"slug":"my-org"`)
+	})
+
+	t.Run("GET /{id}/charts returns scoped analytics", func(t *testing.T) {
+		orgID := uuid.New()
+		mockRepo.On("GetDetailsByID", mock.Anything, orgID).Return(&sqlc.GetOrganizationDetailsByIDRow{
+			ID:      orgID,
+			Name:    "My Org",
+			OwnerID: userID,
+		}, nil).Once()
+		mockRepo.On("GetCharts", mock.Anything, orgID, userID, false, (*uuid.UUID)(nil), (*uuid.UUID)(nil), []string{"kpi-metrics"}).Return(map[string]any{
+			"kpi-metrics": map[string]any{"totalProjects": int64(2), "totalTasks": int64(5)},
+		}, nil).Once()
+
+		req := httptest.NewRequest(http.MethodGet, "/"+orgID.String()+"/charts?types=kpi-metrics", nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Contains(t, rec.Body.String(), `"totalProjects":2`)
 	})
 }

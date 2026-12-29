@@ -49,12 +49,10 @@ export const ENDPOINTS = {
     create: '/organizations',
     byId: (id: string) => `/organizations/${id}`,
     bySlug: (slug: string) => `/organizations/slug/${slug}`,
-    archive: (id: string) => `/organizations/${id}/archive`,
-    restore: (id: string) => `/organizations/${id}/restore`,
-    switch: (id: string) => `/organizations/${id}/switch`,
-    members: (orgId: string) => `/organizations/${orgId}/members`,
-    memberById: (orgId: string, memberId: string) =>
-      `/organizations/${orgId}/members/${memberId}`,
+    archive: (id: string) => `/organizations/archive/${id}`,
+    members: (orgId: string) => `/organization-members?organizationId=${encodeURIComponent(orgId)}`,
+    memberById: (_orgId: string, memberId: string) =>
+      `/organization-members/${memberId}`,
   },
 
   organizationMembers: {
@@ -212,8 +210,9 @@ export const ENDPOINTS = {
     list: '/sprints',
     create: '/sprints',
     byId: (id: string) => `/sprints/${id}`,
-    bySlug: (slug: string) => `/sprints/slug/${slug}`,
-    active: (projectId: string) => `/sprints/active/${projectId}`,
+    bySlug: (projectSlug: string, sprintSlug: string) =>
+      `/sprints/by-slug/${projectSlug}/${sprintSlug}`,
+    active: (projectId: string) => `/sprints/project/${projectId}/active`,
     start: (id: string) => `/sprints/${id}/start`,
     complete: (id: string) => `/sprints/${id}/complete`,
     archive: (id: string) => `/sprints/${id}/archive`,
@@ -317,7 +316,7 @@ export const ENDPOINTS = {
       `/projects/${projectId}/inbox/rules/${ruleId}`,
     testEmail: (projectId: string, accountId: string) =>
       `/projects/${projectId}/inbox/test-email/${accountId}`,
-    templates: '/inbox/email-templates',
+    templates: '/email-templates',
   },
 
   // Notifications, Activity, Invitations & Search
@@ -338,7 +337,7 @@ export const ENDPOINTS = {
   },
 
   search: {
-    query: '/search',
+    query: '/search/global',
   },
 
   activityLog: {
@@ -353,8 +352,9 @@ export const ENDPOINTS = {
   },
 
   storage: {
-    upload: '/storage/upload',
-    fileById: (id: string) => `/storage/files/${id}`,
+    upload: (folder: string) => `/uploads/upload/${folder}`,
+    presignedPut: '/s3/presigned-put-url',
+    presignedGet: '/s3/presigned-get-url',
   },
 
   health: {

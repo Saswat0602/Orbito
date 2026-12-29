@@ -3,6 +3,8 @@ package organizations
 import (
 	"context"
 	"errors"
+	"math"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -28,7 +30,8 @@ type Repository interface {
 	SetUserDefaultOrg(ctx context.Context, userID, orgID uuid.UUID) error
 	ClearUserDefaultOrg(ctx context.Context, orgID uuid.UUID) error
 	CreateDefaultWorkflow(ctx context.Context, orgID, userID uuid.UUID) (*sqlc.Workflow, error)
-	GetStats(ctx context.Context, orgID uuid.UUID) (*OrganizationStatsResponse, error)
+	GetStats(ctx context.Context, orgID, callerUserID uuid.UUID, isSuperAdmin bool) (*OrganizationStatsResponse, error)
+	GetCharts(ctx context.Context, orgID, callerUserID uuid.UUID, isSuperAdmin bool, workspaceID, projectID *uuid.UUID, types []string) (map[string]any, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (*sqlc.GetUserByIDRow, error)
 	WithTx(ctx context.Context, fn func(repo Repository) error) error
 }
@@ -244,28 +247,51 @@ func (r *pgRepository) CreateDefaultWorkflow(ctx context.Context, orgID, userID 
 	return &wf, nil
 }
 
-func (r *pgRepository) GetStats(ctx context.Context, orgID uuid.UUID) (*OrganizationStatsResponse, error) {
+func optUUIDToPG(id *uuid.UUID) pgtype.UUID {
+	if id == nil || *id == uuid.Nil {
+		return pgtype.UUID{Valid: false}
+	}
+	return pgtype.UUID{Bytes: *id, Valid: true}
+}
+
+func (r *pgRepository) GetStats(ctx context.Context, orgID, callerUserID uuid.UUID, isSuperAdmin bool) (*OrganizationStatsResponse, error) {
 	members, err := r.queries.CountOrganizationMembers(ctx, orgID)
 	if err != nil {
 		return nil, err
 	}
 
-	workspaces, err := r.queries.CountOrganizationWorkspaces(ctx, orgID)
+	workspaces, err := r.queries.CountOrganizationWorkspaces(ctx, sqlc.CountOrganizationWorkspacesParams{
+		OrganizationID: orgID,
+		IsSuperAdmin:   isSuperAdmin,
+		CallerUserID:   callerUserID,
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	projects, err := r.queries.CountOrganizationProjects(ctx, orgID)
+	projects, err := r.queries.CountOrganizationProjects(ctx, sqlc.CountOrganizationProjectsParams{
+		OrganizationID: orgID,
+		IsSuperAdmin:   isSuperAdmin,
+		CallerUserID:   callerUserID,
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	tasks, err := r.queries.CountOrganizationTasks(ctx, orgID)
+	tasks, err := r.queries.CountOrganizationTasks(ctx, sqlc.CountOrganizationTasksParams{
+		OrganizationID: orgID,
+		IsSuperAdmin:   isSuperAdmin,
+		CallerUserID:   callerUserID,
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	tasksDone, err := r.queries.CountOrganizationTasksCompleted(ctx, orgID)
+	tasksDone, err := r.queries.CountOrganizationTasksCompleted(ctx, sqlc.CountOrganizationTasksCompletedParams{
+		OrganizationID: orgID,
+		IsSuperAdmin:   isSuperAdmin,
+		CallerUserID:   callerUserID,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -277,6 +303,161 @@ func (r *pgRepository) GetStats(ctx context.Context, orgID uuid.UUID) (*Organiza
 		TotalTasks:      tasks,
 		CompletedTasks:  tasksDone,
 	}, nil
+}
+
+func (r *pgRepository) GetCharts(ctx context.Context, orgID, callerUserID uuid.UUID, isSuperAdmin bool, workspaceID, projectID *uuid.UUID, types []string) (map[string]any, error) {
+	want := parseChartTypes(types)
+	wantAll := len(want) == 0
+	wsPG, projPG := optUUIDToPG(workspaceID), optUUIDToPG(projectID)
+	out := make(map[string]any)
+
+	if wantAll || want["kpi-metrics"] || want["project-portfolio"] {
+		if err := r.populatePortfolioAndKPI(ctx, out, orgID, callerUserID, isSuperAdmin, wsPG, projPG, wantAll, want); err != nil {
+			return nil, err
+		}
+	}
+	if err := r.populateTaskCharts(ctx, out, orgID, callerUserID, isSuperAdmin, wsPG, projPG, wantAll, want); err != nil {
+		return nil, err
+	}
+	if err := r.populateSprintAndQualityCharts(ctx, out, orgID, callerUserID, isSuperAdmin, wsPG, projPG, wantAll, want); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func parseChartTypes(types []string) map[string]bool {
+	want := make(map[string]bool, len(types))
+	for _, t := range types {
+		for _, part := range strings.Split(t, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				want[p] = true
+			}
+		}
+	}
+	return want
+}
+
+func (r *pgRepository) populatePortfolioAndKPI(ctx context.Context, out map[string]any, orgID, callerUserID uuid.UUID, isSuperAdmin bool, wsPG, projPG pgtype.UUID, wantAll bool, want map[string]bool) error {
+	portfolioRows, err := r.queries.OrganizationProjectPortfolioStats(ctx, sqlc.OrganizationProjectPortfolioStatsParams{
+		OrganizationID: orgID, WorkspaceID: wsPG, ProjectID: projPG, IsSuperAdmin: isSuperAdmin, CallerUserID: callerUserID,
+	})
+	if err != nil {
+		return err
+	}
+	var activeProjects, completedProjects, totalProjects int64
+	portfolio := make([]map[string]any, 0, len(portfolioRows))
+	for _, row := range portfolioRows {
+		totalProjects += row.Count
+		if row.Status == sqlc.ProjectStatusACTIVE {
+			activeProjects += row.Count
+		} else if row.Status == sqlc.ProjectStatusCOMPLETED {
+			completedProjects += row.Count
+		}
+		portfolio = append(portfolio, map[string]any{"status": string(row.Status), "count": row.Count, "_count": map[string]any{"status": row.Count}})
+	}
+	if wantAll || want["project-portfolio"] {
+		out["project-portfolio"] = portfolio
+	}
+	if !wantAll && !want["kpi-metrics"] {
+		return nil
+	}
+	members, err := r.queries.CountOrganizationMembers(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	workspaces, err := r.queries.CountOrganizationWorkspaces(ctx, sqlc.CountOrganizationWorkspacesParams{
+		OrganizationID: orgID, IsSuperAdmin: isSuperAdmin, CallerUserID: callerUserID,
+	})
+	if err != nil {
+		return err
+	}
+	tasks, err := r.queries.CountOrganizationTasks(ctx, sqlc.CountOrganizationTasksParams{
+		OrganizationID: orgID, WorkspaceID: wsPG, ProjectID: projPG, IsSuperAdmin: isSuperAdmin, CallerUserID: callerUserID,
+	})
+	if err != nil {
+		return err
+	}
+	tasksDone, err := r.queries.CountOrganizationTasksCompleted(ctx, sqlc.CountOrganizationTasksCompletedParams{
+		OrganizationID: orgID, WorkspaceID: wsPG, ProjectID: projPG, IsSuperAdmin: isSuperAdmin, CallerUserID: callerUserID,
+	})
+	if err != nil {
+		return err
+	}
+	var completionRate float64
+	if tasks > 0 {
+		completionRate = math.Round((float64(tasksDone)/float64(tasks))*10000) / 100
+	}
+	out["kpi-metrics"] = map[string]any{
+		"totalWorkspaces": workspaces, "activeWorkspaces": workspaces,
+		"totalProjects": totalProjects, "activeProjects": activeProjects, "completedProjects": completedProjects,
+		"projectCompletionRate": completionRate, "totalMembers": members, "totalTasks": tasks, "completedTasks": tasksDone,
+	}
+	return nil
+}
+
+func (r *pgRepository) populateTaskCharts(ctx context.Context, out map[string]any, orgID, callerUserID uuid.UUID, isSuperAdmin bool, wsPG, projPG pgtype.UUID, wantAll bool, want map[string]bool) error {
+	if wantAll || want["task-distribution"] {
+		rows, err := r.queries.OrganizationTaskStatusStats(ctx, sqlc.OrganizationTaskStatusStatsParams{
+			OrganizationID: orgID, WorkspaceID: wsPG, ProjectID: projPG, IsSuperAdmin: isSuperAdmin, CallerUserID: callerUserID,
+		})
+		if err != nil {
+			return err
+		}
+		dist := make([]map[string]any, 0, len(rows))
+		for _, row := range rows {
+			dist = append(dist, map[string]any{"status": row.StatusName, "category": string(row.StatusCategory), "color": row.StatusColor, "count": row.Count})
+		}
+		out["task-distribution"] = dist
+	}
+	if wantAll || want["task-type"] {
+		rows, err := r.queries.OrganizationTaskTypeStats(ctx, sqlc.OrganizationTaskTypeStatsParams{
+			OrganizationID: orgID, WorkspaceID: wsPG, ProjectID: projPG, IsSuperAdmin: isSuperAdmin, CallerUserID: callerUserID,
+		})
+		if err != nil {
+			return err
+		}
+		items := make([]map[string]any, 0, len(rows))
+		for _, row := range rows {
+			items = append(items, map[string]any{"type": string(row.TaskType), "taskType": string(row.TaskType), "count": row.Count, "_count": map[string]any{"taskType": row.Count}})
+		}
+		out["task-type"] = items
+	}
+	if wantAll || want["team-utilization"] {
+		rows, err := r.queries.OrganizationTeamUtilization(ctx, sqlc.OrganizationTeamUtilizationParams{
+			OrganizationID: orgID, WorkspaceID: wsPG, ProjectID: projPG, IsSuperAdmin: isSuperAdmin, CallerUserID: callerUserID,
+		})
+		if err != nil {
+			return err
+		}
+		items := make([]map[string]any, 0, len(rows))
+		for _, row := range rows {
+			items = append(items, map[string]any{"userId": row.UserID.String(), "name": strings.TrimSpace(row.FirstName + " " + row.LastName), "taskCount": row.TaskCount})
+		}
+		out["team-utilization"] = items
+	}
+	return nil
+}
+
+func (r *pgRepository) populateSprintAndQualityCharts(ctx context.Context, out map[string]any, orgID, callerUserID uuid.UUID, isSuperAdmin bool, wsPG, projPG pgtype.UUID, wantAll bool, want map[string]bool) error {
+	if wantAll || want["sprint-metrics"] {
+		row, err := r.queries.OrganizationSprintMetrics(ctx, sqlc.OrganizationSprintMetricsParams{
+			OrganizationID: orgID, WorkspaceID: wsPG, ProjectID: projPG, IsSuperAdmin: isSuperAdmin, CallerUserID: callerUserID,
+		})
+		if err != nil {
+			return err
+		}
+		out["sprint-metrics"] = map[string]any{"totalSprints": row.TotalSprints, "activeSprints": row.ActiveSprints, "completedSprints": row.CompletedSprints}
+	}
+	if wantAll || want["quality-metrics"] {
+		row, err := r.queries.OrganizationQualityMetrics(ctx, sqlc.OrganizationQualityMetricsParams{
+			OrganizationID: orgID, WorkspaceID: wsPG, ProjectID: projPG, IsSuperAdmin: isSuperAdmin, CallerUserID: callerUserID,
+		})
+		if err != nil {
+			return err
+		}
+		out["quality-metrics"] = map[string]any{"overdueTasks": row.OverdueTasks, "bugTasks": row.BugTasks, "highPriorityTasks": row.HighPriorityTasks}
+	}
+	return nil
 }
 
 func (r *pgRepository) GetUserByID(ctx context.Context, id uuid.UUID) (*sqlc.GetUserByIDRow, error) {

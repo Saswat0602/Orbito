@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/shared/apperror"
+	"github.com/orbito/api-go/internal/shared/ctxhelper"
 	"github.com/orbito/api-go/internal/shared/slugify"
 )
 
@@ -43,7 +44,8 @@ type Service interface {
 	Archive(ctx context.Context, id, currentUserID uuid.UUID) error
 	Delete(ctx context.Context, id, currentUserID uuid.UUID) error
 	TransferOwnership(ctx context.Context, id, newOwnerID, currentUserID uuid.UUID) (*OrganizationResponse, error)
-	GetStats(ctx context.Context, id uuid.UUID) (*OrganizationStatsResponse, error)
+	GetStats(ctx context.Context, id, callerUserID uuid.UUID) (*OrganizationStatsResponse, error)
+	GetCharts(ctx context.Context, id, callerUserID uuid.UUID, workspaceID, projectID *uuid.UUID, types []string) (map[string]any, error)
 }
 
 type service struct {
@@ -384,7 +386,7 @@ func (s *service) TransferOwnership(ctx context.Context, id, newOwnerID, current
 	return s.FindOne(ctx, id)
 }
 
-func (s *service) GetStats(ctx context.Context, id uuid.UUID) (*OrganizationStatsResponse, error) {
+func (s *service) GetStats(ctx context.Context, id, callerUserID uuid.UUID) (*OrganizationStatsResponse, error) {
 	existing, err := s.repo.GetDetailsByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -393,7 +395,21 @@ func (s *service) GetStats(ctx context.Context, id uuid.UUID) (*OrganizationStat
 		return nil, apperror.NotFound("Organization not found")
 	}
 
-	return s.repo.GetStats(ctx, id)
+	isSA := ctxhelper.GetUserRole(ctx) == string(sqlc.RoleSUPERADMIN)
+	return s.repo.GetStats(ctx, id, callerUserID, isSA)
+}
+
+func (s *service) GetCharts(ctx context.Context, id, callerUserID uuid.UUID, workspaceID, projectID *uuid.UUID, types []string) (map[string]any, error) {
+	existing, err := s.repo.GetDetailsByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, apperror.NotFound("Organization not found")
+	}
+
+	isSA := ctxhelper.GetUserRole(ctx) == string(sqlc.RoleSUPERADMIN)
+	return s.repo.GetCharts(ctx, id, callerUserID, isSA, workspaceID, projectID, types)
 }
 
 func (s *service) generateUniqueSlug(ctx context.Context, name string, excludeID *uuid.UUID) (string, error) {

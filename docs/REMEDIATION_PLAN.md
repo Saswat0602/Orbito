@@ -89,7 +89,7 @@ flowchart TD
 ### Phase 3 — P0 Broken Flows & Frontend↔Go Contract Alignment
 - [x] **Task 17**: Unify password reset tokens on SHA-256, remove user enumeration, drop plaintext cookie fallback, lock `SetupSuperAdmin`
 - [x] **Task 18**: Fix `/settings` Change Password (`confirmPassword` in `settings/page.tsx` + `usersApi.ts`)
-- [ ] **Task 19**: Fix `workspaces.sql`/`organizations.sql` (`t.deleted_at` → `is_archived`), org `RoleViewer` read access, org charts/members routes & `endpoint.ts`
+- [x] **Task 19**: Fix `workspaces.sql`/`organizations.sql` (`t.deleted_at` → `is_archived`), org `RoleViewer` read access, org charts/members routes & `endpoint.ts`
 - [ ] **Task 20**: Add `sprint-burndown` API route, fix `timeEntriesApi` active timer & empty-body `stopTimer`, wire `TaskTimeTracking.tsx`
 - [ ] **Task 21**: Fix `resolveFrontendURL`, all 5 `/tasks/` deep links, and `public/task/[token]/page.tsx` (URL, JSON unwrap, HTML description)
 - [ ] **Task 22**: Gate/remove unimplemented Taskosaur UI (`GoogleButton`, `SecuritySsoTab`, dead `Jira`/`Trello` sync assets)

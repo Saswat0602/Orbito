@@ -137,38 +137,38 @@ func (m *MockRepo) CreateMember(ctx context.Context, params sqlc.CreateWorkspace
 	return args.Get(0).(*sqlc.WorkspaceMember), args.Error(1)
 }
 
-func (m *MockRepo) CountProjects(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
-	args := m.Called(ctx, workspaceID)
+func (m *MockRepo) CountProjects(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) (int64, error) {
+	args := m.Called(ctx, workspaceID, callerUserID, isSuperAdmin)
 	return args.Get(0).(int64), args.Error(1)
 }
 
-func (m *MockRepo) CountProjectsByStatus(ctx context.Context, workspaceID uuid.UUID, status sqlc.ProjectStatus) (int64, error) {
-	args := m.Called(ctx, workspaceID, status)
+func (m *MockRepo) CountProjectsByStatus(ctx context.Context, workspaceID uuid.UUID, status sqlc.ProjectStatus, callerUserID uuid.UUID, isSuperAdmin bool) (int64, error) {
+	args := m.Called(ctx, workspaceID, status, callerUserID, isSuperAdmin)
 	return args.Get(0).(int64), args.Error(1)
 }
 
-func (m *MockRepo) CountTasks(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
-	args := m.Called(ctx, workspaceID)
+func (m *MockRepo) CountTasks(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) (int64, error) {
+	args := m.Called(ctx, workspaceID, callerUserID, isSuperAdmin)
 	return args.Get(0).(int64), args.Error(1)
 }
 
-func (m *MockRepo) CountCompletedTasks(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
-	args := m.Called(ctx, workspaceID)
+func (m *MockRepo) CountCompletedTasks(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) (int64, error) {
+	args := m.Called(ctx, workspaceID, callerUserID, isSuperAdmin)
 	return args.Get(0).(int64), args.Error(1)
 }
 
-func (m *MockRepo) CountOverdueTasks(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
-	args := m.Called(ctx, workspaceID)
+func (m *MockRepo) CountOverdueTasks(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) (int64, error) {
+	args := m.Called(ctx, workspaceID, callerUserID, isSuperAdmin)
 	return args.Get(0).(int64), args.Error(1)
 }
 
-func (m *MockRepo) ProjectStatusStats(ctx context.Context, workspaceID uuid.UUID) ([]sqlc.WorkspaceProjectStatusStatsRow, error) {
-	args := m.Called(ctx, workspaceID)
+func (m *MockRepo) ProjectStatusStats(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) ([]sqlc.WorkspaceProjectStatusStatsRow, error) {
+	args := m.Called(ctx, workspaceID, callerUserID, isSuperAdmin)
 	return args.Get(0).([]sqlc.WorkspaceProjectStatusStatsRow), args.Error(1)
 }
 
-func (m *MockRepo) TaskPriorityStats(ctx context.Context, workspaceID uuid.UUID) ([]sqlc.WorkspaceTaskPriorityStatsRow, error) {
-	args := m.Called(ctx, workspaceID)
+func (m *MockRepo) TaskPriorityStats(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) ([]sqlc.WorkspaceTaskPriorityStatsRow, error) {
+	args := m.Called(ctx, workspaceID, callerUserID, isSuperAdmin)
 	return args.Get(0).([]sqlc.WorkspaceTaskPriorityStatsRow), args.Error(1)
 }
 
@@ -234,19 +234,19 @@ func TestWorkspacesService_ChartsAndMetrics(t *testing.T) {
 			Name: "Core Engineering",
 		}, nil).Once()
 
-		mockRepo.On("CountProjects", mock.Anything, wsID).Return(int64(10), nil).Once()
-		mockRepo.On("CountProjectsByStatus", mock.Anything, wsID, sqlc.ProjectStatusACTIVE).Return(int64(7), nil).Once()
-		mockRepo.On("CountProjectsByStatus", mock.Anything, wsID, sqlc.ProjectStatusCOMPLETED).Return(int64(3), nil).Once()
-		mockRepo.On("CountTasks", mock.Anything, wsID).Return(int64(50), nil).Once()
-		mockRepo.On("CountCompletedTasks", mock.Anything, wsID).Return(int64(25), nil).Once()
-		mockRepo.On("CountOverdueTasks", mock.Anything, wsID).Return(int64(5), nil).Once()
+		mockRepo.On("CountProjects", mock.Anything, wsID, userID, false).Return(int64(10), nil).Once()
+		mockRepo.On("CountProjectsByStatus", mock.Anything, wsID, sqlc.ProjectStatusACTIVE, userID, false).Return(int64(7), nil).Once()
+		mockRepo.On("CountProjectsByStatus", mock.Anything, wsID, sqlc.ProjectStatusCOMPLETED, userID, false).Return(int64(3), nil).Once()
+		mockRepo.On("CountTasks", mock.Anything, wsID, userID, false).Return(int64(50), nil).Once()
+		mockRepo.On("CountCompletedTasks", mock.Anything, wsID, userID, false).Return(int64(25), nil).Once()
+		mockRepo.On("CountOverdueTasks", mock.Anything, wsID, userID, false).Return(int64(5), nil).Once()
 
-		mockRepo.On("ProjectStatusStats", mock.Anything, wsID).Return([]sqlc.WorkspaceProjectStatusStatsRow{
+		mockRepo.On("ProjectStatusStats", mock.Anything, wsID, userID, false).Return([]sqlc.WorkspaceProjectStatusStatsRow{
 			{Status: sqlc.ProjectStatusACTIVE, Count: 7},
 			{Status: sqlc.ProjectStatusCOMPLETED, Count: 3},
 		}, nil).Once()
 
-		mockRepo.On("TaskPriorityStats", mock.Anything, wsID).Return([]sqlc.WorkspaceTaskPriorityStatsRow{
+		mockRepo.On("TaskPriorityStats", mock.Anything, wsID, userID, false).Return([]sqlc.WorkspaceTaskPriorityStatsRow{
 			{Priority: sqlc.TaskPriorityHIGH, Count: 15},
 			{Priority: sqlc.TaskPriorityMEDIUM, Count: 35},
 		}, nil).Once()

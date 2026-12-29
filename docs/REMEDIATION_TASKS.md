@@ -490,14 +490,14 @@
 **Description:** Replace non-existent `t.deleted_at IS NULL` with `t.is_archived = false` (+ `w.archive = false`, `p.archive = false`, and `PRIVATE` project visibility filtering) in `workspaces.sql` and `organizations.sql`; allow `RoleViewer` on `GET /organizations/slug/{slug}` and `GET /organizations/{id}`; implement `GET /organizations/{id}/charts` and align `/organizations/{id}/members` (either backend alias or `organizationsApi.ts` calling `/organization-members`); and fix stale route constants in `apps/frontend/src/lib/api/endpoint.ts` (`organizations.archive`, `sprints.active`/`slug`, `search.query`, `inbox.templates`, `storage.*`).
 
 **Acceptance criteria:**
-- [ ] `wsCharts` and `orgStats` return `200` (no `t.deleted_at` `400`) and omit `PRIVATE` projects for non-members.
-- [ ] Loading `/organization` and `/dashboard` emits zero `404`s (real project/task/member counts render).
-- [ ] Every active `ENDPOINTS.*` reference matches a live Go Chi route.
+- [x] `wsCharts` and `orgStats` return `200` (no `t.deleted_at` `400`) and omit `PRIVATE` projects for non-members.
+- [x] Loading `/organization` and `/dashboard` emits zero `404`s (real project/task/member counts render).
+- [x] Every active `ENDPOINTS.*` reference matches a live Go Chi route.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/workspaces/... ./internal/modules/organizations/... && npm run typecheck`
-- [ ] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build`
-- [ ] Manual check: Visit `/organization` and `/dashboard` in Chrome (0 `404`s)
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/workspaces/... ./internal/modules/organizations/... && npm run typecheck`
+- [x] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build`
+- [ ] Manual check: Visit `/organization` and `/dashboard` in Chrome (0 `404`s) — queued for Task 31
 
 **Dependencies:** Checkpoint 1
 

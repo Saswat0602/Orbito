@@ -198,13 +198,61 @@ func (h *Handler) TransferOwnership(w http.ResponseWriter, r *http.Request) {
 
 // GetStats handles GET /api/organizations/{id}/stats.
 func (h *Handler) GetStats(w http.ResponseWriter, r *http.Request) {
+	currentUserID, err := uuid.Parse(ctxhelper.GetUserID(r.Context()))
+	if err != nil {
+		httpx.RespondError(w, r, apperror.Unauthorized("Unauthenticated"))
+		return
+	}
+
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		httpx.RespondError(w, r, apperror.BadRequest("Invalid organization ID"))
 		return
 	}
 
-	res, err := h.service.GetStats(r.Context(), id)
+	res, err := h.service.GetStats(r.Context(), id, currentUserID)
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
+
+	httpx.RespondJSON(w, http.StatusOK, res)
+}
+
+// GetCharts handles GET /api/organizations/{id}/charts.
+func (h *Handler) GetCharts(w http.ResponseWriter, r *http.Request) {
+	currentUserID, err := uuid.Parse(ctxhelper.GetUserID(r.Context()))
+	if err != nil {
+		httpx.RespondError(w, r, apperror.Unauthorized("Unauthenticated"))
+		return
+	}
+
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.RespondError(w, r, apperror.BadRequest("Invalid organization ID"))
+		return
+	}
+
+	var workspaceID, projectID *uuid.UUID
+	if wsStr := r.URL.Query().Get("workspaceId"); wsStr != "" {
+		parsed, pErr := uuid.Parse(wsStr)
+		if pErr != nil {
+			httpx.RespondError(w, r, apperror.BadRequest("Invalid workspaceId"))
+			return
+		}
+		workspaceID = &parsed
+	}
+	if projStr := r.URL.Query().Get("projectId"); projStr != "" {
+		parsed, pErr := uuid.Parse(projStr)
+		if pErr != nil {
+			httpx.RespondError(w, r, apperror.BadRequest("Invalid projectId"))
+			return
+		}
+		projectID = &parsed
+	}
+
+	types := r.URL.Query()["types"]
+	res, err := h.service.GetCharts(r.Context(), id, currentUserID, workspaceID, projectID, types)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return

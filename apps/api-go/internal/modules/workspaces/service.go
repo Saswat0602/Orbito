@@ -618,7 +618,7 @@ func (s *service) GetCharts(ctx context.Context, id, currentUserID uuid.UUID) (*
 		return nil, rErr
 	}
 
-	return s.chartsService.GetChartData(ctx, id)
+	return s.chartsService.GetChartData(ctx, id, currentUserID, isCtxSuperAdmin(ctx))
 }
 
 func (s *service) GetCapabilities(ctx context.Context, id, currentUserID uuid.UUID, isSuperAdmin bool) (*middleware.ScopeCapabilities, error) {

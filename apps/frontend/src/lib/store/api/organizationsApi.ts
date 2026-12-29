@@ -21,6 +21,52 @@ export interface InviteOrganizationMemberRequest {
   role: string;
 }
 
+export interface OrganizationChartsResponse {
+  'kpi-metrics'?: {
+    totalWorkspaces: number;
+    activeWorkspaces: number;
+    totalProjects: number;
+    activeProjects: number;
+    completedProjects: number;
+    projectCompletionRate: number;
+    totalMembers: number;
+    totalTasks: number;
+    completedTasks: number;
+  };
+  'project-portfolio'?: Array<{
+    status: string;
+    count: number;
+    _count: { status: number };
+  }>;
+  'task-distribution'?: Array<{
+    status: string;
+    category: string;
+    color: string;
+    count: number;
+  }>;
+  'task-type'?: Array<{
+    type: string;
+    taskType: string;
+    count: number;
+    _count: { taskType: number };
+  }>;
+  'team-utilization'?: Array<{
+    userId: string;
+    name: string;
+    taskCount: number;
+  }>;
+  'sprint-metrics'?: {
+    totalSprints: number;
+    activeSprints: number;
+    completedSprints: number;
+  };
+  'quality-metrics'?: {
+    overdueTasks: number;
+    bugTasks: number;
+    highPriorityTasks: number;
+  };
+}
+
 export const organizationsApi = apiSlice.injectEndpoints({
   endpoints: (builder) => ({
     getOrganizations: builder.query<Organization[], void>({
@@ -71,9 +117,9 @@ export const organizationsApi = apiSlice.injectEndpoints({
     }),
     inviteOrganizationMember: builder.mutation<OrganizationMember, InviteOrganizationMemberRequest>({
       query: ({ organizationId, ...body }) => ({
-        url: ENDPOINTS.organizations.members(organizationId),
+        url: ENDPOINTS.organizationMembers.create,
         method: 'POST',
-        body,
+        body: { organizationId, ...body },
       }),
       invalidatesTags: (_result, _error, { organizationId }) => [
         { type: 'Organization', id: `MEMBERS_${organizationId}` },
@@ -89,7 +135,7 @@ export const organizationsApi = apiSlice.injectEndpoints({
       ],
     }),
     getOrganizationCharts: builder.query<
-      Record<string, any>,
+      OrganizationChartsResponse,
       { orgId: string; types: string[]; workspaceId?: string; projectId?: string }
     >({
       query: ({ orgId, types, workspaceId, projectId }) => {

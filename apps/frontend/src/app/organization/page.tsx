@@ -75,13 +75,13 @@ export default function OrganizationDashboardPage() {
   const { data: members = [] } = useGetOrganizationMembersQuery(orgId, { skip: !orgId });
 
   // Derived KPI data with graceful defaults
-  const kpi = chartData['kpi-metrics'] || {};
-  const totalWorkspaces = kpi.totalWorkspaces ?? workspaces.length;
-  const activeWorkspaces = kpi.activeWorkspaces ?? workspaces.length;
-  const totalProjects = kpi.totalProjects ?? 0;
-  const completionRate = kpi.projectCompletionRate ?? 0;
-  const totalMembers = kpi.totalMembers ?? (members.length || 1);
-  const totalTasks = kpi.totalTasks ?? 0;
+  const kpi = chartData['kpi-metrics'];
+  const totalWorkspaces = kpi?.totalWorkspaces ?? workspaces.length;
+  const activeWorkspaces = kpi?.activeWorkspaces ?? workspaces.length;
+  const totalProjects = kpi?.totalProjects ?? 0;
+  const completionRate = kpi?.projectCompletionRate ?? 0;
+  const totalMembers = kpi?.totalMembers ?? (members.length || 1);
+  const totalTasks = kpi?.totalTasks ?? 0;
 
   // Project Portfolio
   const portfolio = Array.isArray(chartData['project-portfolio'])
@@ -103,7 +103,7 @@ export default function OrganizationDashboardPage() {
     toast.success('Organization analytics updated');
   };
 
-  if (isWorkspacesLoading || (isChartsLoading && !kpi.totalWorkspaces)) {
+  if (isWorkspacesLoading || (isChartsLoading && !kpi?.totalWorkspaces)) {
     return <DashboardSkeleton />;
   }
 

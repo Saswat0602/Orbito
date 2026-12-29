@@ -10,8 +10,8 @@ import (
 
 // ChartsService calculates aggregated analytics and metrics for workspaces.
 type ChartsService interface {
-	GetKPIMetrics(ctx context.Context, workspaceID uuid.UUID) (*WorkspaceKPIMetrics, error)
-	GetChartData(ctx context.Context, workspaceID uuid.UUID) (*WorkspaceChartDataResponse, error)
+	GetKPIMetrics(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) (*WorkspaceKPIMetrics, error)
+	GetChartData(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) (*WorkspaceChartDataResponse, error)
 }
 
 type chartsService struct {
@@ -23,33 +23,33 @@ func NewChartsService(repo Repository) ChartsService {
 	return &chartsService{repo: repo}
 }
 
-func (c *chartsService) GetKPIMetrics(ctx context.Context, workspaceID uuid.UUID) (*WorkspaceKPIMetrics, error) {
-	totalProjects, err := c.repo.CountProjects(ctx, workspaceID)
+func (c *chartsService) GetKPIMetrics(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) (*WorkspaceKPIMetrics, error) {
+	totalProjects, err := c.repo.CountProjects(ctx, workspaceID, callerUserID, isSuperAdmin)
 	if err != nil {
 		return nil, err
 	}
 
-	activeProjects, err := c.repo.CountProjectsByStatus(ctx, workspaceID, sqlc.ProjectStatusACTIVE)
+	activeProjects, err := c.repo.CountProjectsByStatus(ctx, workspaceID, sqlc.ProjectStatusACTIVE, callerUserID, isSuperAdmin)
 	if err != nil {
 		return nil, err
 	}
 
-	completedProjects, err := c.repo.CountProjectsByStatus(ctx, workspaceID, sqlc.ProjectStatusCOMPLETED)
+	completedProjects, err := c.repo.CountProjectsByStatus(ctx, workspaceID, sqlc.ProjectStatusCOMPLETED, callerUserID, isSuperAdmin)
 	if err != nil {
 		return nil, err
 	}
 
-	totalTasks, err := c.repo.CountTasks(ctx, workspaceID)
+	totalTasks, err := c.repo.CountTasks(ctx, workspaceID, callerUserID, isSuperAdmin)
 	if err != nil {
 		return nil, err
 	}
 
-	completedTasks, err := c.repo.CountCompletedTasks(ctx, workspaceID)
+	completedTasks, err := c.repo.CountCompletedTasks(ctx, workspaceID, callerUserID, isSuperAdmin)
 	if err != nil {
 		return nil, err
 	}
 
-	overdueTasks, err := c.repo.CountOverdueTasks(ctx, workspaceID)
+	overdueTasks, err := c.repo.CountOverdueTasks(ctx, workspaceID, callerUserID, isSuperAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -71,13 +71,13 @@ func (c *chartsService) GetKPIMetrics(ctx context.Context, workspaceID uuid.UUID
 	}, nil
 }
 
-func (c *chartsService) GetChartData(ctx context.Context, workspaceID uuid.UUID) (*WorkspaceChartDataResponse, error) {
-	kpi, err := c.GetKPIMetrics(ctx, workspaceID)
+func (c *chartsService) GetChartData(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) (*WorkspaceChartDataResponse, error) {
+	kpi, err := c.GetKPIMetrics(ctx, workspaceID, callerUserID, isSuperAdmin)
 	if err != nil {
 		return nil, err
 	}
 
-	projStatuses, err := c.repo.ProjectStatusStats(ctx, workspaceID)
+	projStatuses, err := c.repo.ProjectStatusStats(ctx, workspaceID, callerUserID, isSuperAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (c *chartsService) GetChartData(ctx context.Context, workspaceID uuid.UUID)
 		})
 	}
 
-	taskPriorities, err := c.repo.TaskPriorityStats(ctx, workspaceID)
+	taskPriorities, err := c.repo.TaskPriorityStats(ctx, workspaceID, callerUserID, isSuperAdmin)
 	if err != nil {
 		return nil, err
 	}

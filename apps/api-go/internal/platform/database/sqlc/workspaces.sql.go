@@ -53,11 +53,31 @@ func (q *Queries) CheckWorkspaceSlugExists(ctx context.Context, arg CheckWorkspa
 const countWorkspaceCompletedTasks = `-- name: CountWorkspaceCompletedTasks :one
 SELECT COUNT(*) FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
-WHERE p.workspace_id = $1 AND p.archive = false AND t.completed_at IS NOT NULL AND t.deleted_at IS NULL
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE p.workspace_id = $1::uuid
+  AND p.archive = false AND w.archive = false AND o.archive = false
+  AND t.completed_at IS NOT NULL AND t.is_archived = false
+  AND (
+      $2::boolean = true
+      OR o.owner_id = $3::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+      ))
+  )
 `
 
-func (q *Queries) CountWorkspaceCompletedTasks(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countWorkspaceCompletedTasks, workspaceID)
+type CountWorkspaceCompletedTasksParams struct {
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	IsSuperAdmin bool      `json:"is_super_admin"`
+	CallerUserID uuid.UUID `json:"caller_user_id"`
+}
+
+func (q *Queries) CountWorkspaceCompletedTasks(ctx context.Context, arg CountWorkspaceCompletedTasksParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countWorkspaceCompletedTasks, arg.WorkspaceID, arg.IsSuperAdmin, arg.CallerUserID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -66,40 +86,100 @@ func (q *Queries) CountWorkspaceCompletedTasks(ctx context.Context, workspaceID 
 const countWorkspaceOverdueTasks = `-- name: CountWorkspaceOverdueTasks :one
 SELECT COUNT(*) FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
-WHERE p.workspace_id = $1 AND p.archive = false AND t.due_date < CURRENT_TIMESTAMP AND t.completed_at IS NULL AND t.deleted_at IS NULL
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE p.workspace_id = $1::uuid
+  AND p.archive = false AND w.archive = false AND o.archive = false
+  AND t.due_date < CURRENT_TIMESTAMP AND t.completed_at IS NULL AND t.is_archived = false
+  AND (
+      $2::boolean = true
+      OR o.owner_id = $3::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+      ))
+  )
 `
 
-func (q *Queries) CountWorkspaceOverdueTasks(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countWorkspaceOverdueTasks, workspaceID)
+type CountWorkspaceOverdueTasksParams struct {
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	IsSuperAdmin bool      `json:"is_super_admin"`
+	CallerUserID uuid.UUID `json:"caller_user_id"`
+}
+
+func (q *Queries) CountWorkspaceOverdueTasks(ctx context.Context, arg CountWorkspaceOverdueTasksParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countWorkspaceOverdueTasks, arg.WorkspaceID, arg.IsSuperAdmin, arg.CallerUserID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
 }
 
 const countWorkspaceProjects = `-- name: CountWorkspaceProjects :one
-SELECT COUNT(*) FROM "projects"
-WHERE workspace_id = $1 AND archive = false
+SELECT COUNT(*) FROM "projects" p
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE p.workspace_id = $1::uuid
+  AND p.archive = false AND w.archive = false AND o.archive = false
+  AND (
+      $2::boolean = true
+      OR o.owner_id = $3::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+      ))
+  )
 `
 
-func (q *Queries) CountWorkspaceProjects(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countWorkspaceProjects, workspaceID)
+type CountWorkspaceProjectsParams struct {
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	IsSuperAdmin bool      `json:"is_super_admin"`
+	CallerUserID uuid.UUID `json:"caller_user_id"`
+}
+
+func (q *Queries) CountWorkspaceProjects(ctx context.Context, arg CountWorkspaceProjectsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countWorkspaceProjects, arg.WorkspaceID, arg.IsSuperAdmin, arg.CallerUserID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
 }
 
 const countWorkspaceProjectsByStatus = `-- name: CountWorkspaceProjectsByStatus :one
-SELECT COUNT(*) FROM "projects"
-WHERE workspace_id = $1 AND status = $2 AND archive = false
+SELECT COUNT(*) FROM "projects" p
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE p.workspace_id = $1::uuid
+  AND p.status = $2
+  AND p.archive = false AND w.archive = false AND o.archive = false
+  AND (
+      $3::boolean = true
+      OR o.owner_id = $4::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $4::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $4::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $4::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $4::uuid)
+      ))
+  )
 `
 
 type CountWorkspaceProjectsByStatusParams struct {
-	WorkspaceID uuid.UUID     `json:"workspace_id"`
-	Status      ProjectStatus `json:"status"`
+	WorkspaceID  uuid.UUID     `json:"workspace_id"`
+	Status       ProjectStatus `json:"status"`
+	IsSuperAdmin bool          `json:"is_super_admin"`
+	CallerUserID uuid.UUID     `json:"caller_user_id"`
 }
 
 func (q *Queries) CountWorkspaceProjectsByStatus(ctx context.Context, arg CountWorkspaceProjectsByStatusParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countWorkspaceProjectsByStatus, arg.WorkspaceID, arg.Status)
+	row := q.db.QueryRow(ctx, countWorkspaceProjectsByStatus,
+		arg.WorkspaceID,
+		arg.Status,
+		arg.IsSuperAdmin,
+		arg.CallerUserID,
+	)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -108,11 +188,30 @@ func (q *Queries) CountWorkspaceProjectsByStatus(ctx context.Context, arg CountW
 const countWorkspaceTasks = `-- name: CountWorkspaceTasks :one
 SELECT COUNT(*) FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
-WHERE p.workspace_id = $1 AND p.archive = false AND t.deleted_at IS NULL
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE p.workspace_id = $1::uuid
+  AND p.archive = false AND w.archive = false AND o.archive = false AND t.is_archived = false
+  AND (
+      $2::boolean = true
+      OR o.owner_id = $3::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+      ))
+  )
 `
 
-func (q *Queries) CountWorkspaceTasks(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countWorkspaceTasks, workspaceID)
+type CountWorkspaceTasksParams struct {
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	IsSuperAdmin bool      `json:"is_super_admin"`
+	CallerUserID uuid.UUID `json:"caller_user_id"`
+}
+
+func (q *Queries) CountWorkspaceTasks(ctx context.Context, arg CountWorkspaceTasksParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countWorkspaceTasks, arg.WorkspaceID, arg.IsSuperAdmin, arg.CallerUserID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -703,19 +802,38 @@ func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams
 }
 
 const workspaceProjectStatusStats = `-- name: WorkspaceProjectStatusStats :many
-SELECT status, COUNT(*) AS count
-FROM "projects"
-WHERE workspace_id = $1 AND archive = false
-GROUP BY status
+SELECT p.status, COUNT(*) AS count
+FROM "projects" p
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE p.workspace_id = $1::uuid
+  AND p.archive = false AND w.archive = false AND o.archive = false
+  AND (
+      $2::boolean = true
+      OR o.owner_id = $3::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+      ))
+  )
+GROUP BY p.status
 `
+
+type WorkspaceProjectStatusStatsParams struct {
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	IsSuperAdmin bool      `json:"is_super_admin"`
+	CallerUserID uuid.UUID `json:"caller_user_id"`
+}
 
 type WorkspaceProjectStatusStatsRow struct {
 	Status ProjectStatus `json:"status"`
 	Count  int64         `json:"count"`
 }
 
-func (q *Queries) WorkspaceProjectStatusStats(ctx context.Context, workspaceID uuid.UUID) ([]WorkspaceProjectStatusStatsRow, error) {
-	rows, err := q.db.Query(ctx, workspaceProjectStatusStats, workspaceID)
+func (q *Queries) WorkspaceProjectStatusStats(ctx context.Context, arg WorkspaceProjectStatusStatsParams) ([]WorkspaceProjectStatusStatsRow, error) {
+	rows, err := q.db.Query(ctx, workspaceProjectStatusStats, arg.WorkspaceID, arg.IsSuperAdmin, arg.CallerUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -738,17 +856,36 @@ const workspaceTaskPriorityStats = `-- name: WorkspaceTaskPriorityStats :many
 SELECT t.priority, COUNT(*) AS count
 FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
-WHERE p.workspace_id = $1 AND p.archive = false AND t.deleted_at IS NULL
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE p.workspace_id = $1::uuid
+  AND p.archive = false AND w.archive = false AND o.archive = false AND t.is_archived = false
+  AND (
+      $2::boolean = true
+      OR o.owner_id = $3::uuid
+      OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $3::uuid)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $3::uuid)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $3::uuid)
+      ))
+  )
 GROUP BY t.priority
 `
+
+type WorkspaceTaskPriorityStatsParams struct {
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	IsSuperAdmin bool      `json:"is_super_admin"`
+	CallerUserID uuid.UUID `json:"caller_user_id"`
+}
 
 type WorkspaceTaskPriorityStatsRow struct {
 	Priority TaskPriority `json:"priority"`
 	Count    int64        `json:"count"`
 }
 
-func (q *Queries) WorkspaceTaskPriorityStats(ctx context.Context, workspaceID uuid.UUID) ([]WorkspaceTaskPriorityStatsRow, error) {
-	rows, err := q.db.Query(ctx, workspaceTaskPriorityStats, workspaceID)
+func (q *Queries) WorkspaceTaskPriorityStats(ctx context.Context, arg WorkspaceTaskPriorityStatsParams) ([]WorkspaceTaskPriorityStatsRow, error) {
+	rows, err := q.db.Query(ctx, workspaceTaskPriorityStats, arg.WorkspaceID, arg.IsSuperAdmin, arg.CallerUserID)
 	if err != nil {
 		return nil, err
 	}

@@ -27,13 +27,13 @@ type Repository interface {
 	CheckSlugExists(ctx context.Context, orgID uuid.UUID, slug string, excludeID *uuid.UUID) (bool, error)
 	ListMembersDetails(ctx context.Context, workspaceID uuid.UUID) ([]sqlc.ListWorkspaceMembersDetailsRow, error)
 	CreateMember(ctx context.Context, params sqlc.CreateWorkspaceMemberDirectParams) (*sqlc.WorkspaceMember, error)
-	CountProjects(ctx context.Context, workspaceID uuid.UUID) (int64, error)
-	CountProjectsByStatus(ctx context.Context, workspaceID uuid.UUID, status sqlc.ProjectStatus) (int64, error)
-	CountTasks(ctx context.Context, workspaceID uuid.UUID) (int64, error)
-	CountCompletedTasks(ctx context.Context, workspaceID uuid.UUID) (int64, error)
-	CountOverdueTasks(ctx context.Context, workspaceID uuid.UUID) (int64, error)
-	ProjectStatusStats(ctx context.Context, workspaceID uuid.UUID) ([]sqlc.WorkspaceProjectStatusStatsRow, error)
-	TaskPriorityStats(ctx context.Context, workspaceID uuid.UUID) ([]sqlc.WorkspaceTaskPriorityStatsRow, error)
+	CountProjects(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) (int64, error)
+	CountProjectsByStatus(ctx context.Context, workspaceID uuid.UUID, status sqlc.ProjectStatus, callerUserID uuid.UUID, isSuperAdmin bool) (int64, error)
+	CountTasks(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) (int64, error)
+	CountCompletedTasks(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) (int64, error)
+	CountOverdueTasks(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) (int64, error)
+	ProjectStatusStats(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) ([]sqlc.WorkspaceProjectStatusStatsRow, error)
+	TaskPriorityStats(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) ([]sqlc.WorkspaceTaskPriorityStatsRow, error)
 	WithTx(ctx context.Context, fn func(repo Repository) error) error
 }
 
@@ -164,35 +164,61 @@ func (r *pgRepository) CreateMember(ctx context.Context, params sqlc.CreateWorks
 	return &m, nil
 }
 
-func (r *pgRepository) CountProjects(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
-	return r.queries.CountWorkspaceProjects(ctx, workspaceID)
-}
-
-func (r *pgRepository) CountProjectsByStatus(ctx context.Context, workspaceID uuid.UUID, status sqlc.ProjectStatus) (int64, error) {
-	return r.queries.CountWorkspaceProjectsByStatus(ctx, sqlc.CountWorkspaceProjectsByStatusParams{
-		WorkspaceID: workspaceID,
-		Status:      status,
+func (r *pgRepository) CountProjects(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) (int64, error) {
+	return r.queries.CountWorkspaceProjects(ctx, sqlc.CountWorkspaceProjectsParams{
+		WorkspaceID:  workspaceID,
+		IsSuperAdmin: isSuperAdmin,
+		CallerUserID: callerUserID,
 	})
 }
 
-func (r *pgRepository) CountTasks(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
-	return r.queries.CountWorkspaceTasks(ctx, workspaceID)
+func (r *pgRepository) CountProjectsByStatus(ctx context.Context, workspaceID uuid.UUID, status sqlc.ProjectStatus, callerUserID uuid.UUID, isSuperAdmin bool) (int64, error) {
+	return r.queries.CountWorkspaceProjectsByStatus(ctx, sqlc.CountWorkspaceProjectsByStatusParams{
+		WorkspaceID:  workspaceID,
+		Status:       status,
+		IsSuperAdmin: isSuperAdmin,
+		CallerUserID: callerUserID,
+	})
 }
 
-func (r *pgRepository) CountCompletedTasks(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
-	return r.queries.CountWorkspaceCompletedTasks(ctx, workspaceID)
+func (r *pgRepository) CountTasks(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) (int64, error) {
+	return r.queries.CountWorkspaceTasks(ctx, sqlc.CountWorkspaceTasksParams{
+		WorkspaceID:  workspaceID,
+		IsSuperAdmin: isSuperAdmin,
+		CallerUserID: callerUserID,
+	})
 }
 
-func (r *pgRepository) CountOverdueTasks(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
-	return r.queries.CountWorkspaceOverdueTasks(ctx, workspaceID)
+func (r *pgRepository) CountCompletedTasks(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) (int64, error) {
+	return r.queries.CountWorkspaceCompletedTasks(ctx, sqlc.CountWorkspaceCompletedTasksParams{
+		WorkspaceID:  workspaceID,
+		IsSuperAdmin: isSuperAdmin,
+		CallerUserID: callerUserID,
+	})
 }
 
-func (r *pgRepository) ProjectStatusStats(ctx context.Context, workspaceID uuid.UUID) ([]sqlc.WorkspaceProjectStatusStatsRow, error) {
-	return r.queries.WorkspaceProjectStatusStats(ctx, workspaceID)
+func (r *pgRepository) CountOverdueTasks(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) (int64, error) {
+	return r.queries.CountWorkspaceOverdueTasks(ctx, sqlc.CountWorkspaceOverdueTasksParams{
+		WorkspaceID:  workspaceID,
+		IsSuperAdmin: isSuperAdmin,
+		CallerUserID: callerUserID,
+	})
 }
 
-func (r *pgRepository) TaskPriorityStats(ctx context.Context, workspaceID uuid.UUID) ([]sqlc.WorkspaceTaskPriorityStatsRow, error) {
-	return r.queries.WorkspaceTaskPriorityStats(ctx, workspaceID)
+func (r *pgRepository) ProjectStatusStats(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) ([]sqlc.WorkspaceProjectStatusStatsRow, error) {
+	return r.queries.WorkspaceProjectStatusStats(ctx, sqlc.WorkspaceProjectStatusStatsParams{
+		WorkspaceID:  workspaceID,
+		IsSuperAdmin: isSuperAdmin,
+		CallerUserID: callerUserID,
+	})
+}
+
+func (r *pgRepository) TaskPriorityStats(ctx context.Context, workspaceID, callerUserID uuid.UUID, isSuperAdmin bool) ([]sqlc.WorkspaceTaskPriorityStatsRow, error) {
+	return r.queries.WorkspaceTaskPriorityStats(ctx, sqlc.WorkspaceTaskPriorityStatsParams{
+		WorkspaceID:  workspaceID,
+		IsSuperAdmin: isSuperAdmin,
+		CallerUserID: callerUserID,
+	})
 }
 
 func (r *pgRepository) WithTx(ctx context.Context, fn func(repo Repository) error) error {
