@@ -168,6 +168,10 @@ func (m *mockRepo) Delete(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
+func (m *mockRepo) LockProjectForUpdate(_ context.Context, _ uuid.UUID) error {
+	return nil
+}
+
 func (m *mockRepo) CountOwners(_ context.Context, projectID uuid.UUID) (int64, error) {
 	var count int64
 	for _, pm := range m.members {

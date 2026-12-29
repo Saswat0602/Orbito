@@ -19,6 +19,7 @@ type Repository interface {
 	Create(ctx context.Context, params sqlc.CreateProjectMemberRecordParams) (*sqlc.ProjectMember, error)
 	UpdateRole(ctx context.Context, id uuid.UUID, role sqlc.Role, updatedByID uuid.UUID) (*sqlc.ProjectMember, error)
 	Delete(ctx context.Context, id uuid.UUID) error
+	LockProjectForUpdate(ctx context.Context, projectID uuid.UUID) error
 	CountOwners(ctx context.Context, projectID uuid.UUID) (int64, error)
 	ListByWorkspace(ctx context.Context, workspaceID uuid.UUID) ([]sqlc.ListProjectMembersByWorkspaceRow, error)
 	ListUserProjects(ctx context.Context, userID uuid.UUID) ([]sqlc.ListUserProjectsRow, error)
@@ -104,6 +105,11 @@ func (r *pgRepository) UpdateRole(ctx context.Context, id uuid.UUID, role sqlc.R
 
 func (r *pgRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	return r.queries.DeleteProjectMemberByID(ctx, id)
+}
+
+func (r *pgRepository) LockProjectForUpdate(ctx context.Context, projectID uuid.UUID) error {
+	_, err := r.queries.LockProjectRowForUpdate(ctx, projectID)
+	return err
 }
 
 func (r *pgRepository) CountOwners(ctx context.Context, projectID uuid.UUID) (int64, error) {

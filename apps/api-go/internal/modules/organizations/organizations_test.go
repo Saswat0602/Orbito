@@ -64,6 +64,24 @@ func (m *MockRepo) Archive(ctx context.Context, id, userID uuid.UUID) error {
 	return args.Error(0)
 }
 
+func (m *MockRepo) GetArchiveState(ctx context.Context, id uuid.UUID) (*sqlc.GetOrganizationArchiveStateRow, error) {
+	args := m.Called(ctx, id)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*sqlc.GetOrganizationArchiveStateRow), args.Error(1)
+}
+
+func (m *MockRepo) ArchiveChildWorkspaces(ctx context.Context, orgID, userID uuid.UUID) error {
+	args := m.Called(ctx, orgID, userID)
+	return args.Error(0)
+}
+
+func (m *MockRepo) ArchiveChildProjects(ctx context.Context, orgID, userID uuid.UUID) error {
+	args := m.Called(ctx, orgID, userID)
+	return args.Error(0)
+}
+
 func (m *MockRepo) Delete(ctx context.Context, id uuid.UUID) error {
 	args := m.Called(ctx, id)
 	return args.Error(0)
@@ -184,6 +202,18 @@ func TestOrganizationsService_Create(t *testing.T) {
 		assert.Equal(t, "Acme Corp", res.Name)
 		assert.Equal(t, "acme-corp", res.Slug)
 		assert.Equal(t, userID, res.OwnerID)
+	})
+
+	t.Run("Rejects non-super-admin ownerId spoofing on Create", func(t *testing.T) {
+		victimID := uuid.New()
+		spoofReq := organizations.CreateOrganizationRequest{
+			Name:    "Spoof Corp",
+			OwnerID: &victimID,
+		}
+		res, err := svc.Create(context.Background(), spoofReq, userID)
+		assert.Nil(t, res)
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "Only super admins")
 	})
 
 	t.Run("Appends suffix when slug already exists", func(t *testing.T) {

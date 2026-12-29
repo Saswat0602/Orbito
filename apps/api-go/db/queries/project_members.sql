@@ -56,6 +56,9 @@ RETURNING *;
 DELETE FROM project_members
 WHERE id = $1;
 
+-- name: LockProjectRowForUpdate :one
+SELECT id FROM projects WHERE id = $1 FOR UPDATE;
+
 -- name: CountProjectOwnersInProject :one
 SELECT count(*)
 FROM project_members

@@ -48,6 +48,24 @@ SET archive = true,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $1;
 
+-- name: GetOrganizationArchiveState :one
+SELECT id, archive FROM "organizations" WHERE id = $1;
+
+-- name: ArchiveOrganizationWorkspaces :exec
+UPDATE "workspaces"
+SET archive = true,
+    updated_by_id = $2,
+    updated_at = CURRENT_TIMESTAMP
+WHERE organization_id = $1 AND archive = false;
+
+-- name: ArchiveOrganizationProjects :exec
+UPDATE "projects" p
+SET archive = true,
+    updated_by_id = $2,
+    updated_at = CURRENT_TIMESTAMP
+FROM "workspaces" w
+WHERE p.workspace_id = w.id AND w.organization_id = $1 AND p.archive = false;
+
 -- name: DeleteOrganization :exec
 DELETE FROM "organizations"
 WHERE id = $1;

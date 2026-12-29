@@ -30,6 +30,43 @@ func (q *Queries) ArchiveOrganization(ctx context.Context, arg ArchiveOrganizati
 	return err
 }
 
+const archiveOrganizationProjects = `-- name: ArchiveOrganizationProjects :exec
+UPDATE "projects" p
+SET archive = true,
+    updated_by_id = $2,
+    updated_at = CURRENT_TIMESTAMP
+FROM "workspaces" w
+WHERE p.workspace_id = w.id AND w.organization_id = $1 AND p.archive = false
+`
+
+type ArchiveOrganizationProjectsParams struct {
+	OrganizationID uuid.UUID   `json:"organization_id"`
+	UpdatedByID    pgtype.UUID `json:"updated_by_id"`
+}
+
+func (q *Queries) ArchiveOrganizationProjects(ctx context.Context, arg ArchiveOrganizationProjectsParams) error {
+	_, err := q.db.Exec(ctx, archiveOrganizationProjects, arg.OrganizationID, arg.UpdatedByID)
+	return err
+}
+
+const archiveOrganizationWorkspaces = `-- name: ArchiveOrganizationWorkspaces :exec
+UPDATE "workspaces"
+SET archive = true,
+    updated_by_id = $2,
+    updated_at = CURRENT_TIMESTAMP
+WHERE organization_id = $1 AND archive = false
+`
+
+type ArchiveOrganizationWorkspacesParams struct {
+	OrganizationID uuid.UUID   `json:"organization_id"`
+	UpdatedByID    pgtype.UUID `json:"updated_by_id"`
+}
+
+func (q *Queries) ArchiveOrganizationWorkspaces(ctx context.Context, arg ArchiveOrganizationWorkspacesParams) error {
+	_, err := q.db.Exec(ctx, archiveOrganizationWorkspaces, arg.OrganizationID, arg.UpdatedByID)
+	return err
+}
+
 const checkOrganizationSlugExists = `-- name: CheckOrganizationSlugExists :one
 SELECT EXISTS(
     SELECT 1 FROM "organizations"
@@ -469,6 +506,22 @@ WHERE id = $1
 func (q *Queries) DeleteOrganization(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, deleteOrganization, id)
 	return err
+}
+
+const getOrganizationArchiveState = `-- name: GetOrganizationArchiveState :one
+SELECT id, archive FROM "organizations" WHERE id = $1
+`
+
+type GetOrganizationArchiveStateRow struct {
+	ID      uuid.UUID `json:"id"`
+	Archive bool      `json:"archive"`
+}
+
+func (q *Queries) GetOrganizationArchiveState(ctx context.Context, id uuid.UUID) (GetOrganizationArchiveStateRow, error) {
+	row := q.db.QueryRow(ctx, getOrganizationArchiveState, id)
+	var i GetOrganizationArchiveStateRow
+	err := row.Scan(&i.ID, &i.Archive)
+	return i, err
 }
 
 const getOrganizationBySlug = `-- name: GetOrganizationBySlug :one

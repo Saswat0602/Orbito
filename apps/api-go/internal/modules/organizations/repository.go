@@ -21,6 +21,9 @@ type Repository interface {
 	ListForUser(ctx context.Context, userID uuid.UUID) ([]sqlc.ListOrganizationsForUserRow, error)
 	Update(ctx context.Context, params sqlc.UpdateOrganizationParams) (*sqlc.Organization, error)
 	Archive(ctx context.Context, id, userID uuid.UUID) error
+	GetArchiveState(ctx context.Context, id uuid.UUID) (*sqlc.GetOrganizationArchiveStateRow, error)
+	ArchiveChildWorkspaces(ctx context.Context, orgID, userID uuid.UUID) error
+	ArchiveChildProjects(ctx context.Context, orgID, userID uuid.UUID) error
 	Delete(ctx context.Context, id uuid.UUID) error
 	TransferOwner(ctx context.Context, id, newOwnerID, updatedByID uuid.UUID) error
 	CreateMember(ctx context.Context, params sqlc.CreateOrganizationMemberParams) (*sqlc.OrganizationMember, error)
@@ -95,6 +98,31 @@ func (r *pgRepository) Archive(ctx context.Context, id, userID uuid.UUID) error 
 	return r.queries.ArchiveOrganization(ctx, sqlc.ArchiveOrganizationParams{
 		ID:          id,
 		UpdatedByID: pgtype.UUID{Bytes: userID, Valid: true},
+	})
+}
+
+func (r *pgRepository) GetArchiveState(ctx context.Context, id uuid.UUID) (*sqlc.GetOrganizationArchiveStateRow, error) {
+	row, err := r.queries.GetOrganizationArchiveState(ctx, id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (r *pgRepository) ArchiveChildWorkspaces(ctx context.Context, orgID, userID uuid.UUID) error {
+	return r.queries.ArchiveOrganizationWorkspaces(ctx, sqlc.ArchiveOrganizationWorkspacesParams{
+		OrganizationID: orgID,
+		UpdatedByID:    pgtype.UUID{Bytes: userID, Valid: true},
+	})
+}
+
+func (r *pgRepository) ArchiveChildProjects(ctx context.Context, orgID, userID uuid.UUID) error {
+	return r.queries.ArchiveOrganizationProjects(ctx, sqlc.ArchiveOrganizationProjectsParams{
+		OrganizationID: orgID,
+		UpdatedByID:    pgtype.UUID{Bytes: userID, Valid: true},
 	})
 }
 

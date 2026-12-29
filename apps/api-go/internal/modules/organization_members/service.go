@@ -385,7 +385,15 @@ func (s *service) Remove(ctx context.Context, id, currentUserID uuid.UUID) error
 	}
 
 	return s.repo.WithTx(ctx, func(txRepo Repository) error {
-		_ = txRepo.ClearDefaultOrg(ctx, member.UserID, member.OrganizationID)
+		if dErr := txRepo.DeleteUserProjectMembersInOrg(ctx, member.OrganizationID, member.UserID); dErr != nil {
+			return dErr
+		}
+		if dErr := txRepo.DeleteUserWorkspaceMembersInOrg(ctx, member.OrganizationID, member.UserID); dErr != nil {
+			return dErr
+		}
+		if cErr := txRepo.ClearDefaultOrg(ctx, member.UserID, member.OrganizationID); cErr != nil {
+			return cErr
+		}
 		return txRepo.Delete(ctx, id)
 	})
 }

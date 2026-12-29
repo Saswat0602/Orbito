@@ -38,6 +38,12 @@ LEFT JOIN projects p ON i.project_id = p.id
 LEFT JOIN workspaces pw ON p.workspace_id = pw.id
 WHERE i.token = $1;
 
+-- name: LockInvitationByTokenForUpdate :one
+SELECT id, status, expires_at, invitee_email
+FROM invitations
+WHERE token = $1
+FOR UPDATE;
+
 -- name: FindPendingInvitation :one
 SELECT * FROM invitations
 WHERE invitee_email = $1

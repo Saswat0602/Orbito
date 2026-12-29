@@ -483,6 +483,20 @@ func (s *service) AcceptInvitation(ctx context.Context, token string, userID uui
 	}
 
 	txErr := s.repo.WithTx(ctx, func(txRepo Repository) error {
+		locked, lErr := txRepo.LockByTokenForUpdate(ctx, token)
+		if lErr != nil {
+			return lErr
+		}
+		if locked == nil {
+			return apperror.NotFound("Invitation not found")
+		}
+		if locked.Status != sqlc.InvitationStatusPENDING {
+			return apperror.Conflict("Invitation has already been processed")
+		}
+		if locked.ExpiresAt.Valid && locked.ExpiresAt.Time.Before(time.Now()) {
+			_ = txRepo.UpdateStatus(ctx, locked.ID, sqlc.InvitationStatusEXPIRED)
+			return apperror.BadRequest("Invitation has expired")
+		}
 		if inv.OrganizationID.Valid {
 			orgID := uuid.UUID(inv.OrganizationID.Bytes)
 			exists, _ := txRepo.CheckOrgMemberExists(ctx, userID, orgID)

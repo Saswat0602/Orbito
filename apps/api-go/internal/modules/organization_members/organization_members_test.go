@@ -73,6 +73,14 @@ func (m *MockRepo) Delete(ctx context.Context, id uuid.UUID) error {
 	return args.Error(0)
 }
 
+func (m *MockRepo) DeleteUserWorkspaceMembersInOrg(_ context.Context, _, _ uuid.UUID) error {
+	return nil
+}
+
+func (m *MockRepo) DeleteUserProjectMembersInOrg(_ context.Context, _, _ uuid.UUID) error {
+	return nil
+}
+
 func (m *MockRepo) SetDefaultOrg(ctx context.Context, userID, orgID uuid.UUID) error {
 	args := m.Called(ctx, userID, orgID)
 	return args.Error(0)

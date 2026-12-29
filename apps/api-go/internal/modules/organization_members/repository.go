@@ -21,6 +21,8 @@ type Repository interface {
 	Create(ctx context.Context, params sqlc.CreateOrganizationMemberParams) (*sqlc.OrganizationMember, error)
 	UpdateRole(ctx context.Context, id uuid.UUID, role sqlc.Role, updatedByID uuid.UUID) (*sqlc.OrganizationMember, error)
 	Delete(ctx context.Context, id uuid.UUID) error
+	DeleteUserWorkspaceMembersInOrg(ctx context.Context, orgID, userID uuid.UUID) error
+	DeleteUserProjectMembersInOrg(ctx context.Context, orgID, userID uuid.UUID) error
 	SetDefaultOrg(ctx context.Context, userID, orgID uuid.UUID) error
 	ClearDefaultOrg(ctx context.Context, userID, orgID uuid.UUID) error
 	GetUserGlobalRole(ctx context.Context, userID uuid.UUID) (sqlc.Role, error)
@@ -112,6 +114,20 @@ func (r *pgRepository) UpdateRole(ctx context.Context, id uuid.UUID, role sqlc.R
 
 func (r *pgRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	return r.queries.DeleteOrganizationMemberByID(ctx, id)
+}
+
+func (r *pgRepository) DeleteUserWorkspaceMembersInOrg(ctx context.Context, orgID, userID uuid.UUID) error {
+	return r.queries.DeleteUserWorkspaceMembersInOrg(ctx, sqlc.DeleteUserWorkspaceMembersInOrgParams{
+		OrganizationID: orgID,
+		UserID:         userID,
+	})
+}
+
+func (r *pgRepository) DeleteUserProjectMembersInOrg(ctx context.Context, orgID, userID uuid.UUID) error {
+	return r.queries.DeleteUserProjectMembersInOrg(ctx, sqlc.DeleteUserProjectMembersInOrgParams{
+		OrganizationID: orgID,
+		UserID:         userID,
+	})
 }
 
 func (r *pgRepository) SetDefaultOrg(ctx context.Context, userID, orgID uuid.UUID) error {

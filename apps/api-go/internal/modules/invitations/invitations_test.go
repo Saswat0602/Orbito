@@ -160,6 +160,19 @@ func (m *mockRepo) GetByToken(_ context.Context, token string) (*sqlc.GetInvitat
 	}, nil
 }
 
+func (m *mockRepo) LockByTokenForUpdate(_ context.Context, token string) (*sqlc.LockInvitationByTokenForUpdateRow, error) {
+	inv, ok := m.invitationsByTok[token]
+	if !ok {
+		return nil, nil
+	}
+	return &sqlc.LockInvitationByTokenForUpdateRow{
+		ID:           inv.ID,
+		Status:       inv.Status,
+		ExpiresAt:    inv.ExpiresAt,
+		InviteeEmail: inv.InviteeEmail,
+	}, nil
+}
+
 func (m *mockRepo) FindPending(_ context.Context, params sqlc.FindPendingInvitationParams) (*sqlc.Invitation, error) {
 	for _, inv := range m.invitations {
 		if inv.InviteeEmail == params.InviteeEmail && inv.Status == sqlc.InvitationStatusPENDING {

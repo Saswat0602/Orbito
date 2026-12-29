@@ -23,6 +23,8 @@ type Repository interface {
 	GetUserGlobalRole(ctx context.Context, userID uuid.UUID) (sqlc.Role, error)
 	GetWorkspaceTenantMeta(ctx context.Context, wsID uuid.UUID) (*sqlc.GetWorkspaceTenantMetaRow, error)
 	CheckUserInWorkspaceOrg(ctx context.Context, userID, orgID uuid.UUID) (bool, error)
+	LockWorkspaceForUpdate(ctx context.Context, wsID uuid.UUID) error
+	DeleteUserProjectMembersInWorkspace(ctx context.Context, wsID, userID uuid.UUID) error
 	CountWorkspaceOwners(ctx context.Context, wsID uuid.UUID) (int64, error)
 	WithTx(ctx context.Context, fn func(repo Repository) error) error
 }
@@ -107,6 +109,18 @@ func (r *pgRepository) UpdateRole(ctx context.Context, id uuid.UUID, role sqlc.R
 		return nil, err
 	}
 	return &m, nil
+}
+
+func (r *pgRepository) LockWorkspaceForUpdate(ctx context.Context, wsID uuid.UUID) error {
+	_, err := r.queries.LockWorkspaceRowForUpdate(ctx, wsID)
+	return err
+}
+
+func (r *pgRepository) DeleteUserProjectMembersInWorkspace(ctx context.Context, wsID, userID uuid.UUID) error {
+	return r.queries.DeleteUserProjectMembersInWorkspace(ctx, sqlc.DeleteUserProjectMembersInWorkspaceParams{
+		WorkspaceID: wsID,
+		UserID:      userID,
+	})
 }
 
 func (r *pgRepository) Delete(ctx context.Context, id uuid.UUID) error {

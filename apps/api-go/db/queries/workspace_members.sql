@@ -58,6 +58,16 @@ WHERE w.id = $1;
 SELECT EXISTS(SELECT 1 FROM "organization_members" WHERE user_id = $1 AND organization_id = $2)
     OR EXISTS(SELECT 1 FROM "organizations" WHERE id = $2 AND owner_id = $1);
 
+-- name: LockWorkspaceRowForUpdate :one
+SELECT id FROM "workspaces" WHERE id = $1 FOR UPDATE;
+
+-- name: DeleteUserProjectMembersInWorkspace :exec
+DELETE FROM "project_members" pm
+USING "projects" p
+WHERE pm.project_id = p.id
+  AND p.workspace_id = $1
+  AND pm.user_id = $2;
+
 -- name: CountWorkspaceOwners :one
 SELECT COUNT(*) FROM "workspace_members"
 WHERE workspace_id = $1 AND role = 'OWNER';

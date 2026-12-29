@@ -85,6 +85,14 @@ func (m *MockRepo) CheckUserInWorkspaceOrg(ctx context.Context, userID, orgID uu
 	return args.Bool(0), args.Error(1)
 }
 
+func (m *MockRepo) LockWorkspaceForUpdate(_ context.Context, _ uuid.UUID) error {
+	return nil
+}
+
+func (m *MockRepo) DeleteUserProjectMembersInWorkspace(_ context.Context, _, _ uuid.UUID) error {
+	return nil
+}
+
 func (m *MockRepo) CountWorkspaceOwners(ctx context.Context, wsID uuid.UUID) (int64, error) {
 	args := m.Called(ctx, wsID)
 	return args.Get(0).(int64), args.Error(1)
@@ -217,7 +225,7 @@ func TestWorkspaceMembers_Remove(t *testing.T) {
 			UserID:      targetUserID,
 			WorkspaceID: wsID,
 			Role:        sqlc.RoleMEMBER,
-		}, nil).Once()
+		}, nil).Twice()
 
 		mockRepo.On("GetUserGlobalRole", mock.Anything, requesterID).Return(sqlc.RoleMEMBER, nil).Once()
 		mockRepo.On("GetWorkspaceTenantMeta", mock.Anything, wsID).Return(&sqlc.GetWorkspaceTenantMetaRow{
@@ -280,7 +288,7 @@ func TestWorkspaceMembers_HTTP(t *testing.T) {
 			UserID:      userID,
 			WorkspaceID: wsID,
 			Role:        sqlc.RoleMEMBER,
-		}, nil).Once()
+		}, nil).Twice()
 		mockRepo.On("Delete", mock.Anything, memberID).Return(nil).Once()
 
 		req := httptest.NewRequest(http.MethodDelete, "/"+memberID.String(), nil)

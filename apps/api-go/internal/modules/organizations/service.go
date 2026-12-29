@@ -59,7 +59,10 @@ func NewService(repo Repository) Service {
 
 func (s *service) Create(ctx context.Context, req CreateOrganizationRequest, currentUserID uuid.UUID) (*OrganizationResponse, error) {
 	ownerID := currentUserID
-	if req.OwnerID != nil && *req.OwnerID != uuid.Nil {
+	if req.OwnerID != nil && *req.OwnerID != uuid.Nil && *req.OwnerID != currentUserID {
+		if ctxhelper.GetUserRole(ctx) != string(sqlc.RoleSUPERADMIN) {
+			return nil, apperror.Forbidden("Only super admins can assign another user as organization owner")
+		}
 		ownerID = *req.OwnerID
 	}
 
@@ -291,18 +294,26 @@ func (s *service) Update(ctx context.Context, id uuid.UUID, req UpdateOrganizati
 }
 
 func (s *service) Archive(ctx context.Context, id, currentUserID uuid.UUID) error {
-	existing, err := s.repo.GetDetailsByID(ctx, id)
+	state, err := s.repo.GetArchiveState(ctx, id)
 	if err != nil {
 		return err
 	}
-	if existing == nil {
+	if state == nil {
 		return apperror.NotFound("Organization not found")
 	}
-	if existing.Archive {
+	if state.Archive {
 		return apperror.Conflict("Organization is already archived")
 	}
 
-	return s.repo.Archive(ctx, id, currentUserID)
+	return s.repo.WithTx(ctx, func(txRepo Repository) error {
+		if err := txRepo.ArchiveChildProjects(ctx, id, currentUserID); err != nil {
+			return err
+		}
+		if err := txRepo.ArchiveChildWorkspaces(ctx, id, currentUserID); err != nil {
+			return err
+		}
+		return txRepo.Archive(ctx, id, currentUserID)
+	})
 }
 
 func (s *service) Delete(ctx context.Context, id, _ uuid.UUID) error {
@@ -352,19 +363,9 @@ func (s *service) TransferOwnership(ctx context.Context, id, newOwnerID, current
 		}
 
 		if membership == nil {
-			_, cErr := txRepo.CreateMember(ctx, sqlc.CreateOrganizationMemberParams{
-				ID:             uuid.New(),
-				Role:           sqlc.RoleOWNER,
-				UserID:         newOwnerID,
-				OrganizationID: id,
-				CreatedByID:    pgtype.UUID{Bytes: currentUserID, Valid: true},
-				UpdatedByID:    pgtype.UUID{Bytes: currentUserID, Valid: true},
-				IsDefault:      false,
-			})
-			if cErr != nil {
-				return cErr
-			}
-		} else if membership.Role != sqlc.RoleOWNER {
+			return apperror.BadRequest("New owner must already be a member of this organization")
+		}
+		if membership.Role != sqlc.RoleOWNER {
 			uErr := txRepo.UpdateMemberRole(ctx, id, newOwnerID, sqlc.RoleOWNER, currentUserID)
 			if uErr != nil {
 				return uErr
@@ -373,8 +374,13 @@ func (s *service) TransferOwnership(ctx context.Context, id, newOwnerID, current
 
 		// Demote previous owner to MANAGER
 		prevOwnerMember, pErr := txRepo.GetMember(ctx, org.OwnerID, id)
-		if pErr == nil && prevOwnerMember != nil && prevOwnerMember.Role == sqlc.RoleOWNER {
-			_ = txRepo.UpdateMemberRole(ctx, id, org.OwnerID, sqlc.RoleMANAGER, currentUserID)
+		if pErr != nil {
+			return pErr
+		}
+		if prevOwnerMember != nil && prevOwnerMember.Role == sqlc.RoleOWNER {
+			if uErr := txRepo.UpdateMemberRole(ctx, id, org.OwnerID, sqlc.RoleMANAGER, currentUserID); uErr != nil {
+				return uErr
+			}
 		}
 
 		return txRepo.TransferOwner(ctx, id, newOwnerID, currentUserID)

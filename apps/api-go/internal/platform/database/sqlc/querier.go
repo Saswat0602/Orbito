@@ -42,6 +42,8 @@ type Querier interface {
 	AdminUpdateUserStatus(ctx context.Context, arg AdminUpdateUserStatusParams) (AdminUpdateUserStatusRow, error)
 	AdvanceRecurringTaskScheduleForCron(ctx context.Context, arg AdvanceRecurringTaskScheduleForCronParams) error
 	ArchiveOrganization(ctx context.Context, arg ArchiveOrganizationParams) error
+	ArchiveOrganizationProjects(ctx context.Context, arg ArchiveOrganizationProjectsParams) error
+	ArchiveOrganizationWorkspaces(ctx context.Context, arg ArchiveOrganizationWorkspacesParams) error
 	ArchiveProject(ctx context.Context, arg ArchiveProjectParams) error
 	ArchiveSprintByID(ctx context.Context, id uuid.UUID) (int64, error)
 	ArchiveWorkspace(ctx context.Context, arg ArchiveWorkspaceParams) error
@@ -200,8 +202,11 @@ type Querier interface {
 	DeleteTaskWatcherByPair(ctx context.Context, arg DeleteTaskWatcherByPairParams) (int64, error)
 	DeleteTimeEntryByID(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteTransitionsByStatusID(ctx context.Context, fromStatusID uuid.UUID) error
+	DeleteUserProjectMembersInOrg(ctx context.Context, arg DeleteUserProjectMembersInOrgParams) error
+	DeleteUserProjectMembersInWorkspace(ctx context.Context, arg DeleteUserProjectMembersInWorkspaceParams) error
 	DeleteUserSetting(ctx context.Context, arg DeleteUserSettingParams) error
 	DeleteUserSoft(ctx context.Context, arg DeleteUserSoftParams) error
+	DeleteUserWorkspaceMembersInOrg(ctx context.Context, arg DeleteUserWorkspaceMembersInOrgParams) error
 	DeleteWorkflow(ctx context.Context, id uuid.UUID) error
 	DeleteWorkspace(ctx context.Context, id uuid.UUID) error
 	DeleteWorkspaceMemberByID(ctx context.Context, id uuid.UUID) error
@@ -267,6 +272,7 @@ type Querier interface {
 	GetNotificationEntityTaskComment(ctx context.Context, id uuid.UUID) (GetNotificationEntityTaskCommentRow, error)
 	GetNotificationEntityWorkspace(ctx context.Context, id uuid.UUID) (GetNotificationEntityWorkspaceRow, error)
 	GetOrgAuthForStatusQuery(ctx context.Context, arg GetOrgAuthForStatusQueryParams) (GetOrgAuthForStatusQueryRow, error)
+	GetOrganizationArchiveState(ctx context.Context, id uuid.UUID) (GetOrganizationArchiveStateRow, error)
 	GetOrganizationByID(ctx context.Context, id uuid.UUID) (GetOrganizationByIDRow, error)
 	GetOrganizationBySlug(ctx context.Context, slug string) (GetOrganizationBySlugRow, error)
 	GetOrganizationBySlugForWorkflow(ctx context.Context, arg GetOrganizationBySlugForWorkflowParams) (GetOrganizationBySlugForWorkflowRow, error)
@@ -460,6 +466,7 @@ type Querier interface {
 	ListScopedProjectsForSummary(ctx context.Context, arg ListScopedProjectsForSummaryParams) ([]ListScopedProjectsForSummaryRow, error)
 	ListScopedSprintsForSummary(ctx context.Context, projectIds []uuid.UUID) ([]ListScopedSprintsForSummaryRow, error)
 	ListScopedTasksForSummary(ctx context.Context, projectIds []uuid.UUID) ([]ListScopedTasksForSummaryRow, error)
+	ListSprintBurndownTasks(ctx context.Context, arg ListSprintBurndownTasksParams) ([]ListSprintBurndownTasksRow, error)
 	ListSprintTaskAssignees(ctx context.Context, dollar_1 []uuid.UUID) ([]ListSprintTaskAssigneesRow, error)
 	ListSprintTaskReporters(ctx context.Context, dollar_1 []uuid.UUID) ([]ListSprintTaskReportersRow, error)
 	ListSprintTasksBySprintID(ctx context.Context, sprintID pgtype.UUID) ([]ListSprintTasksBySprintIDRow, error)
@@ -514,11 +521,14 @@ type Querier interface {
 	ListWorkspaceTree(ctx context.Context, organizationID uuid.UUID) ([]ListWorkspaceTreeRow, error)
 	ListWorkspaceValidLabelIDs(ctx context.Context, arg ListWorkspaceValidLabelIDsParams) ([]uuid.UUID, error)
 	ListWorkspacesForUser(ctx context.Context, arg ListWorkspacesForUserParams) ([]ListWorkspacesForUserRow, error)
+	LockInvitationByTokenForUpdate(ctx context.Context, token string) (LockInvitationByTokenForUpdateRow, error)
 	LockParentTaskForProject(ctx context.Context, arg LockParentTaskForProjectParams) (uuid.UUID, error)
 	LockProjectForTaskWrite(ctx context.Context, id uuid.UUID) (LockProjectForTaskWriteRow, error)
+	LockProjectRowForUpdate(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LockRecurringTaskForCron(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LockSprintForTaskAssignment(ctx context.Context, arg LockSprintForTaskAssignmentParams) (uuid.UUID, error)
 	LockTaskVersionForUpdate(ctx context.Context, arg LockTaskVersionForUpdateParams) (int32, error)
+	LockWorkspaceRowForUpdate(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	MarkAllNotificationsAsRead(ctx context.Context, arg MarkAllNotificationsAsReadParams) (int64, error)
 	MarkCommentSentAsEmail(ctx context.Context, arg MarkCommentSentAsEmailParams) error
 	MarkInboxMessageConverted(ctx context.Context, arg MarkInboxMessageConvertedParams) error
@@ -568,6 +578,7 @@ type Querier interface {
 	SetWorkflowDefault(ctx context.Context, arg SetWorkflowDefaultParams) (Workflow, error)
 	SetWorkspaceAutomationPaused(ctx context.Context, arg SetWorkspaceAutomationPausedParams) (SetWorkspaceAutomationPausedRow, error)
 	SoftDeleteTaskStatusByID(ctx context.Context, arg SoftDeleteTaskStatusByIDParams) error
+	SprintBelongsToProject(ctx context.Context, arg SprintBelongsToProjectParams) (bool, error)
 	StopActiveTimerByID(ctx context.Context, arg StopActiveTimerByIDParams) (uuid.UUID, error)
 	ToggleAutomationRuleStatus(ctx context.Context, id uuid.UUID) (AutomationRule, error)
 	TouchConversationUpdatedAt(ctx context.Context, id uuid.UUID) error

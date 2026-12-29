@@ -692,6 +692,32 @@ func (q *Queries) ListRelatedProjectInvitations(ctx context.Context, arg ListRel
 	return items, nil
 }
 
+const lockInvitationByTokenForUpdate = `-- name: LockInvitationByTokenForUpdate :one
+SELECT id, status, expires_at, invitee_email
+FROM invitations
+WHERE token = $1
+FOR UPDATE
+`
+
+type LockInvitationByTokenForUpdateRow struct {
+	ID           uuid.UUID        `json:"id"`
+	Status       InvitationStatus `json:"status"`
+	ExpiresAt    pgtype.Timestamp `json:"expires_at"`
+	InviteeEmail string           `json:"invitee_email"`
+}
+
+func (q *Queries) LockInvitationByTokenForUpdate(ctx context.Context, token string) (LockInvitationByTokenForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, lockInvitationByTokenForUpdate, token)
+	var i LockInvitationByTokenForUpdateRow
+	err := row.Scan(
+		&i.ID,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.InviteeEmail,
+	)
+	return i, err
+}
+
 const resendInvitation = `-- name: ResendInvitation :one
 UPDATE invitations
 SET token = $2, expires_at = $3, status = 'PENDING', inviter_id = $4, updated_at = CURRENT_TIMESTAMP

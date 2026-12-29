@@ -16,6 +16,7 @@ type Repository interface {
 	Create(ctx context.Context, params sqlc.CreateInvitationParams) (*sqlc.Invitation, error)
 	GetByID(ctx context.Context, id uuid.UUID) (*sqlc.GetInvitationByIDRow, error)
 	GetByToken(ctx context.Context, token string) (*sqlc.GetInvitationByTokenRow, error)
+	LockByTokenForUpdate(ctx context.Context, token string) (*sqlc.LockInvitationByTokenForUpdateRow, error)
 	FindPending(ctx context.Context, params sqlc.FindPendingInvitationParams) (*sqlc.Invitation, error)
 	GetUserInvitations(ctx context.Context, email string) ([]sqlc.GetUserInvitationsRow, error)
 	GetEntityInvitations(ctx context.Context, entityType string, entityID uuid.UUID) ([]sqlc.GetEntityInvitationsRow, error)
@@ -73,6 +74,17 @@ func (r *pgRepository) GetByID(ctx context.Context, id uuid.UUID) (*sqlc.GetInvi
 
 func (r *pgRepository) GetByToken(ctx context.Context, token string) (*sqlc.GetInvitationByTokenRow, error) {
 	row, err := r.queries.GetInvitationByToken(ctx, token)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (r *pgRepository) LockByTokenForUpdate(ctx context.Context, token string) (*sqlc.LockInvitationByTokenForUpdateRow, error) {
+	row, err := r.queries.LockInvitationByTokenForUpdate(ctx, token)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil

@@ -316,17 +316,29 @@ func (s *service) UpdateRole(ctx context.Context, id uuid.UUID, newRole sqlc.Rol
 	if (newRole == sqlc.RoleOWNER || member.Role == sqlc.RoleOWNER) && !isOwnerLevel {
 		return nil, apperror.Forbidden("Only workspace owners can modify OWNER roles")
 	}
-	if member.Role == sqlc.RoleOWNER && newRole != sqlc.RoleOWNER {
-		owners, cErr := s.repo.CountWorkspaceOwners(ctx, member.WorkspaceID)
-		if cErr != nil {
-			return nil, cErr
+	err = s.repo.WithTx(ctx, func(txRepo Repository) error {
+		if lErr := txRepo.LockWorkspaceForUpdate(ctx, member.WorkspaceID); lErr != nil {
+			return lErr
 		}
-		if owners <= 1 {
-			return nil, apperror.BadRequest("Cannot demote the sole workspace owner")
+		lockedMember, gErr := txRepo.GetByID(ctx, id)
+		if gErr != nil {
+			return gErr
 		}
-	}
-
-	_, err = s.repo.UpdateRole(ctx, id, newRole, currentUserID)
+		if lockedMember == nil {
+			return apperror.NotFound("Workspace member not found")
+		}
+		if lockedMember.Role == sqlc.RoleOWNER && newRole != sqlc.RoleOWNER {
+			owners, cErr := txRepo.CountWorkspaceOwners(ctx, lockedMember.WorkspaceID)
+			if cErr != nil {
+				return cErr
+			}
+			if owners <= 1 {
+				return apperror.BadRequest("Cannot demote the sole workspace owner")
+			}
+		}
+		_, uErr := txRepo.UpdateRole(ctx, id, newRole, currentUserID)
+		return uErr
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -353,15 +365,29 @@ func (s *service) Remove(ctx context.Context, id, currentUserID uuid.UUID) error
 			return apperror.Forbidden("Only workspace owners can remove an OWNER")
 		}
 	}
-	if member.Role == sqlc.RoleOWNER {
-		owners, cErr := s.repo.CountWorkspaceOwners(ctx, member.WorkspaceID)
-		if cErr != nil {
-			return cErr
+	return s.repo.WithTx(ctx, func(txRepo Repository) error {
+		if lErr := txRepo.LockWorkspaceForUpdate(ctx, member.WorkspaceID); lErr != nil {
+			return lErr
 		}
-		if owners <= 1 {
-			return apperror.BadRequest("Cannot remove the sole workspace owner")
+		lockedMember, gErr := txRepo.GetByID(ctx, id)
+		if gErr != nil {
+			return gErr
 		}
-	}
-
-	return s.repo.Delete(ctx, id)
+		if lockedMember == nil {
+			return apperror.NotFound("Workspace member not found")
+		}
+		if lockedMember.Role == sqlc.RoleOWNER {
+			owners, cErr := txRepo.CountWorkspaceOwners(ctx, lockedMember.WorkspaceID)
+			if cErr != nil {
+				return cErr
+			}
+			if owners <= 1 {
+				return apperror.BadRequest("Cannot remove the sole workspace owner")
+			}
+		}
+		if dErr := txRepo.DeleteUserProjectMembersInWorkspace(ctx, lockedMember.WorkspaceID, lockedMember.UserID); dErr != nil {
+			return dErr
+		}
+		return txRepo.Delete(ctx, id)
+	})
 }

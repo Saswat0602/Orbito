@@ -59,6 +59,43 @@ func (q *Queries) DeleteOrganizationMemberByID(ctx context.Context, id uuid.UUID
 	return err
 }
 
+const deleteUserProjectMembersInOrg = `-- name: DeleteUserProjectMembersInOrg :exec
+DELETE FROM "project_members" pm
+USING "projects" p, "workspaces" w
+WHERE pm.project_id = p.id
+  AND p.workspace_id = w.id
+  AND w.organization_id = $1
+  AND pm.user_id = $2
+`
+
+type DeleteUserProjectMembersInOrgParams struct {
+	OrganizationID uuid.UUID `json:"organization_id"`
+	UserID         uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) DeleteUserProjectMembersInOrg(ctx context.Context, arg DeleteUserProjectMembersInOrgParams) error {
+	_, err := q.db.Exec(ctx, deleteUserProjectMembersInOrg, arg.OrganizationID, arg.UserID)
+	return err
+}
+
+const deleteUserWorkspaceMembersInOrg = `-- name: DeleteUserWorkspaceMembersInOrg :exec
+DELETE FROM "workspace_members" wm
+USING "workspaces" w
+WHERE wm.workspace_id = w.id
+  AND w.organization_id = $1
+  AND wm.user_id = $2
+`
+
+type DeleteUserWorkspaceMembersInOrgParams struct {
+	OrganizationID uuid.UUID `json:"organization_id"`
+	UserID         uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) DeleteUserWorkspaceMembersInOrg(ctx context.Context, arg DeleteUserWorkspaceMembersInOrgParams) error {
+	_, err := q.db.Exec(ctx, deleteUserWorkspaceMembersInOrg, arg.OrganizationID, arg.UserID)
+	return err
+}
+
 const getOrganizationMemberByID = `-- name: GetOrganizationMemberByID :one
 SELECT om.id, om.role, om.joined_at, om.user_id, om.organization_id, om.created_by_id, om.updated_by_id, om.created_at, om.updated_at, om.is_default,
        u.id AS user_user_id, u.email AS user_email, u.first_name AS user_first_name, u.last_name AS user_last_name, u.avatar AS user_avatar, u.status AS user_status,

@@ -434,6 +434,16 @@ func (q *Queries) ListUserProjects(ctx context.Context, userID uuid.UUID) ([]Lis
 	return items, nil
 }
 
+const lockProjectRowForUpdate = `-- name: LockProjectRowForUpdate :one
+SELECT id FROM projects WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockProjectRowForUpdate(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockProjectRowForUpdate, id)
+	err := row.Scan(&id)
+	return id, err
+}
+
 const projectMembersRoleStats = `-- name: ProjectMembersRoleStats :many
 SELECT role, count(*) AS count
 FROM project_members

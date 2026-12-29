@@ -62,6 +62,24 @@ func (q *Queries) CountWorkspaceOwners(ctx context.Context, workspaceID uuid.UUI
 	return count, err
 }
 
+const deleteUserProjectMembersInWorkspace = `-- name: DeleteUserProjectMembersInWorkspace :exec
+DELETE FROM "project_members" pm
+USING "projects" p
+WHERE pm.project_id = p.id
+  AND p.workspace_id = $1
+  AND pm.user_id = $2
+`
+
+type DeleteUserProjectMembersInWorkspaceParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) DeleteUserProjectMembersInWorkspace(ctx context.Context, arg DeleteUserProjectMembersInWorkspaceParams) error {
+	_, err := q.db.Exec(ctx, deleteUserProjectMembersInWorkspace, arg.WorkspaceID, arg.UserID)
+	return err
+}
+
 const deleteWorkspaceMemberByID = `-- name: DeleteWorkspaceMemberByID :exec
 DELETE FROM "workspace_members"
 WHERE id = $1
@@ -304,6 +322,16 @@ func (q *Queries) ListWorkspaceMembersPaginated(ctx context.Context, arg ListWor
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockWorkspaceRowForUpdate = `-- name: LockWorkspaceRowForUpdate :one
+SELECT id FROM "workspaces" WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockWorkspaceRowForUpdate(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockWorkspaceRowForUpdate, id)
+	err := row.Scan(&id)
+	return id, err
 }
 
 const updateWorkspaceMemberRoleByID = `-- name: UpdateWorkspaceMemberRoleByID :one

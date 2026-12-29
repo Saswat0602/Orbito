@@ -600,14 +600,14 @@
 **Description:** Stop `organizations/service.go:Create` from accepting arbitrary `req.OwnerID` (default to `currentUserID`; require `SUPER_ADMIN` to assign another owner), validate `TransferOwnership` target is an org member and propagate `UpdateMemberRole` error inside `WithTx`, fix dead `Archive` check and cascade-archive child workspaces/projects, add transactional row-level locking (`FOR UPDATE`) to sole-owner checks in `project_members` and `workspace_members`, and cascade-delete child memberships on `organization_members` / `workspace_members` removal (matching Taskosaur parity).
 
 **Acceptance criteria:**
-- [ ] Non-admin `POST /api/organizations` with victim `ownerId` ignores/rejects spoofing.
-- [ ] Concurrent parallel demotion of two project or workspace owners leaves **at least 1 owner** (`remainingOwners >= 1`).
-- [ ] Removing a user from an org or workspace removes their child workspace/project memberships inside the same transaction.
+- [x] Non-admin `POST /api/organizations` with victim `ownerId` ignores/rejects spoofing.
+- [x] Concurrent parallel demotion of two project or workspace owners leaves **at least 1 owner** (`remainingOwners >= 1`).
+- [x] Removing a user from an org or workspace removes their child workspace/project memberships inside the same transaction.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/organizations/... ./internal/modules/project_members/... ./internal/modules/workspace_members/... ./internal/modules/organization_members/...`
-- [ ] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
-- [ ] Manual check: Parallel 2-thread owner demotion test leaves `remainingOwners == 1`
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/organizations/... ./internal/modules/project_members/... ./internal/modules/workspace_members/... ./internal/modules/organization_members/...`
+- [x] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
+- [ ] Manual check: Parallel 2-thread owner demotion test leaves `remainingOwners == 1` — queued for Task 29/31 DB race test
 
 **Dependencies:** Checkpoint 0
 

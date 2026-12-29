@@ -313,17 +313,29 @@ func (s *service) UpdateRole(ctx context.Context, id uuid.UUID, req UpdateProjec
 		return nil, apperror.Forbidden("Forbidden: only project or workspace owners can modify OWNER roles")
 	}
 
-	if existing.Role == sqlc.RoleOWNER && newRole != sqlc.RoleOWNER {
-		ownersCount, cErr := s.repo.CountOwners(ctx, existing.ProjectID)
-		if cErr != nil {
-			return nil, cErr
+	err = s.repo.WithTx(ctx, func(txRepo Repository) error {
+		if lErr := txRepo.LockProjectForUpdate(ctx, existing.ProjectID); lErr != nil {
+			return lErr
 		}
-		if ownersCount <= 1 {
-			return nil, apperror.BadRequest("Cannot demote the sole project owner")
+		lockedMember, gErr := txRepo.GetByID(ctx, id)
+		if gErr != nil {
+			return gErr
 		}
-	}
-
-	_, err = s.repo.UpdateRole(ctx, id, newRole, currentUserID)
+		if lockedMember == nil {
+			return apperror.NotFound("Project member not found")
+		}
+		if lockedMember.Role == sqlc.RoleOWNER && newRole != sqlc.RoleOWNER {
+			ownersCount, cErr := txRepo.CountOwners(ctx, lockedMember.ProjectID)
+			if cErr != nil {
+				return cErr
+			}
+			if ownersCount <= 1 {
+				return apperror.BadRequest("Cannot demote the sole project owner")
+			}
+		}
+		_, uErr := txRepo.UpdateRole(ctx, id, newRole, currentUserID)
+		return uErr
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -351,17 +363,28 @@ func (s *service) Remove(ctx context.Context, id uuid.UUID, currentUserID uuid.U
 		}
 	}
 
-	if existing.Role == sqlc.RoleOWNER {
-		ownersCount, cErr := s.repo.CountOwners(ctx, existing.ProjectID)
-		if cErr != nil {
-			return cErr
+	return s.repo.WithTx(ctx, func(txRepo Repository) error {
+		if lErr := txRepo.LockProjectForUpdate(ctx, existing.ProjectID); lErr != nil {
+			return lErr
 		}
-		if ownersCount <= 1 {
-			return apperror.BadRequest("Cannot remove the sole project owner")
+		lockedMember, gErr := txRepo.GetByID(ctx, id)
+		if gErr != nil {
+			return gErr
 		}
-	}
-
-	return s.repo.Delete(ctx, id)
+		if lockedMember == nil {
+			return apperror.NotFound("Project member not found")
+		}
+		if lockedMember.Role == sqlc.RoleOWNER {
+			ownersCount, cErr := txRepo.CountOwners(ctx, lockedMember.ProjectID)
+			if cErr != nil {
+				return cErr
+			}
+			if ownersCount <= 1 {
+				return apperror.BadRequest("Cannot remove the sole project owner")
+			}
+		}
+		return txRepo.Delete(ctx, id)
+	})
 }
 
 func (s *service) GetStats(ctx context.Context, projectID uuid.UUID, currentUserID uuid.UUID, isSuperAdmin bool) (*ProjectMemberStatsResponse, error) {

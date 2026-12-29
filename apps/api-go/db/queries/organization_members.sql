@@ -59,6 +59,21 @@ RETURNING *;
 DELETE FROM "organization_members"
 WHERE id = $1;
 
+-- name: DeleteUserWorkspaceMembersInOrg :exec
+DELETE FROM "workspace_members" wm
+USING "workspaces" w
+WHERE wm.workspace_id = w.id
+  AND w.organization_id = $1
+  AND wm.user_id = $2;
+
+-- name: DeleteUserProjectMembersInOrg :exec
+DELETE FROM "project_members" pm
+USING "projects" p, "workspaces" w
+WHERE pm.project_id = p.id
+  AND p.workspace_id = w.id
+  AND w.organization_id = $1
+  AND pm.user_id = $2;
+
 -- name: SetUserDefaultOrgForUser :exec
 UPDATE "users"
 SET default_organization_id = $2
