@@ -1,5 +1,5 @@
 .PHONY: all build clean dev test test-coverage parity-test lint fmt vet run tidy generate \
-	db-generate db-migrate db-migrate-deploy db-status db-seed db-seed-admin \
+	db-generate db-migrate db-migrate-deploy db-migrate-down db-migrate-baseline db-status db-seed db-seed-admin \
 	db-seed-demo db-seed-clear db-seed-reset db-reset ctl
 
 export GOTOOLCHAIN = local
@@ -23,17 +23,23 @@ ctl:
 generate:
 	sqlc generate -f db/sqlc.yaml
 
-# Database commands (interacting via standard Prisma migration authority)
+# Database commands (goose SQL migrations embedded in orbitoctl + sqlc codegen)
 db-generate: generate
 
-db-migrate:
-	@npm --prefix ../.. run db:migrate
+db-migrate: ctl
+	./$(BUILD_DIR)/$(CTL_NAME) db migrate up
 
-db-migrate-deploy:
-	@npm --prefix ../.. run db:migrate:deploy
+db-migrate-deploy: ctl
+	./$(BUILD_DIR)/$(CTL_NAME) db migrate up
 
-db-status:
-	@npm --prefix ../.. run prisma -- migrate status
+db-migrate-down: ctl
+	./$(BUILD_DIR)/$(CTL_NAME) db migrate down
+
+db-migrate-baseline: ctl
+	./$(BUILD_DIR)/$(CTL_NAME) db migrate baseline
+
+db-status: ctl
+	./$(BUILD_DIR)/$(CTL_NAME) db migrate status
 
 db-seed:
 	go run ./cmd/seed
@@ -50,7 +56,9 @@ db-seed-clear:
 db-seed-reset: db-seed-clear db-seed
 
 db-reset:
-	@npm --prefix ../.. run db:reset
+	@echo "Refusing automatic destructive database reset. For local expand/contract rollback, run:"
+	@echo "  ./apps/api-go/bin/orbitoctl db migrate down-to 20261106114254 && ./apps/api-go/bin/orbitoctl db migrate up"
+	@exit 1
 
 run:
 	go run ./$(CMD_DIR)

@@ -112,23 +112,25 @@ function verifyMigrationsAndRollback() {
   const verifyUrlStr = verifyUrl.toString();
   const dumpFile = '/tmp/orbito_mig_verify.dump';
 
+  const orbitoctl = path.join(ROOT_DIR, 'apps/api-go/bin/orbitoctl');
   try {
+    runDocker('make -C apps/api-go ctl');
     runDocker(`docker exec ${PG_CONTAINER} psql -U ${PG_USER} -d postgres -c "DROP DATABASE IF EXISTS ${verifyDb};"`);
     runDocker(`docker exec ${PG_CONTAINER} psql -U ${PG_USER} -d postgres -c "CREATE DATABASE ${verifyDb};"`);
 
-    runDocker('npx --yes prisma@6 migrate deploy --schema=prisma/schema.prisma', {
+    runDocker(`${orbitoctl} db migrate up`, {
       DATABASE_URL: verifyUrlStr,
     });
-    const statusOut = runDocker('npx --yes prisma@6 migrate status --schema=prisma/schema.prisma', {
+    const statusOut = runDocker(`${orbitoctl} db migrate status`, {
       DATABASE_URL: verifyUrlStr,
     });
     assert.ok(
-      statusOut.includes('Database schema is up to date'),
-      `Expected clean migration status, got: ${statusOut}`
+      !statusOut.includes('Pending'),
+      `Expected zero pending goose migrations, got: ${statusOut}`
     );
-    logPass('All 5 migrations applied cleanly to isolated verification DB');
+    logPass('All goose migrations applied cleanly to isolated verification DB');
 
-    // Verify key hardened tables/columns exist
+    // Verify key hardened tables/columns/indexes exist
     const schemaCheck = runDocker(
       `docker exec ${PG_CONTAINER} psql -U ${PG_USER} -d ${verifyDb} -tAc "SELECT count(*) FROM information_schema.columns WHERE (table_name='tasks' AND column_name='version') OR (table_name='workspaces' AND column_name='automations_paused');"`
     ).trim();
@@ -139,51 +141,34 @@ function verifyMigrationsAndRollback() {
     ).trim();
     assert.equal(tableCheck, '2', 'Expected user_sessions and background_job_outbox tables');
 
+    const sprintIdxCheck = runDocker(
+      `docker exec ${PG_CONTAINER} psql -U ${PG_USER} -d ${verifyDb} -tAc "SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND indexname='sprints_one_active_per_project_idx';"`
+    ).trim();
+    assert.equal(sprintIdxCheck, '1', 'Expected sprints_one_active_per_project_idx partial unique index');
+
     // Capture custom snapshot via pg_dump before rollback
     runDocker(`docker exec ${PG_CONTAINER} pg_dump -U ${PG_USER} -d ${verifyDb} -F c -f ${dumpFile}`);
     logPass('Captured pg_dump snapshot of migrated database');
 
-    // Execute documented forward-down SQL rollback for the 4 Phase-B migrations
-    const rollbackSQL = `
-      DROP INDEX IF EXISTS "automation_rules_ws_status_idx";
-      DROP INDEX IF EXISTS "rule_executions_created_at_idx";
-      ALTER TABLE "automation_rules"
-        DROP COLUMN IF EXISTS "max_runs_per_hour",
-        DROP COLUMN IF EXISTS "consecutive_failures",
-        DROP COLUMN IF EXISTS "paused_reason",
-        DROP COLUMN IF EXISTS "paused_at";
-      ALTER TABLE "workspaces" DROP COLUMN IF EXISTS "automations_paused";
-      DELETE FROM "_prisma_migrations" WHERE migration_name = '20261210150000_automation_controls';
-
-      DROP TABLE IF EXISTS "background_job_outbox";
-      DELETE FROM "_prisma_migrations" WHERE migration_name = '20261210140000_background_job_outbox';
-
-      ALTER TABLE "tasks" DROP COLUMN IF EXISTS "version";
-      DELETE FROM "_prisma_migrations" WHERE migration_name = '20261210130000_task_optimistic_version';
-
-      DROP TABLE IF EXISTS "user_sessions";
-      DELETE FROM "_prisma_migrations" WHERE migration_name = '20261210120000_user_sessions';
-    `;
-    execSync(`docker exec -i ${PG_CONTAINER} psql -U ${PG_USER} -d ${verifyDb}`, {
-      input: rollbackSQL,
-      encoding: 'utf8',
-      stdio: ['pipe', 'pipe', 'pipe'],
+    // Execute goose down-to rollback for all expand migrations
+    runDocker(`${orbitoctl} db migrate down-to 20261106114254`, {
+      DATABASE_URL: verifyUrlStr,
     });
     const postRollbackTables = runDocker(
       `docker exec ${PG_CONTAINER} psql -U ${PG_USER} -d ${verifyDb} -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('user_sessions','background_job_outbox');"`
     ).trim();
     assert.equal(postRollbackTables, '0', 'Rollback should drop user_sessions and background_job_outbox');
-    logPass('Verified SQL rollback reverts expand migrations cleanly');
+    logPass('Verified goose down-to rollback reverts expand migrations cleanly');
 
-    // Re-apply via Prisma migrate deploy and verify clean idempotent convergence
-    runDocker('npx --yes prisma@6 migrate deploy --schema=prisma/schema.prisma', {
+    // Re-apply via goose up and verify clean idempotent convergence
+    runDocker(`${orbitoctl} db migrate up`, {
       DATABASE_URL: verifyUrlStr,
     });
-    const reconverged = runDocker('npx --yes prisma@6 migrate status --schema=prisma/schema.prisma', {
+    const reconverged = runDocker(`${orbitoctl} db migrate status`, {
       DATABASE_URL: verifyUrlStr,
     });
-    assert.ok(reconverged.includes('Database schema is up to date'), 'Re-deploy after rollback did not converge');
-    logPass('Verified forward re-deploy after rollback converges to up-to-date');
+    assert.ok(!reconverged.includes('Pending'), 'Re-deploy after rollback did not converge');
+    logPass('Verified forward re-deploy after rollback converges with zero pending migrations');
   } finally {
     try {
       runDocker(`docker exec ${PG_CONTAINER} rm -f ${dumpFile}`);

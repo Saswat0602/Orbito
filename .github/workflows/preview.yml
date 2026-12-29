@@ -26,16 +26,17 @@ jobs:
           node-version: 22
           cache: 'npm'
 
+      - name: Setup Go 1.23
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache-dependency-path: apps/api-go/go.sum
+
       - name: Install Dependencies
         run: npm ci
 
-      - name: Validate Prisma Schema
-        run: npx prisma validate --schema=prisma/schema.prisma
-
-      - name: Generate Prisma Client
-        run: npm run db:generate
-        env:
-          DATABASE_URL: "postgresql://dummy:dummy@localhost:5432/dummy?schema=public"
+      - name: Validate Embedded Goose Migrations
+        run: go test -C apps/api-go -race ./cmd/orbitoctl/...
 
       - name: Run Monorepo Linter
         run: npm run lint
@@ -83,16 +84,26 @@ jobs:
           node-version: 22
           cache: 'npm'
 
+      - name: Setup Go 1.23
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache-dependency-path: apps/api-go/go.sum
+
       - name: Install Dependencies
         run: npm ci
 
-      - name: Deploy Prisma Migrations on Clean Postgres
-        run: npx prisma migrate deploy --schema=prisma/schema.prisma
-        env:
-          DATABASE_URL: "postgresql://test_user:test_password@localhost:5432/test_orbito?schema=public"
-
-      - name: Build Go Backend
+      - name: Build Go Backend & orbitoctl
         run: npm run build:api-go && npm run ctl --workspace=@orbito/api-go
+
+      - name: Verify Goose Migrations Round-Trip on Clean Postgres
+        run: |
+          ./apps/api-go/bin/orbitoctl db migrate up
+          ./apps/api-go/bin/orbitoctl db migrate down-to 20261106114254
+          ./apps/api-go/bin/orbitoctl db migrate up
+          ./apps/api-go/bin/orbitoctl db migrate status
+        env:
+          DATABASE_URL: "postgresql://test_user:test_password@localhost:5432/test_orbito?sslmode=disable"
 
       - name: Build Frontend Standalone (Next.js 16)
         run: npm run build:frontend
@@ -103,15 +114,15 @@ jobs:
       - name: Run Production Pre-Flight Audit
         run: npm run preflight
         env:
-          DATABASE_URL: "postgresql://test_user:test_password@localhost:5432/test_orbito?schema=public"
+          DATABASE_URL: "postgresql://test_user:test_password@localhost:5432/test_orbito?sslmode=disable"
           SKIP_REDIS_CHECK: "false"
 
       - name: Publish Step Summary
         run: |
           echo "### 🚀 Orbito PR Preview Summary" >> $GITHUB_STEP_SUMMARY
           echo "- **Status:** ✅ All Quality Gates Passed" >> $GITHUB_STEP_SUMMARY
-          echo "- **Prisma Migrations:** Cleanly applied on PostgreSQL 16" >> $GITHUB_STEP_SUMMARY
-          echo "- **Backend Build:** NestJS production artifact generated" >> $GITHUB_STEP_SUMMARY
+          echo "- **Goose Migrations:** Cleanly applied, rolled back, and re-applied on PostgreSQL 16" >> $GITHUB_STEP_SUMMARY
+          echo "- **Backend Build:** Go API & orbitoctl production binaries generated" >> $GITHUB_STEP_SUMMARY
           echo "- **Frontend Standalone:** Next.js standalone bundle compiled successfully" >> $GITHUB_STEP_SUMMARY
           echo "- **Pre-flight Audit:** Zero failures reported" >> $GITHUB_STEP_SUMMARY
 

@@ -84,14 +84,14 @@
 **Description:** Replace Prisma CLI invocations in `package.json`, `apps/api-go/Makefile`, `.github/workflows/preview.yml`, `.github/pull_request_template.md`, and `scripts/staging-verify.mjs` with `orbitoctl db migrate` / `make db-migrate*` commands.
 
 **Acceptance criteria:**
-- [ ] `npm run db:migrate:deploy`, `npm run db:status`, and `make -C apps/api-go db-status` execute `orbitoctl db migrate` (fixing the broken `package.json:49` `--schema` script).
-- [ ] `scripts/staging-verify.mjs` tests `goose` `up`, `down`, and `up` convergence instead of querying `_prisma_migrations`.
-- [ ] `.github/workflows/preview.yml` validates migrations with `orbitoctl db migrate` instead of `npx prisma`.
+- [x] `npm run db:migrate:deploy`, `npm run db:status`, and `make -C apps/api-go db-status` execute `orbitoctl db migrate` (fixing the broken `package.json:49` `--schema` script).
+- [x] `scripts/staging-verify.mjs` tests `goose` `up`, `down`, and `up` convergence instead of querying `_prisma_migrations`.
+- [x] `.github/workflows/preview.yml` validates migrations with `orbitoctl db migrate` instead of `npx prisma`.
 
 **Verification:**
-- [ ] Tests pass: `node --check scripts/staging-verify.mjs && make -C apps/api-go db-status`
-- [ ] Build succeeds: `npm run typecheck`
-- [ ] Manual check: `grep -rn "prisma" package.json apps/api-go/Makefile .github/ scripts/staging-verify.mjs` returns zero active references
+- [x] Tests pass: `node --check scripts/staging-verify.mjs` + `make -C apps/api-go db-status` verified on temp DB (`orbito` kept untouched)
+- [x] Build succeeds: `npm run typecheck`
+- [x] Manual check: `grep -rn "prisma" package.json apps/api-go/Makefile .github/ scripts/staging-verify.mjs` returns zero active references (only `@prisma/client`/`prisma` deps left for Task 5)
 
 **Dependencies:** Task 2
 
