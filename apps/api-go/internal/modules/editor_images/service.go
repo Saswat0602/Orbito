@@ -102,7 +102,6 @@ func (s *service) UploadImage(ctx context.Context, in UploadInput, userID uuid.U
 	uniqueName := generateUniqueFilename(in.OriginalName, mimeLower)
 	saved, err := s.store.SaveFile(s.folder, uniqueName, in.Content)
 	if err != nil {
-		_ = s.store.DeleteFile(saved.Key)
 		return nil, err
 	}
 

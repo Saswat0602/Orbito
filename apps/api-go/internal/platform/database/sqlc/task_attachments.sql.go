@@ -39,7 +39,17 @@ LEFT JOIN "workspace_members" wm ON wm.workspace_id = p.workspace_id AND wm.user
 LEFT JOIN "organization_members" om ON om.organization_id = w.organization_id AND om.user_id = $1::uuid
 WHERE NOT p.archive AND NOT w.archive AND NOT o.archive
   AND (($2::boolean = true AND t.id = $3::uuid)
-    OR ($2::boolean = false AND t.slug = $4::text))
+    OR (
+      $2::boolean = false
+      AND t.slug = $4::text
+      AND (
+        COALESCE(u.role = 'SUPER_ADMIN', false)
+        OR o.owner_id = $1::uuid
+        OR pm.user_id IS NOT NULL
+        OR wm.user_id IS NOT NULL
+        OR om.user_id IS NOT NULL
+      )
+    ))
 LIMIT 1
 `
 

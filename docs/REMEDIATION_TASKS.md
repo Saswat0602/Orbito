@@ -306,14 +306,14 @@
 **Description:** Remove `image/svg+xml`, `text/html`, `text/javascript`, and `application/xml` from `task_attachments` allow/preview lists, sniff real file bytes (`http.DetectContentType` / `mimetype` + extension allowlist) across `task_attachments`, `tasks`, and `editor_images`, fix `tasks/service.go:285` double `uploads/` prefix, switch `task_attachments/service.go:230` from `StreamLocal` to `Stream`, prevent filename overwrites, delete DB row before deleting disk/S3 object, org-scope `task_attachments.sql` slug lookup, and clean up orphaned `editor_images` on DB error.
 
 **Acceptance criteria:**
-- [ ] Uploading `.html`, `.svg`, `.js`, or spoofed `Content-Type` files returns `400`/`415`.
-- [ ] `POST /api/tasks/create-task-attachment` stores files at `tasks/<taskId>/<file>` (no double `uploads/uploads/`).
-- [ ] `task_attachments` preview/download calls `s.storage.Stream(...)` (works on both local and S3), and removing an attachment only deletes storage bytes after DB delete succeeds.
+- [x] Uploading `.html`, `.svg`, `.js`, or spoofed `Content-Type` files returns `400`/`415`.
+- [x] `POST /api/tasks/create-task-attachment` stores files at `tasks/<taskId>/<file>` (no double `uploads/uploads/`).
+- [x] `task_attachments` preview/download calls `s.storage.Stream(...)` (works on both local and S3), and removing an attachment only deletes storage bytes after DB delete succeeds.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/task_attachments/... ./internal/modules/tasks/... ./internal/modules/editor_images/...`
-- [ ] Build succeeds: `npm run build:api-go`
-- [ ] Manual check: Verify disk path of `POST /api/tasks/create-task-attachment` and rejection of disguised HTML-as-PNG
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/task_attachments/... ./internal/modules/tasks/... ./internal/modules/editor_images/...`
+- [x] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
+- [ ] Manual check: Verify disk path of `POST /api/tasks/create-task-attachment` and rejection of disguised HTML-as-PNG — queued for live Task 32 pass
 
 **Dependencies:** Task 11
 
