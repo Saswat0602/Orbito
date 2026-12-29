@@ -247,14 +247,14 @@
 **Description:** Verify `targetID == requesterID` in `users/handler.go:ChangePassword` (`PATCH /api/users/{id}/change-password`), enforce shared-organization scoping on `GET /users/{id}/status` and `/status/bulk`, persist `role` / `emailVerified` when updated by `SUPER_ADMIN` in `users/service.go`, and update `db/queries/auth.sql` so users can explicitly clear `bio`, `avatar`, and `mobile_number`.
 
 **Acceptance criteria:**
-- [ ] Calling `PATCH /api/users/{otherId}/change-password` returns `403` (unless explicitly restricted self-only even for admins).
-- [ ] Cross-tenant callers cannot query another org user's online status or `lastLoginAt`.
-- [ ] `SUPER_ADMIN` can update `role`/`emailVerified`, and users can clear nullable profile fields to empty/null.
+- [x] Calling `PATCH /api/users/{otherId}/change-password` returns `403` (unless explicitly restricted self-only even for admins).
+- [x] Cross-tenant callers cannot query another org user's online status or `lastLoginAt`.
+- [x] `SUPER_ADMIN` can update `role`/`emailVerified`, and users can clear nullable profile fields to empty/null.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/users/...`
-- [ ] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
-- [ ] Manual check: Cross-user `change-password` and `/status` probes return `403`
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/users/...`
+- [x] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
+- [ ] Manual check: Cross-user `change-password` and `/status` probes return `403` — queued for live Task 32 pass
 
 **Dependencies:** Checkpoint 0
 
@@ -266,9 +266,9 @@
 **Estimated scope:** Medium (3 files)
 
 ### Checkpoint: After Tasks 6–10 (Phase 1 Complete)
-- [ ] `go test -C apps/api-go -race ./...` passes
-- [ ] Zero cross-tenant `PUBLIC` leaks, zero org-only `PRIVATE` task/watcher/activity/time-entry leaks
-- [ ] `activity_log` and `task_watchers` return `200` without `500` scan errors
+- [x] `go test -C apps/api-go -race ./...` passes
+- [x] Zero cross-tenant `PUBLIC` leaks, zero org-only `PRIVATE` task/watcher/activity/time-entry leaks (verified via unit tests; live HTTP/Chrome verification in Task 31/32)
+- [x] `activity_log` and `task_watchers` return `200` without `500` scan errors (nullable sqlc types generated)
 - [ ] Review with human before proceeding
 
 ---

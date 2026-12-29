@@ -89,16 +89,22 @@ WHERE id = $1 AND deleted_at IS NULL
 RETURNING id, email, username, first_name, last_name, avatar, bio, timezone, language, mobile_number, role, status,
           last_login_at, created_at, updated_at, deleted_at;
 
+-- name: UpdateUserEmailVerified :exec
+UPDATE users
+SET email_verified = $2,
+    updated_at = NOW()
+WHERE id = $1 AND deleted_at IS NULL;
+
 -- name: UpdateUserProfile :one
 UPDATE users
 SET first_name = COALESCE(NULLIF(@first_name::text, ''), first_name),
     last_name = COALESCE(NULLIF(@last_name::text, ''), last_name),
     username = COALESCE(NULLIF(@username::text, ''), username),
-    avatar = COALESCE(NULLIF(@avatar::text, ''), avatar),
-    bio = COALESCE(NULLIF(@bio::text, ''), bio),
+    avatar = CASE WHEN @set_avatar::boolean THEN NULLIF(@avatar::text, '') ELSE avatar END,
+    bio = CASE WHEN @set_bio::boolean THEN NULLIF(@bio::text, '') ELSE bio END,
     timezone = COALESCE(NULLIF(@timezone::text, ''), timezone),
     language = COALESCE(NULLIF(@language::text, ''), language),
-    mobile_number = COALESCE(NULLIF(@mobile_number::text, ''), mobile_number),
+    mobile_number = CASE WHEN @set_mobile_number::boolean THEN NULLIF(@mobile_number::text, '') ELSE mobile_number END,
     updated_at = NOW()
 WHERE id = @id AND deleted_at IS NULL
 RETURNING id, email, username, first_name, last_name, avatar, bio, timezone, language, mobile_number, role, status,

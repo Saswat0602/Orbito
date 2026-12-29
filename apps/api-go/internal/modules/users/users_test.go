@@ -128,8 +128,26 @@ func (m *memoryUsersRepo) UpdateUserProfile(_ context.Context, params sqlc.Updat
 	if params.LastName != "" {
 		u.LastName = params.LastName
 	}
-	if params.Bio != "" {
-		u.Bio = pgtype.Text{String: params.Bio, Valid: true}
+	if params.SetBio {
+		if params.Bio == "" {
+			u.Bio = pgtype.Text{Valid: false}
+		} else {
+			u.Bio = pgtype.Text{String: params.Bio, Valid: true}
+		}
+	}
+	if params.SetAvatar {
+		if params.Avatar == "" {
+			u.Avatar = pgtype.Text{Valid: false}
+		} else {
+			u.Avatar = pgtype.Text{String: params.Avatar, Valid: true}
+		}
+	}
+	if params.SetMobileNumber {
+		if params.MobileNumber == "" {
+			u.MobileNumber = pgtype.Text{Valid: false}
+		} else {
+			u.MobileNumber = pgtype.Text{String: params.MobileNumber, Valid: true}
+		}
 	}
 	u.UpdatedAt = pgtype.Timestamp{Time: time.Now(), Valid: true}
 
@@ -214,6 +232,87 @@ func (m *memoryUsersRepo) CreateUserWithProfile(_ context.Context, params sqlc.C
 		CreatedAt:    u.CreatedAt,
 		UpdatedAt:    u.UpdatedAt,
 	}, nil
+}
+
+func (m *memoryUsersRepo) UpdateUserRole(_ context.Context, id uuid.UUID, role sqlc.Role) error {
+	if u, ok := m.users[id]; ok {
+		u.Role = role
+	}
+	return nil
+}
+
+func (m *memoryUsersRepo) UpdateUserEmailVerified(_ context.Context, _ uuid.UUID, _ bool) error {
+	return nil
+}
+
+func TestUsers_ChangePasswordIDORAndStatusScopingAndClear(t *testing.T) {
+	repo := newMemoryUsersRepo()
+	u1, u2 := uuid.New(), uuid.New()
+	repo.users[u1] = &sqlc.User{
+		ID: u1, Email: "u1@t.io", FirstName: "U1", LastName: "A", Role: sqlc.RoleMEMBER, Status: sqlc.UserStatusACTIVE,
+		Bio: pgtype.Text{String: "old bio", Valid: true},
+	}
+	repo.users[u2] = &sqlc.User{
+		ID: u2, Email: "u2@other.io", FirstName: "U2", LastName: "B", Role: sqlc.RoleMEMBER, Status: sqlc.UserStatusACTIVE,
+	}
+	svc := NewService(repo)
+	h := NewHandler(svc)
+	router := Routes(h, func(next http.Handler) http.Handler { return next })
+
+	// Cross-user change-password -> 403
+	pwReq := httptest.NewRequest(http.MethodPatch, "/"+u2.String()+"/change-password", bytes.NewReader([]byte(`{"currentPassword":"a","newPassword":"NewPassword1!","confirmPassword":"NewPassword1!"}`)))
+	pwReq = pwReq.WithContext(ctxhelper.WithUserRole(ctxhelper.WithUserID(pwReq.Context(), u1.String()), "MEMBER"))
+	pwRec := httptest.NewRecorder()
+	router.ServeHTTP(pwRec, pwReq)
+	if pwRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-user change-password, got %d", pwRec.Code)
+	}
+
+	// Cross-tenant /status -> 403
+	stReq := httptest.NewRequest(http.MethodGet, "/"+u2.String()+"/status", nil)
+	stReq = stReq.WithContext(ctxhelper.WithUserRole(ctxhelper.WithUserID(stReq.Context(), u1.String()), "MEMBER"))
+	stRec := httptest.NewRecorder()
+	router.ServeHTTP(stRec, stReq)
+	if stRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-tenant status, got %d", stRec.Code)
+	}
+
+	// Cross-tenant /status/bulk omits stranger
+	bulkReq := httptest.NewRequest(http.MethodGet, "/status/bulk?userIds="+u1.String()+","+u2.String(), nil)
+	bulkReq = bulkReq.WithContext(ctxhelper.WithUserRole(ctxhelper.WithUserID(bulkReq.Context(), u1.String()), "MEMBER"))
+	bulkRec := httptest.NewRecorder()
+	router.ServeHTTP(bulkRec, bulkReq)
+	if bulkRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on bulk status, got %d", bulkRec.Code)
+	}
+	var bulkRes struct {
+		Status map[string]OnlineStatusDTO `json:"status"`
+	}
+	_ = json.Unmarshal(bulkRec.Body.Bytes(), &bulkRes)
+	if _, leaked := bulkRes.Status[u2.String()]; leaked {
+		t.Fatal("expected stranger status to be omitted from /status/bulk")
+	}
+
+	// User can clear bio to empty string
+	empty := ""
+	updated, err := svc.Update(context.Background(), u1, UpdateUserDTO{Bio: &empty}, u1, "MEMBER")
+	if err != nil {
+		t.Fatalf("unexpected error clearing bio: %v", err)
+	}
+	if updated.Bio != nil {
+		t.Fatalf("expected cleared bio to be nil, got %q", *updated.Bio)
+	}
+
+	// SUPER_ADMIN role update persists
+	adminRole := "MANAGER"
+	verified := true
+	updatedAdmin, err := svc.Update(context.Background(), u1, UpdateUserDTO{Role: &adminRole, EmailVerified: &verified}, u2, "SUPER_ADMIN")
+	if err != nil {
+		t.Fatalf("unexpected error on admin update: %v", err)
+	}
+	if updatedAdmin.Role != "MANAGER" {
+		t.Fatalf("expected role MANAGER, got %s", updatedAdmin.Role)
+	}
 }
 
 func (m *memoryUsersRepo) CheckUsersShareOrganization(_ context.Context, u1, u2 uuid.UUID) (bool, error) {

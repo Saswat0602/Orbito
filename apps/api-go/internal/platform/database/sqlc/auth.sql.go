@@ -1075,6 +1075,23 @@ func (q *Queries) TouchUserSessionActivity(ctx context.Context, arg TouchUserSes
 	return err
 }
 
+const updateUserEmailVerified = `-- name: UpdateUserEmailVerified :exec
+UPDATE users
+SET email_verified = $2,
+    updated_at = NOW()
+WHERE id = $1 AND deleted_at IS NULL
+`
+
+type UpdateUserEmailVerifiedParams struct {
+	ID            uuid.UUID `json:"id"`
+	EmailVerified bool      `json:"email_verified"`
+}
+
+func (q *Queries) UpdateUserEmailVerified(ctx context.Context, arg UpdateUserEmailVerifiedParams) error {
+	_, err := q.db.Exec(ctx, updateUserEmailVerified, arg.ID, arg.EmailVerified)
+	return err
+}
+
 const updateUserLastLogin = `-- name: UpdateUserLastLogin :exec
 UPDATE users
 SET last_login_at = NOW(),
@@ -1111,27 +1128,30 @@ UPDATE users
 SET first_name = COALESCE(NULLIF($1::text, ''), first_name),
     last_name = COALESCE(NULLIF($2::text, ''), last_name),
     username = COALESCE(NULLIF($3::text, ''), username),
-    avatar = COALESCE(NULLIF($4::text, ''), avatar),
-    bio = COALESCE(NULLIF($5::text, ''), bio),
-    timezone = COALESCE(NULLIF($6::text, ''), timezone),
-    language = COALESCE(NULLIF($7::text, ''), language),
-    mobile_number = COALESCE(NULLIF($8::text, ''), mobile_number),
+    avatar = CASE WHEN $4::boolean THEN NULLIF($5::text, '') ELSE avatar END,
+    bio = CASE WHEN $6::boolean THEN NULLIF($7::text, '') ELSE bio END,
+    timezone = COALESCE(NULLIF($8::text, ''), timezone),
+    language = COALESCE(NULLIF($9::text, ''), language),
+    mobile_number = CASE WHEN $10::boolean THEN NULLIF($11::text, '') ELSE mobile_number END,
     updated_at = NOW()
-WHERE id = $9 AND deleted_at IS NULL
+WHERE id = $12 AND deleted_at IS NULL
 RETURNING id, email, username, first_name, last_name, avatar, bio, timezone, language, mobile_number, role, status,
           last_login_at, created_at, updated_at, deleted_at
 `
 
 type UpdateUserProfileParams struct {
-	FirstName    string    `json:"first_name"`
-	LastName     string    `json:"last_name"`
-	Username     string    `json:"username"`
-	Avatar       string    `json:"avatar"`
-	Bio          string    `json:"bio"`
-	Timezone     string    `json:"timezone"`
-	Language     string    `json:"language"`
-	MobileNumber string    `json:"mobile_number"`
-	ID           uuid.UUID `json:"id"`
+	FirstName       string    `json:"first_name"`
+	LastName        string    `json:"last_name"`
+	Username        string    `json:"username"`
+	SetAvatar       bool      `json:"set_avatar"`
+	Avatar          string    `json:"avatar"`
+	SetBio          bool      `json:"set_bio"`
+	Bio             string    `json:"bio"`
+	Timezone        string    `json:"timezone"`
+	Language        string    `json:"language"`
+	SetMobileNumber bool      `json:"set_mobile_number"`
+	MobileNumber    string    `json:"mobile_number"`
+	ID              uuid.UUID `json:"id"`
 }
 
 type UpdateUserProfileRow struct {
@@ -1158,10 +1178,13 @@ func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfilePa
 		arg.FirstName,
 		arg.LastName,
 		arg.Username,
+		arg.SetAvatar,
 		arg.Avatar,
+		arg.SetBio,
 		arg.Bio,
 		arg.Timezone,
 		arg.Language,
+		arg.SetMobileNumber,
 		arg.MobileNumber,
 		arg.ID,
 	)

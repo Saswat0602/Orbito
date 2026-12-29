@@ -224,15 +224,18 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, dto UpdateUserDTO, r
 	}
 
 	row, err := s.repo.UpdateUserProfile(ctx, sqlc.UpdateUserProfileParams{
-		ID:           id,
-		FirstName:    fn,
-		LastName:     ln,
-		Username:     un,
-		Avatar:       av,
-		Bio:          bio,
-		Timezone:     tz,
-		Language:     lang,
-		MobileNumber: mob,
+		ID:              id,
+		FirstName:       fn,
+		LastName:        ln,
+		Username:        un,
+		Avatar:          av,
+		SetAvatar:       dto.Avatar != nil,
+		Bio:             bio,
+		SetBio:          dto.Bio != nil,
+		Timezone:        tz,
+		Language:        lang,
+		MobileNumber:    mob,
+		SetMobileNumber: dto.MobileNumber != nil,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to update user profile: %w", err)
@@ -240,8 +243,22 @@ func (s *Service) Update(ctx context.Context, id uuid.UUID, dto UpdateUserDTO, r
 
 	if isSuperAdmin && dto.Status != nil && *dto.Status != "" {
 		st := sqlc.UserStatus(*dto.Status)
-		_, _ = s.repo.UpdateUserStatus(ctx, id, st)
+		if _, stErr := s.repo.UpdateUserStatus(ctx, id, st); stErr != nil {
+			return nil, fmt.Errorf("failed to update user status: %w", stErr)
+		}
 		row.Status = st
+	}
+	if isSuperAdmin && dto.Role != nil && *dto.Role != "" {
+		role := sqlc.Role(*dto.Role)
+		if rErr := s.repo.UpdateUserRole(ctx, id, role); rErr != nil {
+			return nil, fmt.Errorf("failed to update user role: %w", rErr)
+		}
+		row.Role = role
+	}
+	if isSuperAdmin && dto.EmailVerified != nil {
+		if evErr := s.repo.UpdateUserEmailVerified(ctx, id, *dto.EmailVerified); evErr != nil {
+			return nil, fmt.Errorf("failed to update email verification: %w", evErr)
+		}
 	}
 
 	res := mapUpdateRowToResponse(*row)
@@ -318,6 +335,15 @@ func (s *Service) Remove(ctx context.Context, id, deletedBy uuid.UUID, requester
 		sd.DisconnectUserSessions(id.String())
 	}
 	return nil
+}
+
+// CanViewOnlineStatus enforces shared-organization scoping for user presence lookups.
+func (s *Service) CanViewOnlineStatus(ctx context.Context, targetID, requesterID uuid.UUID, requesterRole string) bool {
+	if requesterRole == string(sqlc.RoleSUPERADMIN) || targetID == requesterID {
+		return true
+	}
+	shared, err := s.repo.CheckUsersShareOrganization(ctx, targetID, requesterID)
+	return err == nil && shared
 }
 
 // GetOnlineStatus returns online state for user.

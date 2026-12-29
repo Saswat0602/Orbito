@@ -23,6 +23,8 @@ type Repository interface {
 	CreateUserWithProfile(ctx context.Context, params sqlc.CreateUserWithProfileParams) (*sqlc.CreateUserWithProfileRow, error)
 	UpdateUserProfile(ctx context.Context, params sqlc.UpdateUserProfileParams) (*sqlc.UpdateUserProfileRow, error)
 	UpdateUserStatus(ctx context.Context, id uuid.UUID, status sqlc.UserStatus) (*sqlc.UpdateUserStatusRow, error)
+	UpdateUserRole(ctx context.Context, id uuid.UUID, role sqlc.Role) error
+	UpdateUserEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error
 	UpdatePassword(ctx context.Context, id uuid.UUID, hash pgtype.Text) error
 	DeleteUser(ctx context.Context, id, deletedBy uuid.UUID) error
 	CheckUsersShareOrganization(ctx context.Context, u1, u2 uuid.UUID) (bool, error)
@@ -235,6 +237,20 @@ func (r *pgRepository) UpdateUserStatus(ctx context.Context, id uuid.UUID, statu
 		_ = r.queries.RevokeAllUserSessionsByUserID(ctx, id)
 	}
 	return &row, nil
+}
+
+func (r *pgRepository) UpdateUserRole(ctx context.Context, id uuid.UUID, role sqlc.Role) error {
+	return r.queries.UpdateUserRole(ctx, sqlc.UpdateUserRoleParams{
+		ID:   id,
+		Role: role,
+	})
+}
+
+func (r *pgRepository) UpdateUserEmailVerified(ctx context.Context, id uuid.UUID, verified bool) error {
+	return r.queries.UpdateUserEmailVerified(ctx, sqlc.UpdateUserEmailVerifiedParams{
+		ID:            id,
+		EmailVerified: verified,
+	})
 }
 
 func (r *pgRepository) UpdatePassword(ctx context.Context, id uuid.UUID, hash pgtype.Text) error {

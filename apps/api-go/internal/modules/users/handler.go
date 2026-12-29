@@ -211,14 +211,24 @@ func (h *Handler) UpdateStatus(w http.ResponseWriter, r *http.Request) {
 
 // ChangePassword handles POST /api/users/change-password and PATCH /api/users/{id}/change-password.
 func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
-	targetIDStr := chi.URLParam(r, "id")
-	if targetIDStr == "" {
-		targetIDStr = ctxhelper.GetUserID(r.Context())
+	requesterIDStr := ctxhelper.GetUserID(r.Context())
+	requesterID, err := uuid.Parse(requesterIDStr)
+	if err != nil {
+		httpx.RespondError(w, r, apperror.Unauthorized("Authentication required"))
+		return
 	}
 
-	targetID, err := uuid.Parse(targetIDStr)
-	if err != nil {
-		httpx.RespondError(w, r, apperror.BadRequest("Invalid user ID format"))
+	targetID := requesterID
+	if targetIDStr := chi.URLParam(r, "id"); targetIDStr != "" {
+		parsed, pErr := uuid.Parse(targetIDStr)
+		if pErr != nil {
+			httpx.RespondError(w, r, apperror.BadRequest("Invalid user ID format"))
+			return
+		}
+		targetID = parsed
+	}
+	if targetID != requesterID {
+		httpx.RespondError(w, r, apperror.Forbidden("You can only change your own password"))
 		return
 	}
 
@@ -267,6 +277,16 @@ func (h *Handler) GetUserStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondError(w, r, apperror.BadRequest("Invalid user ID format"))
 		return
 	}
+	requesterID, err := uuid.Parse(ctxhelper.GetUserID(r.Context()))
+	if err != nil {
+		httpx.RespondError(w, r, apperror.Unauthorized("Authentication required"))
+		return
+	}
+	requesterRole := ctxhelper.GetUserRole(r.Context())
+	if !h.service.CanViewOnlineStatus(r.Context(), targetID, requesterID, requesterRole) {
+		httpx.RespondError(w, r, apperror.Forbidden("Status access not allowed. You must belong to the same organization."))
+		return
+	}
 
 	status := h.service.GetOnlineStatus(r.Context(), targetID)
 	httpx.RespondJSON(w, http.StatusOK, status)
@@ -274,11 +294,18 @@ func (h *Handler) GetUserStatus(w http.ResponseWriter, r *http.Request) {
 
 // GetUsersStatus handles GET /api/users/status/bulk.
 func (h *Handler) GetUsersStatus(w http.ResponseWriter, r *http.Request) {
+	requesterID, err := uuid.Parse(ctxhelper.GetUserID(r.Context()))
+	if err != nil {
+		httpx.RespondError(w, r, apperror.Unauthorized("Authentication required"))
+		return
+	}
+	requesterRole := ctxhelper.GetUserRole(r.Context())
+
 	idsParam := r.URL.Query().Get("userIds")
 	statusMap := make(map[string]OnlineStatusDTO)
 	for _, idStr := range strings.Split(idsParam, ",") {
 		idStr = strings.TrimSpace(idStr)
-		if id, err := uuid.Parse(idStr); err == nil {
+		if id, pErr := uuid.Parse(idStr); pErr == nil && h.service.CanViewOnlineStatus(r.Context(), id, requesterID, requesterRole) {
 			statusMap[idStr] = h.service.GetOnlineStatus(r.Context(), id)
 		}
 	}
