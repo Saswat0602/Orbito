@@ -222,14 +222,14 @@
 **Description:** Scope `notifications.sql:FindMentionedUsers` and `ListTaskNotificationParticipants` by active status, non-deleted user, and current project/task access. In `time_entries/service.go`, enforce `checkTaskAccess` in `FindOne` and membership checks in `FindAll` (even when `detail.UserID == caller.UserID` or `taskID == nil`), group `GetSummary` by `r.TaskID` instead of non-unique `r.TaskSlug`, and recompute `TimeSpent` on `Update` whenever either `startTime` or `endTime` changes.
 
 **Acceptance criteria:**
-- [ ] Mentioning or notifying a non-member / removed member / deleted user on a `PRIVATE` task does not send them a notification or email.
-- [ ] Offboarded user (PM & OM removed) receives `403` on `GET /api/time-entries/{id}` and does not see private entries in `FindAll`.
-- [ ] `GetSummary` keeps identical slugs (`DUP-1`) from two different projects in separate buckets keyed by `TaskID`.
+- [x] Mentioning or notifying a non-member / removed member / deleted user on a `PRIVATE` task does not send them a notification or email.
+- [x] Offboarded user (PM & OM removed) receives `403` on `GET /api/time-entries/{id}` and does not see private entries in `FindAll`.
+- [x] `GetSummary` keeps identical slugs (`DUP-1`) from two different projects in separate buckets keyed by `TaskID`.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/notifications/... ./internal/modules/time_entries/...`
-- [ ] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
-- [ ] Manual check: Verify `TIME_ENTRY_AFTER_OFFBOARD` returns `403` and `TIME_SUMMARY_SLUG_COLLISION` separates buckets
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/notifications/... ./internal/modules/time_entries/...`
+- [x] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
+- [ ] Manual check: Verify `TIME_ENTRY_AFTER_OFFBOARD` returns `403` and `TIME_SUMMARY_SLUG_COLLISION` separates buckets — queued for Checkpoint 1/Task 32 live pass
 
 **Dependencies:** Checkpoint 0
 

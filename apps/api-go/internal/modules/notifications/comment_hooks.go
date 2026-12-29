@@ -144,7 +144,7 @@ func (h *CommentHooks) handle(ctx context.Context, taskID, authorID uuid.UUID, c
 	mentionPrio := sqlc.NotificationPriorityHIGH
 
 	if len(usernames) > 0 || len(userIDs) > 0 {
-		mentioned, mErr := h.repo.FindMentionedUsers(ctx, usernames, userIDs)
+		mentioned, mErr := h.repo.FindMentionedUsers(ctx, taskID, usernames, userIDs)
 		if mErr == nil {
 			for _, u := range mentioned {
 				if _, dup := notified[u.ID]; dup {

@@ -68,7 +68,7 @@ func (m *mockRepo) GetByID(_ context.Context, id uuid.UUID) (*sqlc.GetTimeEntryD
 	return &e, nil
 }
 
-func (m *mockRepo) ListFiltered(_ context.Context, taskID, userID *uuid.UUID, _, _ *time.Time) ([]sqlc.ListTimeEntriesFilteredRow, error) {
+func (m *mockRepo) ListFiltered(_ context.Context, taskID, userID *uuid.UUID, _, _ *time.Time, _ CallerContext) ([]sqlc.ListTimeEntriesFilteredRow, error) {
 	var out []sqlc.ListTimeEntriesFilteredRow
 	for _, e := range m.entries {
 		if taskID != nil && e.TaskID != *taskID {
@@ -184,4 +184,55 @@ func TestTimeEntries_StartStopTimerAndSummary(t *testing.T) {
 	rrStop := httptest.NewRecorder()
 	router.ServeHTTP(rrStop, reqStop)
 	assert.Equal(t, http.StatusOK, rrStop.Code)
+}
+
+func TestTimeEntries_OffboardingAndSummarySlugCollision(t *testing.T) {
+	repo := newMockRepo()
+	userID := uuid.New()
+	proj1, proj2 := uuid.New(), uuid.New()
+	task1, task2 := uuid.New(), uuid.New()
+	e1, e2 := uuid.New(), uuid.New()
+	now := time.Now().UTC().Truncate(time.Minute)
+
+	// Two tasks in different projects sharing the same slug "DUP-1".
+	repo.tasks[task1] = sqlc.CheckTimeEntryTaskProjectAccessRow{
+		TaskID: task1, ProjectID: proj1, Visibility: sqlc.ProjectVisibilityPRIVATE,
+		ProjectRole: sqlc.NullRole{Role: sqlc.RoleMEMBER, Valid: true},
+	}
+	repo.tasks[task2] = sqlc.CheckTimeEntryTaskProjectAccessRow{
+		TaskID: task2, ProjectID: proj2, Visibility: sqlc.ProjectVisibilityPRIVATE,
+		ProjectRole: sqlc.NullRole{Role: sqlc.RoleMEMBER, Valid: true},
+	}
+	repo.entries[e1] = sqlc.GetTimeEntryDetailByIDRow{
+		ID: e1, TaskID: task1, UserID: userID, TimeSpent: 10,
+		StartTime: pgtype.Timestamp{Time: now, Valid: true},
+		EndTime:   pgtype.Timestamp{Time: now.Add(10 * time.Minute), Valid: true},
+		TaskSlug:  "DUP-1", TaskTitle: "Project 1 Task", ProjectID: proj1, ProjectSlug: "p1", ProjectName: "P1",
+	}
+	repo.entries[e2] = sqlc.GetTimeEntryDetailByIDRow{
+		ID: e2, TaskID: task2, UserID: userID, TimeSpent: 25,
+		StartTime: pgtype.Timestamp{Time: now, Valid: true},
+		EndTime:   pgtype.Timestamp{Time: now.Add(25 * time.Minute), Valid: true},
+		TaskSlug:  "DUP-1", TaskTitle: "Project 2 Task", ProjectID: proj2, ProjectSlug: "p2", ProjectName: "P2",
+	}
+
+	svc := NewService(repo)
+	summary, err := svc.GetSummary(context.Background(), CallerContext{UserID: userID}, nil, nil, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, int32(35), summary.TotalTimeSpent)
+	require.Len(t, summary.TaskSummary, 2, "identical slugs across projects must stay separate")
+
+	// Updating only EndTime recomputes TimeSpent against existing StartTime.
+	newEnd := now.Add(45 * time.Minute).Format(time.RFC3339)
+	upd, err := svc.Update(context.Background(), e1, UpdateRequest{EndTime: &newEnd}, userID)
+	require.NoError(t, err)
+	assert.Equal(t, int32(45), upd.TimeSpent)
+
+	// Offboard user from task1 -> FindOne must deny even for entry owner (403).
+	repo.tasks[task1] = sqlc.CheckTimeEntryTaskProjectAccessRow{
+		TaskID: task1, ProjectID: proj1, Visibility: sqlc.ProjectVisibilityPRIVATE,
+	}
+	_, err = svc.FindOne(context.Background(), e1, CallerContext{UserID: userID})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "do not have access")
 }

@@ -244,20 +244,51 @@ WHERE t.id = $1
 LIMIT 1;
 
 -- name: ListTaskNotificationParticipants :many
-SELECT ta.user_id, 'assignee'::text AS role_kind FROM "task_assignees" ta WHERE ta.task_id = sqlc.arg(task_id)::uuid
-UNION
-SELECT tr.user_id, 'reporter'::text AS role_kind FROM "task_reporters" tr WHERE tr.task_id = sqlc.arg(task_id)::uuid
-UNION
-SELECT tw.user_id, 'watcher'::text AS role_kind FROM "task_watchers" tw WHERE tw.task_id = sqlc.arg(task_id)::uuid;
+SELECT participants.user_id, participants.role_kind
+FROM (
+    SELECT ta.user_id, 'assignee'::text AS role_kind FROM "task_assignees" ta WHERE ta.task_id = sqlc.arg(task_id)::uuid
+    UNION
+    SELECT tr.user_id, 'reporter'::text AS role_kind FROM "task_reporters" tr WHERE tr.task_id = sqlc.arg(task_id)::uuid
+    UNION
+    SELECT tw.user_id, 'watcher'::text AS role_kind FROM "task_watchers" tw WHERE tw.task_id = sqlc.arg(task_id)::uuid
+) participants
+JOIN "users" u ON u.id = participants.user_id AND u.deleted_at IS NULL AND u.status = 'ACTIVE'
+JOIN "tasks" t ON t.id = sqlc.arg(task_id)::uuid AND t.is_archived = false
+JOIN "projects" p ON p.id = t.project_id AND p.archive = false
+JOIN "workspaces" w ON w.id = p.workspace_id AND w.archive = false
+JOIN "organizations" o ON o.id = w.organization_id AND o.archive = false
+WHERE (
+    o.owner_id = u.id
+    OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = u.id)
+    OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = u.id))
+    OR (p.visibility = 'PUBLIC' AND (
+        EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = u.id)
+        OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = u.id)
+    ))
+);
 
 -- name: FindMentionedUsers :many
-SELECT id, username, email, first_name, last_name
-FROM "users"
-WHERE deleted_at IS NULL
+SELECT u.id, u.username, u.email, u.first_name, u.last_name
+FROM "users" u
+JOIN "tasks" t ON t.id = sqlc.arg(task_id)::uuid AND t.is_archived = false
+JOIN "projects" p ON p.id = t.project_id AND p.archive = false
+JOIN "workspaces" w ON w.id = p.workspace_id AND w.archive = false
+JOIN "organizations" o ON o.id = w.organization_id AND o.archive = false
+WHERE u.deleted_at IS NULL
+  AND u.status = 'ACTIVE'
   AND (
-    (cardinality(sqlc.arg(usernames)::text[]) > 0 AND username = ANY(sqlc.arg(usernames)::text[]))
+    (cardinality(sqlc.arg(usernames)::text[]) > 0 AND u.username = ANY(sqlc.arg(usernames)::text[]))
     OR
-    (cardinality(sqlc.arg(user_ids)::uuid[]) > 0 AND id = ANY(sqlc.arg(user_ids)::uuid[]))
+    (cardinality(sqlc.arg(user_ids)::uuid[]) > 0 AND u.id = ANY(sqlc.arg(user_ids)::uuid[]))
+  )
+  AND (
+    o.owner_id = u.id
+    OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = u.id)
+    OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = u.id))
+    OR (p.visibility = 'PUBLIC' AND (
+        EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = u.id)
+        OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = u.id)
+    ))
   );
 
 -- name: GetUserBriefForNotification :one

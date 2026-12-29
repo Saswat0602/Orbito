@@ -294,7 +294,7 @@ func (m *mockRepo) GetTaskContext(_ context.Context, _ uuid.UUID) (*sqlc.GetTask
 func (m *mockRepo) ListTaskParticipants(_ context.Context, _ uuid.UUID) ([]sqlc.ListTaskNotificationParticipantsRow, error) {
 	return m.participants, nil
 }
-func (m *mockRepo) FindMentionedUsers(_ context.Context, _ []string, _ []uuid.UUID) ([]sqlc.FindMentionedUsersRow, error) {
+func (m *mockRepo) FindMentionedUsers(_ context.Context, _ uuid.UUID, _ []string, _ []uuid.UUID) ([]sqlc.FindMentionedUsersRow, error) {
 	return m.mentioned, nil
 }
 func (m *mockRepo) GetUserBrief(_ context.Context, _ uuid.UUID) (*sqlc.GetUserBriefForNotificationRow, error) {

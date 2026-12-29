@@ -55,11 +55,28 @@ SELECT
 FROM "time_entries" te
 JOIN "tasks" t ON te.task_id = t.id
 JOIN "projects" p ON t.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
 JOIN "users" u ON te.user_id = u.id
 WHERE (sqlc.narg(task_id)::uuid IS NULL OR te.task_id = sqlc.narg(task_id))
   AND (sqlc.narg(user_id)::uuid IS NULL OR te.user_id = sqlc.narg(user_id))
   AND (sqlc.narg(start_date)::timestamp IS NULL OR te.date >= sqlc.narg(start_date))
   AND (sqlc.narg(end_date)::timestamp IS NULL OR te.date <= sqlc.narg(end_date))
+  AND (
+      sqlc.arg(is_super_admin)::boolean = true
+      OR (
+          t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              o.owner_id = sqlc.arg(caller_user_id)::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = sqlc.arg(caller_user_id)::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = sqlc.arg(caller_user_id)::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = sqlc.arg(caller_user_id)::uuid)
+              ))
+          )
+      )
+  )
 ORDER BY te.date DESC;
 
 -- name: GetActiveTimerForUser :one

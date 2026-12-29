@@ -212,7 +212,7 @@ func (s *service) FindAll(ctx context.Context, caller CallerContext, taskID, use
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.repo.ListFiltered(ctx, scopedTask, scopedUser, startDate, endDate)
+	rows, err := s.repo.ListFiltered(ctx, scopedTask, scopedUser, startDate, endDate, caller)
 	if err != nil {
 		return nil, apperror.Internal("Failed to list time entries")
 	}
@@ -228,7 +228,7 @@ func (s *service) GetSummary(ctx context.Context, caller CallerContext, userID, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.repo.ListFiltered(ctx, scopedTask, scopedUser, startDate, endDate)
+	rows, err := s.repo.ListFiltered(ctx, scopedTask, scopedUser, startDate, endDate, caller)
 	if err != nil {
 		return nil, apperror.Internal("Failed to fetch time entry summary")
 	}
@@ -245,11 +245,12 @@ func (s *service) GetSummary(ctx context.Context, caller CallerContext, userID, 
 		entries = append(entries, mapped)
 		totalMinutes += r.TimeSpent
 
-		if _, ok := taskMap[r.TaskSlug]; !ok {
-			taskOrder = append(taskOrder, r.TaskSlug)
-			taskMap[r.TaskSlug] = &TaskSummaryItem{
+		taskKey := r.TaskID.String()
+		if _, ok := taskMap[taskKey]; !ok {
+			taskOrder = append(taskOrder, taskKey)
+			taskMap[taskKey] = &TaskSummaryItem{
 				Task: TaskBrief{
-					ID:    r.TaskID.String(),
+					ID:    taskKey,
 					Title: r.TaskTitle,
 					Slug:  r.TaskSlug,
 					Project: &ProjectBrief{
@@ -260,8 +261,8 @@ func (s *service) GetSummary(ctx context.Context, caller CallerContext, userID, 
 				},
 			}
 		}
-		taskMap[r.TaskSlug].TotalTime += r.TimeSpent
-		taskMap[r.TaskSlug].Entries++
+		taskMap[taskKey].TotalTime += r.TimeSpent
+		taskMap[taskKey].Entries++
 
 		uKey := r.UserID.String()
 		if _, ok := userMap[uKey]; !ok {
@@ -306,11 +307,12 @@ func (s *service) FindOne(ctx context.Context, id uuid.UUID, caller CallerContex
 		return nil, apperror.NotFound("Time entry not found")
 	}
 
-	if detail.UserID != caller.UserID {
-		allowed, _, accErr := s.checkTaskAccess(ctx, detail.TaskID, caller, false)
-		if accErr != nil || !allowed {
-			return nil, apperror.NotFound("Time entry not found")
-		}
+	allowed, _, accErr := s.checkTaskAccess(ctx, detail.TaskID, caller, false)
+	if accErr != nil {
+		return nil, accErr
+	}
+	if !allowed {
+		return nil, apperror.Forbidden("You do not have access to this task")
 	}
 
 	resp := mapDetailRow(detail, true, true)
@@ -347,11 +349,21 @@ func (s *service) Update(ctx context.Context, id uuid.UUID, req UpdateRequest, c
 	}
 
 	var timeSpentPtr *int32
-	if startPtr != nil && endPtr != nil {
-		if !endPtr.After(*startPtr) {
+	effStart := startPtr
+	if effStart == nil && detail.StartTime.Valid {
+		t := detail.StartTime.Time
+		effStart = &t
+	}
+	effEnd := endPtr
+	if effEnd == nil && detail.EndTime.Valid {
+		t := detail.EndTime.Time
+		effEnd = &t
+	}
+	if (startPtr != nil || endPtr != nil) && effStart != nil && effEnd != nil {
+		if !effEnd.After(*effStart) {
 			return nil, apperror.BadRequest("End time must be after start time")
 		}
-		m := safeMinutes(endPtr.Sub(*startPtr).Minutes())
+		m := safeMinutes(effEnd.Sub(*effStart).Minutes())
 		timeSpentPtr = &m
 	} else if req.TimeSpent != nil {
 		m := clampPositiveInt32(*req.TimeSpent)

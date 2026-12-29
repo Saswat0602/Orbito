@@ -73,7 +73,7 @@ flowchart TD
 - [x] **Task 6**: Fix `tasks/model.go` `evaluateTaskAccess` (`ProjectContentRole` + archive checks) and `tasks.sql` deleted-user filter
 - [x] **Task 7**: Fix `task_watchers` nullable enum roles (`500`), archive/org-slug scoping, and `PRIVATE` visibility leaks
 - [x] **Task 8**: Fix `activity_log.sql` nullable `LEFT JOIN` scans (`500`) and add `PRIVATE` visibility filtering to feeds/stats
-- [ ] **Task 9**: Fix `notifications` mention/participant scoping and `time_entries` offboarding access + `TaskID` summary grouping
+- [x] **Task 9**: Fix `notifications` mention/participant scoping and `time_entries` offboarding access + `TaskID` summary grouping
 - [ ] **Task 10**: Fix `users` password-change IDOR, status org leak, `SUPER_ADMIN` update fields, and nullable profile clearing
 - [ ] **Checkpoint 1**: All P0 cross-tenant / `PRIVATE` leak and `500` crash checks pass
 

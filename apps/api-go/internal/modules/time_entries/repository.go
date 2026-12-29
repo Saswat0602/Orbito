@@ -39,7 +39,7 @@ type Repository interface {
 	CheckTaskAccess(ctx context.Context, taskID, userID uuid.UUID) (*sqlc.CheckTimeEntryTaskProjectAccessRow, error)
 	Create(ctx context.Context, p CreateParams) (uuid.UUID, error)
 	GetByID(ctx context.Context, id uuid.UUID) (*sqlc.GetTimeEntryDetailByIDRow, error)
-	ListFiltered(ctx context.Context, taskID, userID *uuid.UUID, startDate, endDate *time.Time) ([]sqlc.ListTimeEntriesFilteredRow, error)
+	ListFiltered(ctx context.Context, taskID, userID *uuid.UUID, startDate, endDate *time.Time, caller CallerContext) ([]sqlc.ListTimeEntriesFilteredRow, error)
 	GetActiveTimer(ctx context.Context, userID uuid.UUID) (*sqlc.GetActiveTimerForUserRow, error)
 	Update(ctx context.Context, p UpdateParams) (uuid.UUID, error)
 	StopTimer(ctx context.Context, id uuid.UUID, endTime time.Time, timeSpent int32, description *string) (uuid.UUID, error)
@@ -114,12 +114,14 @@ func (r *pgRepository) GetByID(ctx context.Context, id uuid.UUID) (*sqlc.GetTime
 	return &row, nil
 }
 
-func (r *pgRepository) ListFiltered(ctx context.Context, taskID, userID *uuid.UUID, startDate, endDate *time.Time) ([]sqlc.ListTimeEntriesFilteredRow, error) {
+func (r *pgRepository) ListFiltered(ctx context.Context, taskID, userID *uuid.UUID, startDate, endDate *time.Time, caller CallerContext) ([]sqlc.ListTimeEntriesFilteredRow, error) {
 	return r.queries.ListTimeEntriesFiltered(ctx, sqlc.ListTimeEntriesFilteredParams{
-		TaskID:    optUUID(taskID),
-		UserID:    optUUID(userID),
-		StartDate: optTS(startDate),
-		EndDate:   optTS(endDate),
+		TaskID:       optUUID(taskID),
+		UserID:       optUUID(userID),
+		StartDate:    optTS(startDate),
+		EndDate:      optTS(endDate),
+		IsSuperAdmin: caller.IsSuperAdmin,
+		CallerUserID: caller.UserID,
 	})
 }
 

@@ -282,19 +282,38 @@ SELECT
 FROM "time_entries" te
 JOIN "tasks" t ON te.task_id = t.id
 JOIN "projects" p ON t.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
 JOIN "users" u ON te.user_id = u.id
 WHERE ($1::uuid IS NULL OR te.task_id = $1)
   AND ($2::uuid IS NULL OR te.user_id = $2)
   AND ($3::timestamp IS NULL OR te.date >= $3)
   AND ($4::timestamp IS NULL OR te.date <= $4)
+  AND (
+      $5::boolean = true
+      OR (
+          t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false
+          AND (
+              o.owner_id = $6::uuid
+              OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = $6::uuid)
+              OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $6::uuid))
+              OR (p.visibility = 'PUBLIC' AND (
+                  EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = $6::uuid)
+                  OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = $6::uuid)
+              ))
+          )
+      )
+  )
 ORDER BY te.date DESC
 `
 
 type ListTimeEntriesFilteredParams struct {
-	TaskID    pgtype.UUID      `json:"task_id"`
-	UserID    pgtype.UUID      `json:"user_id"`
-	StartDate pgtype.Timestamp `json:"start_date"`
-	EndDate   pgtype.Timestamp `json:"end_date"`
+	TaskID       pgtype.UUID      `json:"task_id"`
+	UserID       pgtype.UUID      `json:"user_id"`
+	StartDate    pgtype.Timestamp `json:"start_date"`
+	EndDate      pgtype.Timestamp `json:"end_date"`
+	IsSuperAdmin bool             `json:"is_super_admin"`
+	CallerUserID uuid.UUID        `json:"caller_user_id"`
 }
 
 type ListTimeEntriesFilteredRow struct {
@@ -326,6 +345,8 @@ func (q *Queries) ListTimeEntriesFiltered(ctx context.Context, arg ListTimeEntri
 		arg.UserID,
 		arg.StartDate,
 		arg.EndDate,
+		arg.IsSuperAdmin,
+		arg.CallerUserID,
 	)
 	if err != nil {
 		return nil, err

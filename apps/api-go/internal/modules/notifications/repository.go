@@ -41,7 +41,7 @@ type Repository interface {
 	// Task & mention helpers
 	GetTaskContext(ctx context.Context, taskID uuid.UUID) (*sqlc.GetTaskNotificationContextRow, error)
 	ListTaskParticipants(ctx context.Context, taskID uuid.UUID) ([]sqlc.ListTaskNotificationParticipantsRow, error)
-	FindMentionedUsers(ctx context.Context, usernames []string, userIDs []uuid.UUID) ([]sqlc.FindMentionedUsersRow, error)
+	FindMentionedUsers(ctx context.Context, taskID uuid.UUID, usernames []string, userIDs []uuid.UUID) ([]sqlc.FindMentionedUsersRow, error)
 	GetUserBrief(ctx context.Context, userID uuid.UUID) (*sqlc.GetUserBriefForNotificationRow, error)
 }
 
@@ -236,8 +236,9 @@ func (r *pgRepository) ListTaskParticipants(ctx context.Context, taskID uuid.UUI
 	return r.queries.ListTaskNotificationParticipants(ctx, taskID)
 }
 
-func (r *pgRepository) FindMentionedUsers(ctx context.Context, usernames []string, userIDs []uuid.UUID) ([]sqlc.FindMentionedUsersRow, error) {
+func (r *pgRepository) FindMentionedUsers(ctx context.Context, taskID uuid.UUID, usernames []string, userIDs []uuid.UUID) ([]sqlc.FindMentionedUsersRow, error) {
 	return r.queries.FindMentionedUsers(ctx, sqlc.FindMentionedUsersParams{
+		TaskID:    taskID,
 		Usernames: usernames,
 		UserIds:   userIDs,
 	})
