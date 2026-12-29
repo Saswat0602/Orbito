@@ -13,6 +13,7 @@ import (
 	"github.com/orbito/api-go/internal/platform/crypto"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/platform/queue"
+	"github.com/orbito/api-go/internal/platform/storage"
 	"github.com/orbito/api-go/internal/shared/apperror"
 )
 
@@ -44,12 +45,25 @@ type Service interface {
 	TestEmailConfiguration(ctx context.Context, accountID uuid.UUID) (map[string]any, error)
 }
 
+// AttachmentSaver persists decoded incoming email attachments via the hardened storage layer.
+type AttachmentSaver interface {
+	SaveFile(folder, originalName string, content []byte) (storage.SaveResult, error)
+}
+
 type service struct {
 	repo     Repository
 	crypto   *crypto.FieldCrypto
 	enqueuer QueueEnqueuer
 	imapDial IMAPDialer
+	storage  AttachmentSaver
 	log      *slog.Logger
+}
+
+// AttachStorage connects the shared storage manager for persisting IMAP attachments.
+func AttachStorage(svc Service, saver AttachmentSaver) {
+	if s, ok := svc.(*service); ok {
+		s.storage = saver
+	}
 }
 
 // NewService constructs an inbox service.

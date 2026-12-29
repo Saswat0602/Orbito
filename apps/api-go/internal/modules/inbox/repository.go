@@ -40,6 +40,7 @@ type Repository interface {
 	GetMessageDetailByID(ctx context.Context, messageID uuid.UUID) (*sqlc.GetInboxMessageDetailByIDRow, error)
 	InboxMessageExists(ctx context.Context, inboxID uuid.UUID, messageID string) (bool, error)
 	InsertInboxMessage(ctx context.Context, arg sqlc.InsertInboxMessageRecordParams) (sqlc.InboxMessage, error)
+	InsertMessageAttachment(ctx context.Context, arg sqlc.InsertMessageAttachmentRecordParams) error
 	FindTaskByThreadID(ctx context.Context, projectID uuid.UUID, threadID string) (*sqlc.FindTaskByEmailThreadIDRow, error)
 	CreateCommentFromMessage(ctx context.Context, taskID, authorID uuid.UUID, content, emailMessageID string) error
 	CreateTaskFromMessageTx(ctx context.Context, msg *sqlc.GetInboxMessageDetailByIDRow, taskType sqlc.TaskType, priority sqlc.TaskPriority, userID uuid.UUID) (*sqlc.InsertTaskFromInboxMessageRow, error)
@@ -260,6 +261,10 @@ func (r *pgRepository) InboxMessageExists(ctx context.Context, inboxID uuid.UUID
 
 func (r *pgRepository) InsertInboxMessage(ctx context.Context, arg sqlc.InsertInboxMessageRecordParams) (sqlc.InboxMessage, error) {
 	return r.queries.InsertInboxMessageRecord(ctx, arg)
+}
+
+func (r *pgRepository) InsertMessageAttachment(ctx context.Context, arg sqlc.InsertMessageAttachmentRecordParams) error {
+	return r.queries.InsertMessageAttachmentRecord(ctx, arg)
 }
 
 func (r *pgRepository) FindTaskByThreadID(ctx context.Context, projectID uuid.UUID, threadID string) (*sqlc.FindTaskByEmailThreadIDRow, error) {

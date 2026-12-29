@@ -177,6 +177,9 @@ func buildPlatformDeps(cfg *config.Config, db *database.DB, appLog *slog.Logger)
 		queueEnq = queueRt
 	}
 	inboxSvc := inbox.NewService(initRepo(db, inbox.NewRepository), fieldCrypto, queueEnq, appLog)
+	if storageMgr != nil {
+		inbox.AttachStorage(inboxSvc, storageMgr)
+	}
 	if db != nil && queueRt != nil {
 		inbox.RegisterProcessor(queueRt, inboxSvc)
 	}

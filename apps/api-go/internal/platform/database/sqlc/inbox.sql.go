@@ -1029,6 +1029,39 @@ func (q *Queries) InsertInboxMessageRecord(ctx context.Context, arg InsertInboxM
 	return i, err
 }
 
+const insertMessageAttachmentRecord = `-- name: InsertMessageAttachmentRecord :exec
+INSERT INTO "message_attachments" (
+    id, message_id, filename, mime_type, size, content_id, storage_path, storage_url, created_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, CURRENT_TIMESTAMP
+)
+`
+
+type InsertMessageAttachmentRecordParams struct {
+	ID          uuid.UUID   `json:"id"`
+	MessageID   uuid.UUID   `json:"message_id"`
+	Filename    string      `json:"filename"`
+	MimeType    string      `json:"mime_type"`
+	Size        int32       `json:"size"`
+	ContentID   pgtype.Text `json:"content_id"`
+	StoragePath string      `json:"storage_path"`
+	StorageUrl  pgtype.Text `json:"storage_url"`
+}
+
+func (q *Queries) InsertMessageAttachmentRecord(ctx context.Context, arg InsertMessageAttachmentRecordParams) error {
+	_, err := q.db.Exec(ctx, insertMessageAttachmentRecord,
+		arg.ID,
+		arg.MessageID,
+		arg.Filename,
+		arg.MimeType,
+		arg.Size,
+		arg.ContentID,
+		arg.StoragePath,
+		arg.StorageUrl,
+	)
+	return err
+}
+
 const insertTaskFromInboxMessage = `-- name: InsertTaskFromInboxMessage :one
 INSERT INTO "tasks" (
     id, project_id, title, description, type, priority, status_id,

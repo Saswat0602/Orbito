@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/mail"
 	"strings"
 	"testing"
 	"time"
@@ -129,6 +130,9 @@ func (s *stubRepo) InboxMessageExists(_ context.Context, _ uuid.UUID, _ string) 
 func (s *stubRepo) InsertInboxMessage(_ context.Context, arg sqlc.InsertInboxMessageRecordParams) (sqlc.InboxMessage, error) {
 	s.inserted = append(s.inserted, arg)
 	return sqlc.InboxMessage{ID: arg.ID}, nil
+}
+func (s *stubRepo) InsertMessageAttachment(_ context.Context, _ sqlc.InsertMessageAttachmentRecordParams) error {
+	return nil
 }
 func (s *stubRepo) FindTaskByThreadID(_ context.Context, _ uuid.UUID, _ string) (*sqlc.FindTaskByEmailThreadIDRow, error) {
 	return nil, nil
@@ -315,4 +319,32 @@ func TestInboxEncryptionRulesSyncAndConvert(t *testing.T) {
 		r.ServeHTTP(rec, req)
 		assert.Equal(t, tc.status, rec.Code, "%s %s", tc.method, tc.path)
 	}
+}
+
+func TestDecodeMIMEMessage_MultipartBase64AndAttachmentFilter(t *testing.T) {
+	raw := "From: alice@example.com\r\n" +
+		"Subject: Report\r\n" +
+		"MIME-Version: 1.0\r\n" +
+		"Content-Type: multipart/mixed; boundary=\"BND\"\r\n\r\n" +
+		"--BND\r\n" +
+		"Content-Type: text/plain; charset=UTF-8\r\n" +
+		"Content-Transfer-Encoding: base64\r\n\r\n" +
+		"SGVsbG8gd29ybGQh\r\n" +
+		"--BND\r\n" +
+		"Content-Type: application/pdf; name=\"report.pdf\"\r\n" +
+		"Content-Disposition: attachment; filename=\"report.pdf\"\r\n" +
+		"Content-Transfer-Encoding: base64\r\n\r\n" +
+		"JVBERi0xLjQK\r\n" +
+		"--BND\r\n" +
+		"Content-Type: text/html; name=\"evil.html\"\r\n" +
+		"Content-Disposition: attachment; filename=\"evil.html\"\r\n\r\n" +
+		"<script>alert(1)</script>\r\n" +
+		"--BND--\r\n"
+	msg, err := mail.ReadMessage(strings.NewReader(raw))
+	require.NoError(t, err)
+	parsed := decodeMIMEMessage(msg)
+	assert.Equal(t, "Hello world!", parsed.BodyText)
+	require.Len(t, parsed.Attachments, 1)
+	assert.Equal(t, "report.pdf", parsed.Attachments[0].Filename)
+	assert.Equal(t, "%PDF-1.4\n", string(parsed.Attachments[0].Data))
 }

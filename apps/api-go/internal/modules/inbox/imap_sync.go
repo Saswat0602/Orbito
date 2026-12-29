@@ -30,8 +30,10 @@ type ParsedIMAPMessage struct {
 	FromName   string
 	ToEmails   []string
 	CcEmails   []string
-	BodyText   string
-	Date       time.Time
+	BodyText    string
+	BodyHTML    string
+	Attachments []ParsedIMAPAttachment
+	Date        time.Time
 }
 
 // IMAPClient abstracts IMAP mailbox operations for production dialers and unit tests.
@@ -153,15 +155,25 @@ func (s *service) syncAccount(ctx context.Context, target accountSyncTarget) (in
 	if fetchErr != nil {
 		errMsg := fetchErr.Error()
 		_ = s.repo.UpdateEmailAccountSyncState(ctx, acct.ID, started, &errMsg, nil, nil)
+		_ = s.repo.CreateSyncLog(ctx, sqlc.CreateEmailSyncLogParams{
+			ID: uuid.New(), ProjectID: target.projectID, StartedAt: pgtype.Timestamp{Time: started, Valid: true},
+			CompletedAt: pgtype.Timestamp{Time: time.Now().UTC(), Valid: true}, Status: sqlc.SyncStatusFAILED,
+			Error: pgtype.Text{String: errMsg, Valid: true}, MessagesProcessed: 0,
+		})
 		return 0, fetchErr
 	}
 
 	rules, _ := s.repo.ListRulesByInboxID(ctx, acct.ProjectInboxID)
 	processed := 0
+	var maxSucceededUID uint32
+	var firstFailedUID uint32
 	for i := range msgs {
 		m := &msgs[i]
 		exists, _ := s.repo.InboxMessageExists(ctx, acct.ProjectInboxID, m.MessageID)
 		if exists {
+			if m.UID > maxSucceededUID {
+				maxSucceededUID = m.UID
+			}
 			continue
 		}
 		threadID := ExtractThreadID(m.MessageID, m.InReplyTo, m.References)
@@ -170,9 +182,15 @@ func (s *service) syncAccount(ctx context.Context, target accountSyncTarget) (in
 		if len(snippet) > 160 {
 			snippet = snippet[:160]
 		}
-		headersBytes, _ := json.Marshal(map[string]any{"from": m.FromEmail, "subject": m.Subject})
-		_, insErr := s.repo.InsertInboxMessage(ctx, sqlc.InsertInboxMessageRecordParams{
-			ID:             uuid.New(),
+		headersMap := map[string]any{"from": m.FromEmail, "subject": m.Subject}
+		if outcome.Priority != nil {
+			headersMap["rulePriority"] = string(*outcome.Priority)
+		}
+		headersBytes, _ := json.Marshal(headersMap)
+		msgID := uuid.New()
+		savedAtts := s.persistIMAPAttachments(ctx, msgID, m.Attachments)
+		ins, insErr := s.repo.InsertInboxMessage(ctx, sqlc.InsertInboxMessageRecordParams{
+			ID:             msgID,
 			ProjectInboxID: acct.ProjectInboxID,
 			MessageID:      m.MessageID,
 			ImapUid:        pgtype.Int8{Int64: int64(m.UID), Valid: true},
@@ -186,24 +204,47 @@ func (s *service) syncAccount(ctx context.Context, target accountSyncTarget) (in
 			CcEmails:       emptyIfNil(m.CcEmails),
 			BccEmails:      []string{},
 			BodyText:       pgtype.Text{String: m.BodyText, Valid: m.BodyText != ""},
+			BodyHtml:       pgtype.Text{String: m.BodyHTML, Valid: m.BodyHTML != ""},
 			Snippet:        pgtype.Text{String: snippet, Valid: snippet != ""},
 			Headers:        headersBytes,
-			HasAttachments: false,
+			HasAttachments: savedAtts > 0,
 			EmailDate:      pgtype.Timestamp{Time: m.Date.UTC(), Valid: true},
 		})
 		if insErr != nil {
+			s.log.Warn("Failed to insert inbox message; holding uid_next for retry", slog.String("messageId", m.MessageID), slog.String("error", insErr.Error()))
+			if m.UID > 0 && (firstFailedUID == 0 || m.UID < firstFailedUID) {
+				firstFailedUID = m.UID
+			}
 			continue
 		}
+		if m.UID > maxSucceededUID {
+			maxSucceededUID = m.UID
+		}
 		if outcome.MarkAsSpam {
-			s.log.Debug("Marked incoming message per inbox rule", slog.String("messageId", m.MessageID))
+			_, _ = s.repo.UpdateMessageStatus(ctx, ins.ID, sqlc.MessageStatusIGNORED)
+		} else if outcome.AutoReply != "" && m.FromEmail != "" {
+			s.sendRuleAutoReply(acct, m.FromEmail, m.Subject, m.MessageID, outcome.AutoReply)
 		}
 		processed++
 	}
 
 	var nextUIDPtr *int32
-	if maxUID >= minUID && len(msgs) > 0 {
-		next := int32(maxUID + 1) // #nosec G115 -- IMAP UIDs bound well below MaxInt32 in sync ranges
-		nextUIDPtr = &next
+	if len(msgs) > 0 {
+		candidate := maxSucceededUID
+		if candidate > maxUID {
+			candidate = maxUID
+		}
+		if firstFailedUID > 0 {
+			if firstFailedUID <= minUID {
+				candidate = 0
+			} else if firstFailedUID-1 < candidate {
+				candidate = firstFailedUID - 1
+			}
+		}
+		if candidate >= minUID {
+			next := int32(candidate + 1) // #nosec G115 -- IMAP UIDs bound well below MaxInt32 in sync ranges
+			nextUIDPtr = &next
+		}
 	}
 	_ = s.repo.UpdateEmailAccountSyncState(ctx, acct.ID, started, nil, nextUIDPtr, nil)
 	_ = s.repo.CreateSyncLog(ctx, sqlc.CreateEmailSyncLogParams{
@@ -338,12 +379,72 @@ func parseFetchBuffer(buf *imapclient.FetchMessageBuffer, bodyItem *imap.FetchIt
 			if refs := mailMsg.Header.Get("References"); refs != "" {
 				res.References = strings.Fields(refs)
 			}
-			var textBuf bytes.Buffer
-			_, _ = textBuf.ReadFrom(mailMsg.Body)
-			res.BodyText = strings.TrimSpace(textBuf.String())
+			parsedBody := decodeMIMEMessage(mailMsg)
+			res.BodyText = parsedBody.BodyText
+			res.BodyHTML = parsedBody.BodyHTML
+			res.Attachments = parsedBody.Attachments
 		}
 	}
 	return res
+}
+
+func (s *service) persistIMAPAttachments(ctx context.Context, msgID uuid.UUID, atts []ParsedIMAPAttachment) int {
+	if s.storage == nil || len(atts) == 0 {
+		return 0
+	}
+	saved := 0
+	for _, att := range atts {
+		stored, err := s.storage.SaveFile("inbox/"+msgID.String(), att.Filename, att.Data)
+		if err != nil {
+			s.log.Warn("Failed to store IMAP attachment", slog.String("filename", att.Filename), slog.String("error", err.Error()))
+			continue
+		}
+		var storageURL pgtype.Text
+		if stored.URL != nil && *stored.URL != "" {
+			storageURL = pgtype.Text{String: *stored.URL, Valid: true}
+		}
+		if err := s.repo.InsertMessageAttachment(ctx, sqlc.InsertMessageAttachmentRecordParams{
+			ID:          uuid.New(),
+			MessageID:   msgID,
+			Filename:    att.Filename,
+			MimeType:    att.ContentType,
+			Size:        int32(len(att.Data)), // #nosec G115 -- capped by maxMIMEPartBytes (10 MiB)
+			ContentID:   pgtype.Text{String: att.ContentID, Valid: att.ContentID != ""},
+			StoragePath: stored.Key,
+			StorageUrl:  storageURL,
+		}); err != nil {
+			s.log.Warn("Failed to record IMAP attachment metadata", slog.String("filename", att.Filename), slog.String("error", err.Error()))
+			continue
+		}
+		saved++
+	}
+	return saved
+}
+
+func (s *service) sendRuleAutoReply(acct *sqlc.EmailAccount, toEmail, subject, inReplyTo, templateOrBody string) {
+	if !acct.SmtpHost.Valid || strings.TrimSpace(acct.SmtpHost.String) == "" {
+		return
+	}
+	pass := acct.SmtpPassword.String
+	if s.crypto != nil && pass != "" {
+		pass = s.crypto.Decrypt(pass)
+	}
+	port := int32(587)
+	if acct.SmtpPort.Valid && acct.SmtpPort.Int32 > 0 {
+		port = acct.SmtpPort.Int32
+	}
+	body := templateOrBody
+	if tpl := GetTemplateByID(templateOrBody); tpl != nil && tpl.Content != "" {
+		body = tpl.Content
+	}
+	safeTo := stripMIMECRLF(toEmail)
+	safeSubj := "Re: " + stripMIMECRLF(subject)
+	safeFrom := stripMIMECRLF(acct.EmailAddress)
+	rawMsg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nIn-Reply-To: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s",
+		safeFrom, safeTo, safeSubj, stripMIMECRLF(inReplyTo), body)
+	if err := sendSMTPMessage(acct.SmtpHost.String, port, acct.SmtpUsername.String, pass, acct.SmtpServername.String, acct.SmtpRequireTls, safeFrom, []string{safeTo}, []byte(rawMsg)); err != nil {
+		s.log.Warn("Failed to send inbox rule auto-reply", slog.String("to", safeTo), slog.String("error", err.Error()))
+	}
 }
 
 func emptyIfNil(s []string) []string {

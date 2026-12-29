@@ -678,13 +678,13 @@
 **Description:** Decode multipart/base64/quoted-printable MIME bodies and persist incoming IMAP attachments (instead of `HasAttachments: false`), execute rule outcomes (`Priority`, `MarkAsSpam`, `AutoReply`), only advance `uid_next` after `InsertInboxMessage` succeeds, and record `CreateSyncLog` when `FetchMessagesSinceUID` errors.
 
 **Acceptance criteria:**
-- [ ] Multipart/base64 email bodies decode cleanly and attachments are stored via the hardened attachment pipeline.
-- [ ] A transient insert failure does **not** advance `uid_next` (message is retried on next sync).
-- [ ] Rule `priority`, `markAsSpam`, and `autoReply` actions execute as configured; fetch errors create a sync log entry.
+- [x] Multipart/base64 email bodies decode cleanly and attachments are stored via the hardened attachment pipeline.
+- [x] A transient insert failure does **not** advance `uid_next` (message is retried on next sync).
+- [x] Rule `priority`, `markAsSpam`, and `autoReply` actions execute as configured; fetch errors create a sync log entry.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/inbox/...`
-- [ ] Build succeeds: `npm run build:api-go`
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/inbox/...`
+- [x] Build succeeds: `npm run build:api-go`
 
 **Dependencies:** Task 12, Task 14
 

@@ -263,6 +263,13 @@ INSERT INTO "inbox_messages" (
     $20, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 ) RETURNING *;
 
+-- name: InsertMessageAttachmentRecord :exec
+INSERT INTO "message_attachments" (
+    id, message_id, filename, mime_type, size, content_id, storage_path, storage_url, created_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, CURRENT_TIMESTAMP
+);
+
 -- name: FindTaskByEmailThreadID :one
 SELECT id, project_id, title, slug FROM "tasks" WHERE email_thread_id = $1 AND project_id = $2 LIMIT 1;
 
