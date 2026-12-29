@@ -11,6 +11,7 @@ func SharedTasksRoutes(h *Handler, rl *RateLimiter) chi.Router {
 	r := chi.NewRouter()
 	r.With(rl.Middleware("shared_task", 10, time.Minute)).Get("/{token}", h.GetSharedTask)
 	r.With(rl.Middleware("shared_attachment", 5, time.Minute)).Get("/{token}/attachments/{attachmentId}", h.GetSharedAttachmentURL)
+	r.With(rl.Middleware("shared_attachment_file", 20, time.Minute)).Get("/{token}/attachments/{attachmentId}/file", h.StreamSharedAttachment)
 	return r
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/orbito/api-go/internal/config"
@@ -97,8 +98,11 @@ func initRepo[T any](db *database.DB, ctor func(*database.DB) T) T {
 }
 
 func resolveFrontendURL(cfg *config.Config) string {
-	if len(cfg.CORSOrigins) > 0 && cfg.CORSOrigins[0] != "" {
-		return cfg.CORSOrigins[0]
+	if cfg != nil && strings.TrimSpace(cfg.FrontendURL) != "" {
+		return strings.TrimRight(strings.TrimSpace(cfg.FrontendURL), "/")
+	}
+	if cfg != nil && len(cfg.CORSOrigins) > 0 && strings.TrimSpace(cfg.CORSOrigins[0]) != "" {
+		return strings.TrimRight(strings.TrimSpace(cfg.CORSOrigins[0]), "/")
 	}
 	return "http://localhost:3001"
 }

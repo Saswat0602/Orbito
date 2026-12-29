@@ -777,6 +777,23 @@ func (s *service) getEntityDetails(ctx context.Context, entityType string, entit
 	return nil
 }
 
+func firstNonEmpty(a, b string) string {
+	if s := strings.TrimSpace(a); s != "" {
+		return s
+	}
+	return strings.TrimSpace(b)
+}
+
+func taskActionURL(workspaceSlug, projectSlug, taskRef string) string {
+	ws := strings.TrimSpace(workspaceSlug)
+	proj := strings.TrimSpace(projectSlug)
+	ref := strings.TrimSpace(taskRef)
+	if ws != "" && proj != "" && ref != "" {
+		return "/" + ws + "/" + proj + "/tasks/" + ref
+	}
+	return "/tasks/" + ref
+}
+
 func (s *service) NotifyTaskAssigned(ctx context.Context, taskID uuid.UUID, assigneeIDs []uuid.UUID, assignedBy uuid.UUID) error {
 	if s.repo == nil || len(assigneeIDs) == 0 {
 		return nil
@@ -787,7 +804,7 @@ func (s *service) NotifyTaskAssigned(ctx context.Context, taskID uuid.UUID, assi
 	}
 
 	entityType := "Task"
-	actionURL := "/tasks/" + taskID.String()
+	actionURL := taskActionURL(task.WorkspaceSlug, task.ProjectSlug, firstNonEmpty(task.Slug, taskID.String()))
 	prio := sqlc.NotificationPriorityHIGH
 	orgID := task.OrganizationID
 
@@ -825,7 +842,7 @@ func (s *service) NotifyTaskStatusChanged(ctx context.Context, taskID uuid.UUID,
 
 	seen := make(map[uuid.UUID]struct{})
 	entityType := "Task"
-	actionURL := "/tasks/" + taskID.String()
+	actionURL := taskActionURL(task.WorkspaceSlug, task.ProjectSlug, firstNonEmpty(task.Slug, taskID.String()))
 	orgID := task.OrganizationID
 
 	for _, p := range participants {
@@ -872,7 +889,7 @@ func (s *service) NotifyTaskDueSoon(ctx context.Context, taskID uuid.UUID) error
 
 	seen := make(map[uuid.UUID]struct{})
 	entityType := "Task"
-	actionURL := "/tasks/" + taskID.String()
+	actionURL := taskActionURL(task.WorkspaceSlug, task.ProjectSlug, firstNonEmpty(task.Slug, taskID.String()))
 	prio := sqlc.NotificationPriorityHIGH
 	orgID := task.OrganizationID
 

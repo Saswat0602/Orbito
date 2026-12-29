@@ -47,6 +47,22 @@ func (h *Handler) GetSharedAttachmentURL(w http.ResponseWriter, r *http.Request)
 	httpx.RespondJSON(w, http.StatusOK, res)
 }
 
+// StreamSharedAttachment handles GET /api/public/tasks/{token}/attachments/{attachmentId}/file.
+func (h *Handler) StreamSharedAttachment(w http.ResponseWriter, r *http.Request) {
+	attID, err := httpx.URLParamUUID(r, "attachmentId")
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
+	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+	w.Header().Set("Cache-Control", "no-store")
+	forceDownload := r.URL.Query().Get("download") == "1"
+	if err := h.service.StreamSharedAttachment(w, r, chi.URLParam(r, "token"), attID, forceDownload); err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
+}
+
 // GetWorkspaceProjects handles GET /api/public/workspaces/{workspaceSlug}/projects.
 func (h *Handler) GetWorkspaceProjects(w http.ResponseWriter, r *http.Request) {
 	res, err := h.service.GetWorkspaceProjects(r.Context(), chi.URLParam(r, "workspaceSlug"))

@@ -17,6 +17,8 @@ import {
   Eye,
   CheckCircle2,
 } from 'lucide-react';
+import DOMPurify from 'dompurify';
+import { API_BASE_URL } from '@/lib/api/endpoint';
 import { useGetPublicTaskQuery } from '@/lib/store/api/tasksApi';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -75,16 +77,28 @@ export default function PublicSharedTaskPage() {
     return <File className="h-4 w-4 text-zinc-400" />;
   };
 
-  const handleDownloadAttachment = async (attachmentId: string, fileName: string) => {
+  const apiOrigin = API_BASE_URL.replace(/\/api\/?$/, '');
+  const buildAttachmentFileUrl = (attachmentId: string, download = false) =>
+    `${API_BASE_URL}/public/tasks/${encodeURIComponent(token)}/attachments/${encodeURIComponent(attachmentId)}/file${download ? '?download=1' : ''}`;
+
+  const handleDownloadAttachment = async (attachmentId: string) => {
+    const fileFallbackUrl = buildAttachmentFileUrl(attachmentId, true);
     try {
-      const res = await fetch(`/api/public/tasks/${token}/attachments/${attachmentId}`);
+      const res = await fetch(
+        `${API_BASE_URL}/public/tasks/${encodeURIComponent(token)}/attachments/${encodeURIComponent(attachmentId)}`
+      );
       if (!res.ok) throw new Error('Failed to get attachment URL');
-      const data = await res.json();
+      const data = (await res.json()) as { url?: string };
       if (data?.url) {
-        window.open(data.url, '_blank');
+        const target = data.url.startsWith('/')
+          ? `${apiOrigin}${data.url}${data.url.includes('?') ? '&' : '?'}download=1`
+          : data.url;
+        window.open(target, '_blank', 'noopener,noreferrer');
+        return;
       }
+      window.open(fileFallbackUrl, '_blank', 'noopener,noreferrer');
     } catch {
-      window.open(`/api/public/tasks/${token}/attachments/${attachmentId}`, '_blank');
+      window.open(fileFallbackUrl, '_blank', 'noopener,noreferrer');
     }
   };
 
@@ -214,9 +228,12 @@ export default function PublicSharedTaskPage() {
                   Description
                 </h3>
                 {task.description ? (
-                  <div className="text-xs text-zinc-300 leading-relaxed whitespace-pre-wrap font-sans bg-zinc-900/30 p-4 rounded border border-zinc-850">
-                    {task.description}
-                  </div>
+                  <div
+                    className="text-xs text-zinc-300 leading-relaxed font-sans bg-zinc-900/30 p-4 rounded border border-zinc-850 space-y-2 [&_a]:text-sky-400 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:text-sm [&_h2]:font-semibold [&_code]:bg-zinc-800 [&_code]:px-1 [&_code]:rounded [&_pre]:bg-zinc-950 [&_pre]:p-2 [&_pre]:rounded [&_pre]:overflow-x-auto"
+                    dangerouslySetInnerHTML={{
+                      __html: DOMPurify.sanitize(task.description),
+                    }}
+                  />
                 ) : (
                   <p className="text-xs text-zinc-600 italic">
                     No description provided for this task.
@@ -246,8 +263,8 @@ export default function PublicSharedTaskPage() {
                             fileName: att.fileName,
                             fileSize: att.fileSize,
                             mimeType: att.mimeType,
-                            previewUrl: `/api/public/tasks/${token}/attachments/${att.id}`,
-                            downloadUrl: `/api/public/tasks/${token}/attachments/${att.id}`,
+                            previewUrl: buildAttachmentFileUrl(att.id, false),
+                            downloadUrl: buildAttachmentFileUrl(att.id, true),
                           })
                         }
                         className="flex items-center justify-between p-3 rounded-md bg-zinc-900/50 hover:bg-zinc-900 border border-zinc-800 cursor-pointer transition group"
@@ -273,7 +290,7 @@ export default function PublicSharedTaskPage() {
                             variant="ghost"
                             size="sm"
                             onClick={() =>
-                              handleDownloadAttachment(att.id, att.fileName)
+                              handleDownloadAttachment(att.id)
                             }
                             className="h-7 w-7 p-0 text-zinc-400 hover:text-zinc-100"
                             title="Download"

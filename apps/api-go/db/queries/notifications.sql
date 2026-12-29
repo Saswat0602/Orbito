@@ -236,7 +236,8 @@ LIMIT 1;
 
 -- name: GetTaskNotificationContext :one
 SELECT
-    t.id, t.title, t.slug, t.due_date, w.organization_id
+    t.id, t.title, t.slug, t.due_date, w.organization_id,
+    p.slug AS project_slug, w.slug AS workspace_slug
 FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id

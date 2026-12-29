@@ -139,7 +139,7 @@ func (h *CommentHooks) handle(ctx context.Context, taskID, authorID uuid.UUID, c
 	}
 
 	entityType := "Task"
-	actionURL := "/tasks/" + taskCtx.Slug
+	actionURL := taskActionURL(taskCtx.WorkspaceSlug, taskCtx.ProjectSlug, firstNonEmpty(taskCtx.Slug, taskCtx.ID.String()))
 	orgID := taskCtx.OrganizationID
 	mentionPrio := sqlc.NotificationPriorityHIGH
 
@@ -179,7 +179,7 @@ func (h *CommentHooks) handle(ctx context.Context, taskID, authorID uuid.UUID, c
 							"mentionedUser": map[string]any{"name": mentionedName},
 							"entity":        map[string]any{"title": taskCtx.Title, "key": taskCtx.Slug},
 							"textContent":   strings.ReplaceAll(sanitize.Text(content), "&nbsp;", " "),
-							"entityUrl":     h.frontendURL + "/tasks/" + taskCtx.Slug,
+							"entityUrl":     strings.TrimRight(h.frontendURL, "/") + actionURL,
 						},
 					)
 				}

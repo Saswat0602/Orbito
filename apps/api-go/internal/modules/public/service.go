@@ -3,6 +3,7 @@ package public
 import (
 	"context"
 	"math"
+	"net/http"
 	"strings"
 	"time"
 
@@ -17,10 +18,16 @@ type URLResolver interface {
 	PresignGetURL(ctx context.Context, key string) (string, error)
 }
 
+// FileStreamer optionally streams stored attachment bytes directly without requiring session auth.
+type FileStreamer interface {
+	Stream(w http.ResponseWriter, r *http.Request, key string, forceAttachment bool) error
+}
+
 // Service implements read-only public endpoint queries and sanitization.
 type Service interface {
 	GetSharedTaskByToken(ctx context.Context, token string) (*SharedTaskResponse, error)
 	GetSharedAttachmentURL(ctx context.Context, token string, attachmentID uuid.UUID) (*AttachmentURLResponse, error)
+	StreamSharedAttachment(w http.ResponseWriter, r *http.Request, token string, attachmentID uuid.UUID, forceAttachment bool) error
 	GetWorkspaceProjects(ctx context.Context, workspaceSlug string) ([]ProjectResponse, error)
 	GetPublicProject(ctx context.Context, workspaceSlug, projectSlug string) (*ProjectResponse, error)
 	GetProjectStatuses(ctx context.Context, projectSlug string) ([]StatusResponse, error)
@@ -90,16 +97,59 @@ func (s *service) GetSharedAttachmentURL(ctx context.Context, token string, atta
 	if att == nil {
 		return nil, apperror.NotFound("Share link or attachment not found or expired")
 	}
-	if att.Url.Valid && strings.TrimSpace(att.Url.String) != "" {
-		return &AttachmentURLResponse{URL: att.Url.String}, nil
-	}
-	if att.StorageKey.Valid && strings.TrimSpace(att.StorageKey.String) != "" && s.urlResolver != nil {
-		u, uErr := s.urlResolver.PresignGetURL(ctx, att.StorageKey.String)
-		if uErr == nil && u != "" {
-			return &AttachmentURLResponse{URL: u}, nil
+	if att.StorageKey.Valid && strings.TrimSpace(att.StorageKey.String) != "" {
+		if s.urlResolver != nil {
+			if u, uErr := s.urlResolver.PresignGetURL(ctx, att.StorageKey.String); uErr == nil && u != "" {
+				return &AttachmentURLResponse{URL: u}, nil
+			}
+		}
+		if _, ok := s.urlResolver.(FileStreamer); ok {
+			return &AttachmentURLResponse{URL: "/api/public/tasks/" + token + "/attachments/" + attachmentID.String() + "/file"}, nil
 		}
 	}
+	if att.Url.Valid && strings.TrimSpace(att.Url.String) != "" {
+		rawURL := strings.TrimSpace(att.Url.String)
+		// Avoid sending unauthenticated public viewers to protected /api/uploads/* endpoints.
+		if strings.Contains(rawURL, "/uploads/") {
+			return &AttachmentURLResponse{URL: "/api/public/tasks/" + token + "/attachments/" + attachmentID.String() + "/file"}, nil
+		}
+		return &AttachmentURLResponse{URL: rawURL}, nil
+	}
 	return nil, apperror.BadRequest("Attachment URL not available")
+}
+
+func (s *service) StreamSharedAttachment(w http.ResponseWriter, r *http.Request, token string, attachmentID uuid.UUID, forceAttachment bool) error {
+	if err := s.ensureRepo(); err != nil {
+		return err
+	}
+	att, err := s.repo.GetShareAttachmentByID(r.Context(), token, attachmentID)
+	if err != nil {
+		return err
+	}
+	if att == nil {
+		return apperror.NotFound("Share link or attachment not found or expired")
+	}
+	if att.StorageKey.Valid && strings.TrimSpace(att.StorageKey.String) != "" {
+		if streamer, ok := s.urlResolver.(FileStreamer); ok {
+			return streamer.Stream(w, r, att.StorageKey.String, forceAttachment)
+		}
+		if s.urlResolver != nil {
+			if u, uErr := s.urlResolver.PresignGetURL(r.Context(), att.StorageKey.String); uErr == nil && u != "" {
+				http.Redirect(w, r, u, http.StatusFound)
+				return nil
+			}
+		}
+	}
+	if att.Url.Valid {
+		rawURL := strings.TrimSpace(att.Url.String)
+		if strings.HasPrefix(rawURL, "https://") || strings.HasPrefix(rawURL, "http://") {
+			if !strings.Contains(rawURL, "/uploads/") {
+				http.Redirect(w, r, rawURL, http.StatusFound)
+				return nil
+			}
+		}
+	}
+	return apperror.NotFound("Attachment file not available")
 }
 
 func (s *service) GetWorkspaceProjects(ctx context.Context, workspaceSlug string) ([]ProjectResponse, error) {

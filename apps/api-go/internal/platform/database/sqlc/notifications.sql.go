@@ -685,7 +685,8 @@ func (q *Queries) GetNotificationEntityWorkspace(ctx context.Context, id uuid.UU
 
 const getTaskNotificationContext = `-- name: GetTaskNotificationContext :one
 SELECT
-    t.id, t.title, t.slug, t.due_date, w.organization_id
+    t.id, t.title, t.slug, t.due_date, w.organization_id,
+    p.slug AS project_slug, w.slug AS workspace_slug
 FROM "tasks" t
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
@@ -699,6 +700,8 @@ type GetTaskNotificationContextRow struct {
 	Slug           string           `json:"slug"`
 	DueDate        pgtype.Timestamp `json:"due_date"`
 	OrganizationID uuid.UUID        `json:"organization_id"`
+	ProjectSlug    string           `json:"project_slug"`
+	WorkspaceSlug  string           `json:"workspace_slug"`
 }
 
 func (q *Queries) GetTaskNotificationContext(ctx context.Context, id uuid.UUID) (GetTaskNotificationContextRow, error) {
@@ -710,6 +713,8 @@ func (q *Queries) GetTaskNotificationContext(ctx context.Context, id uuid.UUID) 
 		&i.Slug,
 		&i.DueDate,
 		&i.OrganizationID,
+		&i.ProjectSlug,
+		&i.WorkspaceSlug,
 	)
 	return i, err
 }

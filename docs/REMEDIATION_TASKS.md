@@ -542,13 +542,13 @@
 **Description:** Update `cmd/api/deps.go:96-103` and `admin/service.go:329-331` to use `cfg.FrontendURL` instead of `cfg.CORSOrigins[0]`; update all 5 `/tasks/{slug|id}` links (`comment_hooks.go:142,182`, `notifications/service.go:790,828,875`) to real frontend routes (`/{workspaceSlug}/{projectSlug}/tasks?...`); and fix `apps/frontend/src/app/public/task/[token]/page.tsx` to use `API_BASE_URL`, unwrap `{ url }` JSON (or stream bytes via Task 11's signed/public download URL) for lightbox/download, and safely render sanitized rich-text HTML descriptions.
 
 **Acceptance criteria:**
-- [ ] Password reset, mention, and comment emails contain `cfg.FrontendURL` and route to a valid Next.js page (zero `/tasks/` 404s).
-- [ ] Public shared task page renders descriptions cleanly (no raw HTML tags) and opens/downloads attachments inside the lightbox without rendering JSON.
+- [x] Password reset, mention, and comment emails contain `cfg.FrontendURL` and route to a valid Next.js page (zero `/tasks/` 404s).
+- [x] Public shared task page renders descriptions cleanly (no raw HTML tags) and opens/downloads attachments inside the lightbox without rendering JSON.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/notifications/... ./internal/modules/public/... && npm run typecheck`
-- [ ] Build succeeds: `npm run build`
-- [ ] Manual check: Capture mention email via fake SMTP and open URL; open public share attachment lightbox
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/notifications/... ./internal/modules/public/... && npm run typecheck`
+- [x] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build`
+- [ ] Manual check: Capture mention email via fake SMTP and open URL; open public share attachment lightbox — queued for Task 31
 
 **Dependencies:** Task 11, Task 17
 
