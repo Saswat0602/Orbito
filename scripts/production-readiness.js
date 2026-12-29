@@ -54,6 +54,31 @@ check(
   'apps/api-go/bin/orbitoctl is missing. Run: npm run ctl --workspace=@orbito/api-go'
 );
 
+// 1b. Check built artifacts aren't stale relative to HEAD commit timestamp
+try {
+  const headTs = Number(execSync('git log -1 --format=%ct', { cwd: ROOT_DIR, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim());
+  const apiBin = path.join(ROOT_DIR, 'apps/api-go/bin/api');
+  if (fs.existsSync(apiBin) && headTs > 0) {
+    const binTs = Math.floor(fs.statSync(apiBin).mtimeMs / 1000);
+    if (binTs < headTs) {
+      check('Go API Binary Freshness', false, 'apps/api-go/bin/api predates HEAD commit. Rebuild via: npm run build:api-go', process.env.NODE_ENV !== 'production');
+    } else {
+      check('Go API Binary Freshness', true, '');
+    }
+  }
+  const nextBuildId = path.join(ROOT_DIR, 'apps/frontend/.next/BUILD_ID');
+  if (fs.existsSync(nextBuildId) && headTs > 0) {
+    const nextTs = Math.floor(fs.statSync(nextBuildId).mtimeMs / 1000);
+    if (nextTs < headTs) {
+      check('Frontend Build Freshness', false, 'apps/frontend/.next/BUILD_ID predates HEAD commit. Rebuild via: npm run build:frontend', process.env.NODE_ENV !== 'production');
+    } else {
+      check('Frontend Build Freshness', true, '');
+    }
+  }
+} catch {
+  // git may be absent inside minimal release containers
+}
+
 // 2. Check Docker & Orchestration Files
 console.log('\n🐳 2. Verifying Container & Deployment Configuration...');
 check(
@@ -153,7 +178,7 @@ if (fs.existsSync(envFilePath)) {
   }
 }
 
-// 4. Database Migrations Status
+// 4. Database Migrations Status (fail closed — never report false green)
 console.log('\n🗄️  4. Checking Database Migrations...');
 try {
   const migrationStatus = execSync(
@@ -166,8 +191,7 @@ try {
   check(
     'Goose Database Migrations In Sync',
     false,
-    'Failed to query database migration status. Ensure PostgreSQL is reachable and orbitoctl is built.',
-    true
+    'Failed to query database migration status. Ensure PostgreSQL is reachable and orbitoctl is built.'
   );
 }
 

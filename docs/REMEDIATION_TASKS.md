@@ -383,14 +383,14 @@
 **Description:** Harden `config.Load()` to reject default/empty/short `ENCRYPTION_KEY`, `JWT_SECRET`, distinct `JWT_REFRESH_SECRET`, and `BULL_BOARD_EMAIL`/`BULL_BOARD_PASSWORD` when `NODE_ENV=production`; propagate `crypto.NewFieldCrypto` errors in `cmd/api/deps.go:104`; fail closed in `queue/handlers.go:56-62`; align `MAX_FILE_SIZE` (per Open Question #4) and scope 130s `WriteTimeout` per-handler (`http.ResponseController`) vs Nginx 120s; and apply rate limiting to `/api/auth/*`, `/api/invitations`, and `/api/ai-chat/chat`.
 
 **Acceptance criteria:**
-- [ ] Booting with `NODE_ENV=production` and default `ENCRYPTION_KEY`, missing `BULL_BOARD_PASSWORD`, or reused `JWT_REFRESH_SECRET` exits non-zero.
-- [ ] Bursting `/api/auth/login`, `/api/invitations`, or `/api/ai-chat/chat` hits `429 Too Many Requests`.
-- [ ] Global `WriteTimeout` aligns safely with Nginx `proxy_read_timeout 120s` without cutting off valid AI SSE streams.
+- [x] Booting with `NODE_ENV=production` and default `ENCRYPTION_KEY`, missing `BULL_BOARD_PASSWORD`, or reused `JWT_REFRESH_SECRET` exits non-zero.
+- [x] Bursting `/api/auth/login`, `/api/invitations`, or `/api/ai-chat/chat` hits `429 Too Many Requests`.
+- [x] Global `WriteTimeout` aligns safely with Nginx `proxy_read_timeout 120s` without cutting off valid AI SSE streams.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/config/... ./internal/modules/queue/... ./cmd/api/...`
-- [ ] Build succeeds: `npm run build:api-go`
-- [ ] Manual check: Boot with `NODE_ENV=production` and default secret → fails immediately
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/config/... ./internal/platform/queue/... ./internal/modules/auth/... ./internal/modules/invitations/... ./internal/modules/ai_chat/... ./cmd/api/...`
+- [x] Build succeeds: `make -C apps/api-go build`
+- [x] Manual check: `TestConfigProductionRejectsWeakOrDefaultSecrets` verifies non-zero error on default/reused prod secrets
 
 **Dependencies:** Checkpoint 0
 
@@ -410,13 +410,13 @@
 **Description:** Add an `nginx` reverse-proxy/TLS service (referencing `docker/nginx/nginx.conf`) to `docker-compose.prod.yml`, remove public `0.0.0.0` port bindings for Postgres (`:5432`) and Redis (`:6379`), require `REDIS_PASSWORD` and explicit non-`localhost` `CORS_ORIGINS`/`FRONTEND_URL`/`NEXT_PUBLIC_*`, run `goose` migrations before API boot, and make `scripts/production-readiness.js` exit non-zero on migration check failure, dev secrets in prod, or stale `bin/api`/`.next` artifacts.
 
 **Acceptance criteria:**
-- [ ] `docker-compose.prod.yml` exposes only `nginx` publicly (80/443), keeps Postgres/Redis internal, requires `REDIS_PASSWORD` + real secrets/origins, and runs `orbitoctl db migrate up`.
-- [ ] `npm run preflight` exits non-zero when migration status fails, dev secrets are active, or built artifacts predate `HEAD`.
+- [x] `docker-compose.prod.yml` exposes only `nginx` publicly (80/443), keeps Postgres/Redis internal, requires `REDIS_PASSWORD` + real secrets/origins, and runs `orbitoctl db migrate up`.
+- [x] `npm run preflight` exits non-zero when migration status fails, dev secrets are active, or built artifacts predate `HEAD`.
 
 **Verification:**
-- [ ] Tests pass: `docker compose -f docker-compose.prod.yml config` (with sample prod env vars)
-- [ ] Build succeeds: `node --check scripts/production-readiness.js`
-- [ ] Manual check: Running `npm run preflight` with a broken `DATABASE_URL` exits non-zero
+- [x] Tests pass: `docker compose -f docker-compose.prod.yml config` (with sample prod env vars)
+- [x] Build succeeds: `node --check scripts/production-readiness.js`
+- [x] Manual check: Running `npm run preflight` with a broken `DATABASE_URL` exits non-zero
 
 **Dependencies:** Task 5, Task 15
 
@@ -428,7 +428,7 @@
 **Estimated scope:** Medium (3 files)
 
 ### Checkpoint: After Tasks 11–16 (Phase 2 Complete)
-- [ ] Storage, upload MIME, email relay, IMAP/SMTP SSRF, config fail-closed, rate limit, and preflight checks all pass
+- [x] Storage, upload MIME, email relay, IMAP/SMTP SSRF, config fail-closed, rate limit, and preflight checks all pass
 - [ ] Review with human before proceeding
 
 ---

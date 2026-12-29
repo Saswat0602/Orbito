@@ -3,11 +3,17 @@
 # =============================================================================
 # Usage:
 #   docker compose -f docker-compose.prod.yml up -d --build
+#
+# Required env vars in production:
+#   POSTGRES_PASSWORD, REDIS_PASSWORD, JWT_SECRET, JWT_REFRESH_SECRET,
+#   ENCRYPTION_KEY, BULL_BOARD_EMAIL, BULL_BOARD_PASSWORD,
+#   FRONTEND_URL, CORS_ORIGINS, NEXT_PUBLIC_API_BASE_URL,
+#   NEXT_PUBLIC_SOCKET_URL, NEXT_PUBLIC_APP_URL
 # =============================================================================
 
 services:
   # ---------------------------------------------------------------------------
-  # 1. PostgreSQL Relational Database
+  # 1. PostgreSQL Relational Database (Internal network only)
   # ---------------------------------------------------------------------------
   postgres:
     image: postgres:16-alpine
@@ -15,7 +21,7 @@ services:
     restart: always
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-orbito}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-orbito_secure_password_replace_in_prod}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
       POSTGRES_DB: ${POSTGRES_DB:-orbito}
     volumes:
       - postgres_prod_data:/var/lib/postgresql/data
@@ -27,45 +33,27 @@ services:
       start_period: 10s
     networks:
       - orbito-prod-network
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
 
   # ---------------------------------------------------------------------------
-  # 2. Redis Key-Value Store & BullMQ Queue
+  # 2. Redis Key-Value Store & Asynq Queue (Internal network only, password required)
   # ---------------------------------------------------------------------------
   redis:
     image: redis:7-alpine
     container_name: orbito-prod-redis
     restart: always
-    command: >
-      sh -c '
-        if [ -n "$$REDIS_PASSWORD" ]; then
-          redis-server --requirepass "$$REDIS_PASSWORD" --appendonly yes
-        else
-          redis-server --appendonly yes
-        fi
-      '
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD must be set}", "--appendonly", "yes"]
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
     volumes:
       - redis_prod_data:/data
     healthcheck:
-      test: >
-        sh -c '
-          if [ -n "$$REDIS_PASSWORD" ]; then
-            redis-cli -a "$$REDIS_PASSWORD" ping | grep PONG
-          else
-            redis-cli ping | grep PONG
-          fi
-        '
+      test: ["CMD-SHELL", "redis-cli -a \"$REDIS_PASSWORD\" ping | grep PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 5s
     networks:
       - orbito-prod-network
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
 
   # ---------------------------------------------------------------------------
   # 3. Database Migration Runner (Embedded goose migrations via orbitoctl)
@@ -77,7 +65,7 @@ services:
     container_name: orbito-prod-migration
     entrypoint: ["/app/bin/orbitoctl", "db", "migrate", "up"]
     environment:
-      DATABASE_URL: ${DATABASE_URL:-postgresql://orbito:orbito_secure_password_replace_in_prod@postgres:5432/orbito?sslmode=disable}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
     depends_on:
       postgres:
         condition: service_healthy
@@ -86,7 +74,7 @@ services:
     restart: "no"
 
   # ---------------------------------------------------------------------------
-  # 4. Backend REST API & Real-time WebSockets Gateway (Go)
+  # 4. Backend REST API & Real-time WebSockets Gateway (Go, internal network)
   # ---------------------------------------------------------------------------
   backend:
     build:
@@ -97,14 +85,15 @@ services:
     env_file:
       - .env
     environment:
+      NODE_ENV: production
       APP_ENV: production
       PORT: 3000
-      DATABASE_URL: ${DATABASE_URL:-postgresql://orbito:orbito_secure_password_replace_in_prod@postgres:5432/orbito?schema=public}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3001}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3001}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+      FRONTEND_URL: ${FRONTEND_URL:?FRONTEND_URL must be set}
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS must be set}
       UPLOAD_DEST: /app/uploads
     volumes:
       - backend_uploads:/app/uploads
@@ -121,22 +110,20 @@ services:
         condition: service_healthy
       migration:
         condition: service_completed_successfully
-    ports:
-      - "3000:3000"
     networks:
       - orbito-prod-network
 
   # ---------------------------------------------------------------------------
-  # 5. Frontend Web Application (Next.js 16 Standalone)
+  # 5. Frontend Web Application (Next.js 16 Standalone, internal network)
   # ---------------------------------------------------------------------------
   frontend:
     build:
       context: .
       dockerfile: docker/Dockerfile.frontend.prod
       args:
-        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:3000/api}
-        NEXT_PUBLIC_SOCKET_URL: ${NEXT_PUBLIC_SOCKET_URL:-http://localhost:3000}
-        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3001}
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:?NEXT_PUBLIC_API_BASE_URL must be set}
+        NEXT_PUBLIC_SOCKET_URL: ${NEXT_PUBLIC_SOCKET_URL:?NEXT_PUBLIC_SOCKET_URL must be set}
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:?NEXT_PUBLIC_APP_URL must be set}
     container_name: orbito-prod-frontend
     restart: always
     environment:
@@ -146,8 +133,26 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    networks:
+      - orbito-prod-network
+
+  # ---------------------------------------------------------------------------
+  # 6. Nginx Reverse Proxy (Only public ingress; terminate TLS here/upstream LB)
+  # ---------------------------------------------------------------------------
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: orbito-prod-nginx
+    restart: always
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     ports:
-      - "3001:3001"
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_started
     networks:
       - orbito-prod-network
 
@@ -169,4 +174,3 @@ networks:
   orbito-prod-network:
     name: orbito_prod_network
     driver: bridge
-
