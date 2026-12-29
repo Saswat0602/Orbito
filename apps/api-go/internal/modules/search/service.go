@@ -59,12 +59,17 @@ func (s *service) GlobalSearch(ctx context.Context, req GlobalRequest, userID uu
 	}
 
 	escaped := escapeLikePattern(qTrimmed)
+	subLimit := limit
 	subOffset := offset
 	if entityType == "all" {
 		subOffset = 0
+		subLimit = offset + limit
+		if subLimit > 200 {
+			subLimit = 200
+		}
 	}
 
-	results, collectErr := s.collectGlobalResults(ctx, escaped, qTrimmed, entityType, scopes, filterOrg, filterWs, filterProj, limit, subOffset)
+	results, collectErr := s.collectGlobalResults(ctx, escaped, qTrimmed, entityType, scopes, filterOrg, filterWs, filterProj, subLimit, subOffset)
 	if collectErr != nil {
 		return nil, collectErr
 	}

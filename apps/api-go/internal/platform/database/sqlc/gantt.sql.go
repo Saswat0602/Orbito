@@ -230,7 +230,7 @@ func (q *Queries) ListTaskDependenciesForGantt(ctx context.Context, projectID uu
 const listTasksForProjectGantt = `-- name: ListTasksForProjectGantt :many
 SELECT
     t.id, t.title, t.slug, t.start_date, t.due_date, t.priority, t.type, t.parent_task_id, t.story_points,
-    ts.name AS status_name, ts.color AS status_color
+    ts.name AS status_name, ts.color AS status_color, ts.category AS status_category
 FROM "tasks" t
 JOIN "task_statuses" ts ON t.status_id = ts.id
 WHERE t.project_id = $1
@@ -238,17 +238,18 @@ ORDER BY t.created_at ASC
 `
 
 type ListTasksForProjectGanttRow struct {
-	ID           uuid.UUID        `json:"id"`
-	Title        string           `json:"title"`
-	Slug         string           `json:"slug"`
-	StartDate    pgtype.Timestamp `json:"start_date"`
-	DueDate      pgtype.Timestamp `json:"due_date"`
-	Priority     TaskPriority     `json:"priority"`
-	Type         TaskType         `json:"type"`
-	ParentTaskID pgtype.UUID      `json:"parent_task_id"`
-	StoryPoints  pgtype.Int4      `json:"story_points"`
-	StatusName   string           `json:"status_name"`
-	StatusColor  string           `json:"status_color"`
+	ID             uuid.UUID        `json:"id"`
+	Title          string           `json:"title"`
+	Slug           string           `json:"slug"`
+	StartDate      pgtype.Timestamp `json:"start_date"`
+	DueDate        pgtype.Timestamp `json:"due_date"`
+	Priority       TaskPriority     `json:"priority"`
+	Type           TaskType         `json:"type"`
+	ParentTaskID   pgtype.UUID      `json:"parent_task_id"`
+	StoryPoints    pgtype.Int4      `json:"story_points"`
+	StatusName     string           `json:"status_name"`
+	StatusColor    string           `json:"status_color"`
+	StatusCategory StatusCategory   `json:"status_category"`
 }
 
 func (q *Queries) ListTasksForProjectGantt(ctx context.Context, projectID uuid.UUID) ([]ListTasksForProjectGanttRow, error) {
@@ -272,6 +273,7 @@ func (q *Queries) ListTasksForProjectGantt(ctx context.Context, projectID uuid.U
 			&i.StoryPoints,
 			&i.StatusName,
 			&i.StatusColor,
+			&i.StatusCategory,
 		); err != nil {
 			return nil, err
 		}
@@ -286,7 +288,7 @@ func (q *Queries) ListTasksForProjectGantt(ctx context.Context, projectID uuid.U
 const listTasksForSprintGantt = `-- name: ListTasksForSprintGantt :many
 SELECT
     t.id, t.title, t.slug, t.start_date, t.due_date, t.priority, t.type, t.parent_task_id, t.story_points,
-    ts.name AS status_name, ts.color AS status_color
+    ts.name AS status_name, ts.color AS status_color, ts.category AS status_category
 FROM "tasks" t
 JOIN "task_statuses" ts ON t.status_id = ts.id
 JOIN "sprints" s ON s.id = t.sprint_id AND s.project_id = t.project_id
@@ -295,17 +297,18 @@ ORDER BY t.created_at ASC
 `
 
 type ListTasksForSprintGanttRow struct {
-	ID           uuid.UUID        `json:"id"`
-	Title        string           `json:"title"`
-	Slug         string           `json:"slug"`
-	StartDate    pgtype.Timestamp `json:"start_date"`
-	DueDate      pgtype.Timestamp `json:"due_date"`
-	Priority     TaskPriority     `json:"priority"`
-	Type         TaskType         `json:"type"`
-	ParentTaskID pgtype.UUID      `json:"parent_task_id"`
-	StoryPoints  pgtype.Int4      `json:"story_points"`
-	StatusName   string           `json:"status_name"`
-	StatusColor  string           `json:"status_color"`
+	ID             uuid.UUID        `json:"id"`
+	Title          string           `json:"title"`
+	Slug           string           `json:"slug"`
+	StartDate      pgtype.Timestamp `json:"start_date"`
+	DueDate        pgtype.Timestamp `json:"due_date"`
+	Priority       TaskPriority     `json:"priority"`
+	Type           TaskType         `json:"type"`
+	ParentTaskID   pgtype.UUID      `json:"parent_task_id"`
+	StoryPoints    pgtype.Int4      `json:"story_points"`
+	StatusName     string           `json:"status_name"`
+	StatusColor    string           `json:"status_color"`
+	StatusCategory StatusCategory   `json:"status_category"`
 }
 
 func (q *Queries) ListTasksForSprintGantt(ctx context.Context, sprintID pgtype.UUID) ([]ListTasksForSprintGanttRow, error) {
@@ -329,6 +332,7 @@ func (q *Queries) ListTasksForSprintGantt(ctx context.Context, sprintID pgtype.U
 			&i.StoryPoints,
 			&i.StatusName,
 			&i.StatusColor,
+			&i.StatusCategory,
 		); err != nil {
 			return nil, err
 		}

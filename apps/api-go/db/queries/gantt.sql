@@ -16,7 +16,7 @@ WHERE project_id = $1;
 -- name: ListTasksForProjectGantt :many
 SELECT
     t.id, t.title, t.slug, t.start_date, t.due_date, t.priority, t.type, t.parent_task_id, t.story_points,
-    ts.name AS status_name, ts.color AS status_color
+    ts.name AS status_name, ts.color AS status_color, ts.category AS status_category
 FROM "tasks" t
 JOIN "task_statuses" ts ON t.status_id = ts.id
 WHERE t.project_id = $1
@@ -25,7 +25,7 @@ ORDER BY t.created_at ASC;
 -- name: ListTasksForSprintGantt :many
 SELECT
     t.id, t.title, t.slug, t.start_date, t.due_date, t.priority, t.type, t.parent_task_id, t.story_points,
-    ts.name AS status_name, ts.color AS status_color
+    ts.name AS status_name, ts.color AS status_color, ts.category AS status_category
 FROM "tasks" t
 JOIN "task_statuses" ts ON t.status_id = ts.id
 JOIN "sprints" s ON s.id = t.sprint_id AND s.project_id = t.project_id

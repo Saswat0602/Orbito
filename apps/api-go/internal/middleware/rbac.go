@@ -243,40 +243,56 @@ func RequireScopeRole(resolver RBACResolver, minRole Role, scopeType ScopeType, 
 				return
 			}
 
-			if strings.Contains(scopeValue, ",") {
-				scopeValue = strings.TrimSpace(strings.Split(scopeValue, ",")[0])
-			}
-
-			resolvedID, projInfo, err := resolveScope(r.Context(), resolver, scopeType, scopeValue)
-			if err != nil {
-				httpx.RespondError(w, r, apperror.NotFound(getScopeNotFoundMessage(scopeType)))
-				return
-			}
-
-			memberRole, err := resolveMemberRole(r.Context(), resolver, scopeType, userUUID, resolvedID, projInfo)
-			if err != nil || memberRole == "" {
-				// Same-tenant read-only fallback for PUBLIC projects when caller belongs to workspace or org
-				if scopeType == ScopeProject && projInfo != nil && projInfo.Visibility == "PUBLIC" {
-					method := strings.ToUpper(r.Method)
-					isReadOnly := method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
-					if isReadOnly && RoleRank[RoleViewer] >= RoleRank[minRole] && canReadPublicProject(r.Context(), resolver, userUUID, projInfo) {
-						ctx := WithScopeID(r.Context(), resolvedID)
-						ctx = WithMemberRole(ctx, RoleViewer)
-						next.ServeHTTP(w, r.WithContext(ctx))
-						return
-					}
+			rawValues := strings.Split(scopeValue, ",")
+			scopeValues := make([]string, 0, len(rawValues))
+			for _, part := range rawValues {
+				if trimmed := strings.TrimSpace(part); trimmed != "" {
+					scopeValues = append(scopeValues, trimmed)
 				}
-				httpx.RespondError(w, r, apperror.Forbidden("Not a member of this scope"))
+			}
+			if len(scopeValues) == 0 {
+				httpx.RespondError(w, r, apperror.Forbidden("Scope id missing"))
 				return
 			}
 
-			if RoleRank[memberRole] < RoleRank[minRole] {
-				httpx.RespondError(w, r, apperror.Forbidden("Insufficient role"))
-				return
+			var firstResolvedID uuid.UUID
+			var firstMemberRole Role
+			for idx, sv := range scopeValues {
+				resolvedID, projInfo, err := resolveScope(r.Context(), resolver, scopeType, sv)
+				if err != nil {
+					httpx.RespondError(w, r, apperror.NotFound(getScopeNotFoundMessage(scopeType)))
+					return
+				}
+
+				memberRole, err := resolveMemberRole(r.Context(), resolver, scopeType, userUUID, resolvedID, projInfo)
+				if err != nil || memberRole == "" {
+					// Same-tenant read-only fallback for PUBLIC projects when caller belongs to workspace or org
+					if scopeType == ScopeProject && projInfo != nil && projInfo.Visibility == "PUBLIC" {
+						method := strings.ToUpper(r.Method)
+						isReadOnly := method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
+						if isReadOnly && RoleRank[RoleViewer] >= RoleRank[minRole] && canReadPublicProject(r.Context(), resolver, userUUID, projInfo) {
+							if idx == 0 {
+								firstResolvedID = resolvedID
+								firstMemberRole = RoleViewer
+							}
+							continue
+						}
+					}
+					httpx.RespondError(w, r, apperror.Forbidden("Not a member of this scope"))
+					return
+				}
+				if RoleRank[memberRole] < RoleRank[minRole] {
+					httpx.RespondError(w, r, apperror.Forbidden("Insufficient role"))
+					return
+				}
+				if idx == 0 {
+					firstResolvedID = resolvedID
+					firstMemberRole = memberRole
+				}
 			}
 
-			ctx := WithScopeID(r.Context(), resolvedID)
-			ctx = WithMemberRole(ctx, memberRole)
+			ctx := WithScopeID(r.Context(), firstResolvedID)
+			ctx = WithMemberRole(ctx, firstMemberRole)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

@@ -210,12 +210,24 @@ func (s *service) buildTaskItems(
 			parentPtr = &p
 		}
 
+		var progress int
+		switch r.StatusCategory {
+		case sqlc.StatusCategoryDONE:
+			progress = 100
+		case sqlc.StatusCategoryINPROGRESS:
+			progress = 50
+		case sqlc.StatusCategoryTODO:
+			progress = 0
+		default:
+			progress = statusProgressMap[r.StatusName]
+		}
+
 		items = append(items, &TaskItem{
 			ID:           idStr,
 			Title:        r.Title,
 			Start:        formatISOPtr(st),
 			End:          formatISOPtr(en),
-			Progress:     statusProgressMap[r.StatusName],
+			Progress:     progress,
 			Dependencies: deps,
 			Assignees:    assMap[idStr],
 			Priority:     string(r.Priority),
@@ -284,9 +296,8 @@ func (s *service) GetProjectGanttData(ctx context.Context, projectID uuid.UUID) 
 				p.Children = append(p.Children, t)
 				continue
 			}
-		} else {
-			roots = append(roots, t)
 		}
+		roots = append(roots, t)
 	}
 
 	timeline := computeTimeline(rawDates, pgTSTime(project.StartDate), pgTSTime(project.EndDate))
@@ -369,7 +380,7 @@ func (s *service) GetSprintGanttData(ctx context.Context, sprintID uuid.UUID) (*
 	ganttTasks, rawDates := s.buildTaskItems(taskRows, assignees, depMap, spStart, spEnd)
 
 	timeline := computeTimeline(rawDates, spStart, spEnd)
-	criticalPath := computeCriticalPath(ganttTasks, nil)
+	criticalPath := computeCriticalPath(ganttTasks, depRows)
 
 	milestones := []Milestone{
 		{ID: sprint.ID.String(), Title: sprint.Name + " Start", Date: formatISOPtr(spStart), Type: "sprint_start"},

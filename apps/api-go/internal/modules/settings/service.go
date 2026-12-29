@@ -24,7 +24,11 @@ func isCredential(key string) bool {
 }
 
 func isSystemSetting(key string) bool {
-	return strings.HasPrefix(key, "ai_") || isCredential(key)
+	return strings.HasPrefix(key, "ai_") ||
+		strings.HasPrefix(key, "smtp_") ||
+		strings.HasPrefix(key, "sso_") ||
+		strings.HasPrefix(key, "s3_") ||
+		isCredential(key)
 }
 
 // Service provides business logic for managing settings.

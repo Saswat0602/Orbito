@@ -92,7 +92,12 @@ func (q *Queries) CountTasksAdvancedQuery(ctx context.Context, arg CountTasksAdv
 }
 
 const getUserAccessibleOrganizationIDsForSearch = `-- name: GetUserAccessibleOrganizationIDsForSearch :many
-SELECT organization_id FROM "organization_members" WHERE user_id = $1
+SELECT om.organization_id FROM "organization_members" om
+JOIN "organizations" o ON o.id = om.organization_id
+WHERE om.user_id = $1 AND o.archive = false
+UNION
+SELECT org.id AS organization_id FROM "organizations" org
+WHERE org.owner_id = $1 AND org.archive = false
 `
 
 func (q *Queries) GetUserAccessibleOrganizationIDsForSearch(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {

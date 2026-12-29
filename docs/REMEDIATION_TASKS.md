@@ -726,13 +726,13 @@
 **Description:** Pass `depRows` to `computeCriticalPath` in `gantt/service.go:361`, map progress by `StatusCategory` (not hardcoded names), and keep orphaned child tasks; fix `search/service.go:71-75` pagination/totals for `entityType == "all"` and add `organizations.owner_id = $1` in `search.sql`; hide global `smtp_*`/`sso_*` keys from non-admins in `settings/service.go`; align `public.sql:53` `done_count` with KPIs; check all comma-separated IDs in `middleware/rbac.go:240`; and wire `GlobalSearchDialog.tsx` (`⌘K`) to `/api/search/global`.
 
 **Acceptance criteria:**
-- [ ] Sprint Gantt critical path follows dependencies and custom status names reflect their `StatusCategory` progress.
-- [ ] Non-admins calling `GET /api/settings` cannot read global `smtp_host`/`smtp_user`/`sso_issuer_url`/`sso_client_id`.
-- [ ] `⌘K` searches tasks, projects, workspaces, and members via backend API respecting tenant RBAC.
+- [x] Sprint Gantt critical path follows dependencies and custom status names reflect their `StatusCategory` progress.
+- [x] Non-admins calling `GET /api/settings` cannot read global `smtp_host`/`smtp_user`/`sso_issuer_url`/`sso_client_id`.
+- [x] `⌘K` searches tasks, projects, workspaces, and members via backend API respecting tenant RBAC.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/gantt/... ./internal/modules/search/... ./internal/modules/settings/... ./internal/middleware/... && npm run typecheck`
-- [ ] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build`
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/gantt/... ./internal/modules/search/... ./internal/modules/settings/... ./internal/middleware/... && npm run typecheck`
+- [x] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build`
 
 **Dependencies:** Task 19
 

@@ -385,6 +385,7 @@ type Querier interface {
 	InsertChatMessageRecord(ctx context.Context, arg InsertChatMessageRecordParams) (ChatMessage, error)
 	InsertCommentFromEmailMessage(ctx context.Context, arg InsertCommentFromEmailMessageParams) (uuid.UUID, error)
 	InsertInboxMessageRecord(ctx context.Context, arg InsertInboxMessageRecordParams) (InboxMessage, error)
+	InsertMessageAttachmentRecord(ctx context.Context, arg InsertMessageAttachmentRecordParams) error
 	InsertOutboxJob(ctx context.Context, arg InsertOutboxJobParams) (uuid.UUID, error)
 	InsertRecurringOccurrenceTaskForCron(ctx context.Context, arg InsertRecurringOccurrenceTaskForCronParams) (uuid.UUID, error)
 	InsertTaskAssignee(ctx context.Context, arg InsertTaskAssigneeParams) error

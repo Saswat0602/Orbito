@@ -46,9 +46,9 @@ SELECT
     p.visibility, p.start_date, p.end_date, p.created_at, p.updated_at, p.workflow_id, p.settings,
     w.slug AS workspace_slug, w.name AS workspace_name,
     o.id AS org_id, o.name AS org_name, o.slug AS org_slug,
-    (SELECT COUNT(*)::bigint FROM "tasks" t WHERE t.project_id = p.id) AS tasks_count,
-    (SELECT COUNT(*)::bigint FROM "tasks" t2 JOIN "task_statuses" ts2 ON t2.status_id = ts2.id WHERE t2.project_id = p.id AND ts2.category = 'DONE') AS done_count,
-    (SELECT COUNT(*)::bigint FROM "sprints" sp WHERE sp.project_id = p.id) AS sprints_count
+    (SELECT COUNT(*)::bigint FROM "tasks" t WHERE t.project_id = p.id AND t.is_archived = false) AS tasks_count,
+    (SELECT COUNT(*)::bigint FROM "tasks" t2 JOIN "task_statuses" ts2 ON t2.status_id = ts2.id WHERE t2.project_id = p.id AND t2.is_archived = false AND ts2.category = 'DONE') AS done_count,
+    (SELECT COUNT(*)::bigint FROM "sprints" sp WHERE sp.project_id = p.id AND sp.archive = false) AS sprints_count
 FROM "projects" p
 JOIN "workspaces" w ON p.workspace_id = w.id
 JOIN "organizations" o ON w.organization_id = o.id

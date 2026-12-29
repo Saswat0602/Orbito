@@ -101,8 +101,8 @@ flowchart TD
 - [x] **Task 25**: Fix `tasks` (`ClearCompletedAt`, multi-event emit, bulk hooks, `max=20000`, reorder archive), `workflows`, `task_label`, and `task_comments`
 - [x] **Task 26**: Fix `inbox/imap_sync.go` MIME/attachments, rule actions, `uid_next` advancement, and sync error logging
 - [x] **Task 27**: Harden `ai_chat` (block client `role: "system"`, fallback labels) and `automation/processor.go` (error strings, `sanitize.HTML`, due/overdue triggers)
-- [ ] **Task 28**: Fix `gantt` sprint critical path & `StatusCategory`, `search` pagination/`owner_id`, `settings` global keys, `public.sql`, and wire `GlobalSearchDialog`
-- [ ] **Checkpoint 4**: All P1 logic, race, AI, scheduler, and parity bugs resolved
+- [x] **Task 28**: Fix `gantt` sprint critical path & `StatusCategory`, `search` pagination/`owner_id`, `settings` global keys, `public.sql`, and wire `GlobalSearchDialog`
+- [x] **Checkpoint 4**: All P1 logic, race, AI, scheduler, and parity bugs resolved
 
 ### Phase 5 — Tests, CI, Live AI + Chrome E2E & Release Sign-Off
 - [ ] **Task 29**: Add targeted Go unit/integration regression tests for P0/P1 fixes (incl. AI & automation)
