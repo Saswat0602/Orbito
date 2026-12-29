@@ -627,14 +627,14 @@
 **Description:** In `sprints/service.go`, enforce auth before state checks, guard source status transitions (block activating dateless sprints via `PATCH /api/sprints/{id}` and map `23505` from Task 3's index to `409`), and forbid deleting archived sprints. In `scheduler.sql`, filter `archive = false` / `is_archived = false` / `u.status = 'ACTIVE'`, ensure `ActivatePlanningSprintsForCron` activates at most 1 sprint per project, enforce `p.visibility` in `ListEligibleTaskParticipantsForCron`, and emit WS/automation events on cron transitions.
 
 **Acceptance criteria:**
-- [ ] `PATCH /api/sprints/{id}` cannot activate a dateless sprint or double-activate a second sprint in the same project.
-- [ ] Archived sprints cannot be deleted or auto-activated by cron.
-- [ ] Recurring task materialization keeps `PRIVATE` projects restricted to authorized members.
+- [x] `PATCH /api/sprints/{id}` cannot activate a dateless sprint or double-activate a second sprint in the same project.
+- [x] Archived sprints cannot be deleted or auto-activated by cron.
+- [x] Recurring task materialization keeps `PRIVATE` projects restricted to authorized members.
 
 **Verification:**
-- [ ] Tests pass: `go test -C apps/api-go -race ./internal/modules/sprints/... ./internal/modules/scheduler/...`
-- [ ] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
-- [ ] Manual check: Re-run `patchDatelessActiveCleanProj` and `archiveActiveSprint` probes
+- [x] Tests pass: `go test -C apps/api-go -race ./internal/modules/sprints/... ./internal/modules/scheduler/...`
+- [x] Build succeeds: `sqlc generate -f apps/api-go/db/sqlc.yaml && npm run build:api-go`
+- [ ] Manual check: Re-run `patchDatelessActiveCleanProj` and `archiveActiveSprint` probes — queued for Task 31/32
 
 **Dependencies:** Task 3
 

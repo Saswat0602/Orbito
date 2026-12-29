@@ -8,12 +8,18 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/orbito/api-go/internal/middleware"
 	"github.com/orbito/api-go/internal/platform/database/sqlc"
 	"github.com/orbito/api-go/internal/shared/apperror"
 	"github.com/orbito/api-go/internal/shared/slugify"
 )
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
 
 // Service defines business operations for sprints.
 type Service interface {
@@ -208,6 +214,9 @@ func (s *service) Create(ctx context.Context, req CreateSprintRequest, userID uu
 	}
 
 	if status == sqlc.SprintStatusACTIVE {
+		if req.StartDate == nil || *req.StartDate == "" || req.EndDate == nil || *req.EndDate == "" {
+			return nil, apperror.BadRequest("Sprint must have start and end dates to be active")
+		}
 		activeExists, aErr := s.repo.HasActiveSprint(ctx, projectID, nil)
 		if aErr != nil {
 			return nil, fmt.Errorf("check active sprint: %w", aErr)
@@ -256,6 +265,9 @@ func (s *service) Create(ctx context.Context, req CreateSprintRequest, userID uu
 		UpdatedByID: pgtype.UUID{Bytes: userID, Valid: true},
 	})
 	if err != nil {
+		if isUniqueViolation(err) {
+			return nil, apperror.Conflict("There is already an active sprint in this project")
+		}
 		return nil, fmt.Errorf("create sprint: %w", err)
 	}
 
@@ -576,6 +588,17 @@ func (s *service) Update(ctx context.Context, id uuid.UUID, req UpdateSprintRequ
 	}
 
 	if req.Status != nil && *req.Status == string(sqlc.SprintStatusACTIVE) && current.Status != sqlc.SprintStatusACTIVE {
+		if current.Archive {
+			return nil, apperror.BadRequest("Cannot activate an archived sprint")
+		}
+		if current.Status != sqlc.SprintStatusPLANNING {
+			return nil, apperror.BadRequest("Only planning sprints can be activated")
+		}
+		effectiveStart := current.StartDate.Valid || (req.StartDate != nil && *req.StartDate != "")
+		effectiveEnd := current.EndDate.Valid || (req.EndDate != nil && *req.EndDate != "")
+		if !effectiveStart || !effectiveEnd {
+			return nil, apperror.BadRequest("Sprint must have start and end dates to be activated")
+		}
 		activeExists, aErr := s.repo.HasActiveSprint(ctx, current.ProjectID, &id)
 		if aErr != nil {
 			return nil, fmt.Errorf("check active sprint conflict: %w", aErr)
@@ -617,6 +640,9 @@ func (s *service) Update(ctx context.Context, id uuid.UUID, req UpdateSprintRequ
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, apperror.NotFound("Sprint not found")
+		}
+		if isUniqueViolation(err) {
+			return nil, apperror.Conflict("There is already an active sprint in this project")
 		}
 		return nil, fmt.Errorf("update sprint: %w", err)
 	}
@@ -660,6 +686,16 @@ func (s *service) StartSprint(ctx context.Context, id, userID uuid.UUID, isSuper
 	if err != nil {
 		return nil, apperror.NotFound("Sprint not found")
 	}
+	acc, _, authErr := s.checkProjectAccess(ctx, current.ProjectID, userID, isSuperAdmin)
+	if authErr != nil {
+		return nil, authErr
+	}
+	if !acc.isElevated {
+		return nil, apperror.Forbidden("Only managers and owners can start sprints")
+	}
+	if current.Archive {
+		return nil, apperror.BadRequest("Cannot start an archived sprint")
+	}
 	if current.Status != sqlc.SprintStatusPLANNING {
 		return nil, apperror.BadRequest("Only planning sprints can be started")
 	}
@@ -695,6 +731,16 @@ func (s *service) CompleteSprint(ctx context.Context, id, userID uuid.UUID, isSu
 	if err != nil {
 		return nil, apperror.NotFound("Sprint not found")
 	}
+	acc, _, authErr := s.checkProjectAccess(ctx, current.ProjectID, userID, isSuperAdmin)
+	if authErr != nil {
+		return nil, authErr
+	}
+	if !acc.isElevated {
+		return nil, apperror.Forbidden("Only managers and owners can complete sprints")
+	}
+	if current.Archive {
+		return nil, apperror.BadRequest("Cannot complete an archived sprint")
+	}
 	if current.Status != sqlc.SprintStatusACTIVE {
 		return nil, apperror.BadRequest("Only active sprints can be completed")
 	}
@@ -726,6 +772,9 @@ func (s *service) Remove(ctx context.Context, id, userID uuid.UUID, isSuperAdmin
 	}
 	if !acc.isElevated {
 		return apperror.Forbidden("Only managers and owners can delete sprints")
+	}
+	if current.Archive {
+		return apperror.BadRequest("Cannot delete an archived sprint")
 	}
 	if current.Status == sqlc.SprintStatusACTIVE {
 		return apperror.BadRequest("Cannot delete an active sprint")

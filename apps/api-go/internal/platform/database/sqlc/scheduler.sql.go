@@ -13,9 +13,24 @@ import (
 )
 
 const activatePlanningSprintsForCron = `-- name: ActivatePlanningSprintsForCron :execrows
-UPDATE "sprints"
+UPDATE "sprints" s
 SET status = 'ACTIVE', updated_at = CURRENT_TIMESTAMP
-WHERE status = 'PLANNING' AND start_date <= $1
+WHERE s.id IN (
+    SELECT DISTINCT ON (sp.project_id) sp.id
+    FROM "sprints" sp
+    JOIN "projects" p ON sp.project_id = p.id
+    JOIN "workspaces" w ON p.workspace_id = w.id
+    JOIN "organizations" o ON w.organization_id = o.id
+    WHERE sp.status = 'PLANNING'
+      AND sp.archive = false AND p.archive = false AND w.archive = false AND o.archive = false
+      AND sp.start_date IS NOT NULL AND sp.end_date IS NOT NULL
+      AND sp.start_date <= $1
+      AND NOT EXISTS (
+          SELECT 1 FROM "sprints" act
+          WHERE act.project_id = sp.project_id AND act.status = 'ACTIVE' AND act.archive = false
+      )
+    ORDER BY sp.project_id, sp.start_date ASC, sp.created_at ASC
+)
 `
 
 func (q *Queries) ActivatePlanningSprintsForCron(ctx context.Context, startDate pgtype.Timestamp) (int64, error) {
@@ -56,9 +71,15 @@ func (q *Queries) ClearTaskIsRecurringForCron(ctx context.Context, id uuid.UUID)
 }
 
 const completeActiveSprintsForCron = `-- name: CompleteActiveSprintsForCron :execrows
-UPDATE "sprints"
+UPDATE "sprints" s
 SET status = 'COMPLETED', updated_at = CURRENT_TIMESTAMP
-WHERE status = 'ACTIVE' AND end_date <= $1
+FROM "projects" p
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
+WHERE s.project_id = p.id
+  AND s.status = 'ACTIVE'
+  AND s.archive = false AND p.archive = false AND w.archive = false AND o.archive = false
+  AND s.end_date IS NOT NULL AND s.end_date <= $1
 `
 
 func (q *Queries) CompleteActiveSprintsForCron(ctx context.Context, endDate pgtype.Timestamp) (int64, error) {
@@ -154,17 +175,20 @@ SELECT
     (SELECT COUNT(*)::bigint FROM "tasks" t
      JOIN "projects" p ON t.project_id = p.id
      JOIN "workspaces" w ON p.workspace_id = w.id
-     WHERE w.organization_id = $1::uuid AND t.created_at >= $2::timestamp) AS tasks_created,
+     JOIN "organizations" o ON w.organization_id = o.id
+     WHERE w.organization_id = $1::uuid AND t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false AND t.created_at >= $2::timestamp) AS tasks_created,
     (SELECT COUNT(*)::bigint FROM "tasks" t2
      JOIN "projects" p2 ON t2.project_id = p2.id
      JOIN "workspaces" w2 ON p2.workspace_id = w2.id
+     JOIN "organizations" o2 ON w2.organization_id = o2.id
      JOIN "task_statuses" ts ON t2.status_id = ts.id
-     WHERE w2.organization_id = $1::uuid AND ts.category = 'DONE' AND t2.updated_at >= $2::timestamp) AS tasks_completed,
+     WHERE w2.organization_id = $1::uuid AND t2.is_archived = false AND p2.archive = false AND w2.archive = false AND o2.archive = false AND ts.category = 'DONE' AND t2.updated_at >= $2::timestamp) AS tasks_completed,
     (SELECT COALESCE(SUM(te.time_spent), 0)::bigint FROM "time_entries" te
      JOIN "tasks" t3 ON te.task_id = t3.id
      JOIN "projects" p3 ON t3.project_id = p3.id
      JOIN "workspaces" w3 ON p3.workspace_id = w3.id
-     WHERE w3.organization_id = $1::uuid AND te.date >= $2::timestamp) AS total_time_spent
+     JOIN "organizations" o3 ON w3.organization_id = o3.id
+     WHERE w3.organization_id = $1::uuid AND t3.is_archived = false AND p3.archive = false AND w3.archive = false AND o3.archive = false AND te.date >= $2::timestamp) AS total_time_spent
 `
 
 type GetWeeklyAnalyticsForOrgCronParams struct {
@@ -332,8 +356,12 @@ SELECT DISTINCT u.id, u.email, u.first_name, u.last_name
 FROM "users" u
 JOIN "task_assignees" ta ON ta.user_id = u.id
 JOIN "tasks" t ON ta.task_id = t.id
+JOIN "projects" p ON t.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
 WHERE u.status = 'ACTIVE'
   AND u.deleted_at IS NULL
+  AND t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false
   AND t.created_at >= $1
 `
 
@@ -404,9 +432,12 @@ WHERE p.id = $2::uuid
   AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
   AND (
       o.owner_id = u.id
-      OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = u.id)
-      OR EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = u.id)
       OR EXISTS(SELECT 1 FROM "project_members" pm WHERE pm.project_id = p.id AND pm.user_id = u.id)
+      OR (p.visibility = 'INTERNAL' AND EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = u.id))
+      OR (p.visibility = 'PUBLIC' AND (
+          EXISTS(SELECT 1 FROM "workspace_members" wm WHERE wm.workspace_id = w.id AND wm.user_id = u.id)
+          OR EXISTS(SELECT 1 FROM "organization_members" om WHERE om.organization_id = o.id AND om.user_id = u.id)
+      ))
   )
 `
 
@@ -438,7 +469,7 @@ func (q *Queries) ListEligibleTaskParticipantsForCron(ctx context.Context, arg L
 const listOverdueTasksWithAssigneesForCron = `-- name: ListOverdueTasksWithAssigneesForCron :many
 SELECT
     t.id AS task_id, t.title AS task_title, t.slug AS task_slug, t.due_date,
-    p.name AS project_name,
+    p.id AS project_id, p.name AS project_name,
     o.name AS organization_name,
     u.id AS user_id, u.email AS user_email, u.first_name AS user_first_name, u.last_name AS user_last_name
 FROM "tasks" t
@@ -450,7 +481,8 @@ JOIN "task_assignees" ta ON ta.task_id = t.id
 JOIN "users" u ON ta.user_id = u.id
 WHERE t.due_date < $1
   AND ts.category <> 'DONE'
-  AND u.deleted_at IS NULL
+  AND t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false
+  AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
 ORDER BY t.due_date ASC
 `
 
@@ -459,6 +491,7 @@ type ListOverdueTasksWithAssigneesForCronRow struct {
 	TaskTitle        string           `json:"task_title"`
 	TaskSlug         string           `json:"task_slug"`
 	DueDate          pgtype.Timestamp `json:"due_date"`
+	ProjectID        uuid.UUID        `json:"project_id"`
 	ProjectName      string           `json:"project_name"`
 	OrganizationName string           `json:"organization_name"`
 	UserID           uuid.UUID        `json:"user_id"`
@@ -481,6 +514,7 @@ func (q *Queries) ListOverdueTasksWithAssigneesForCron(ctx context.Context, dueD
 			&i.TaskTitle,
 			&i.TaskSlug,
 			&i.DueDate,
+			&i.ProjectID,
 			&i.ProjectName,
 			&i.OrganizationName,
 			&i.UserID,
@@ -548,14 +582,16 @@ func (q *Queries) ListTaskReporterUserIDsForCron(ctx context.Context, taskID uui
 
 const listTasksDueWithinWindowForCron = `-- name: ListTasksDueWithinWindowForCron :many
 SELECT
-    t.id, t.title, t.slug, t.due_date, w.organization_id
+    t.id, t.title, t.slug, t.due_date, w.organization_id, p.id AS project_id
 FROM "tasks" t
 JOIN "task_statuses" ts ON t.status_id = ts.id
 JOIN "projects" p ON t.project_id = p.id
 JOIN "workspaces" w ON p.workspace_id = w.id
+JOIN "organizations" o ON w.organization_id = o.id
 WHERE t.due_date >= $1
   AND t.due_date <= $2
   AND ts.category <> 'DONE'
+  AND t.is_archived = false AND p.archive = false AND w.archive = false AND o.archive = false
   AND EXISTS (SELECT 1 FROM "task_assignees" ta WHERE ta.task_id = t.id)
 `
 
@@ -570,6 +606,7 @@ type ListTasksDueWithinWindowForCronRow struct {
 	Slug           string           `json:"slug"`
 	DueDate        pgtype.Timestamp `json:"due_date"`
 	OrganizationID uuid.UUID        `json:"organization_id"`
+	ProjectID      uuid.UUID        `json:"project_id"`
 }
 
 func (q *Queries) ListTasksDueWithinWindowForCron(ctx context.Context, arg ListTasksDueWithinWindowForCronParams) ([]ListTasksDueWithinWindowForCronRow, error) {
@@ -587,6 +624,7 @@ func (q *Queries) ListTasksDueWithinWindowForCron(ctx context.Context, arg ListT
 			&i.Slug,
 			&i.DueDate,
 			&i.OrganizationID,
+			&i.ProjectID,
 		); err != nil {
 			return nil, err
 		}

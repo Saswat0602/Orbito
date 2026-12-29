@@ -97,7 +97,7 @@ flowchart TD
 
 ### Phase 4 — P1 Correctness, Concurrency, Scheduler, AI & Automation
 - [x] **Task 23**: Fix `organizations.Create` `ownerId` spoofing, `TransferOwnership`, `Archive` cascade, and transactional sole-owner locks + cascade member deletion
-- [ ] **Task 24**: Fix `sprints/service.go` transition/archive/lock guards and `scheduler.sql` archive/visibility/single-active-sprint cron queries
+- [x] **Task 24**: Fix `sprints/service.go` transition/archive/lock guards and `scheduler.sql` archive/visibility/single-active-sprint cron queries
 - [ ] **Task 25**: Fix `tasks` (`ClearCompletedAt`, multi-event emit, bulk hooks, `max=20000`, reorder archive), `workflows`, `task_label`, and `task_comments`
 - [ ] **Task 26**: Fix `inbox/imap_sync.go` MIME/attachments, rule actions, `uid_next` advancement, and sync error logging
 - [ ] **Task 27**: Harden `ai_chat` (block client `role: "system"`, fallback labels) and `automation/processor.go` (error strings, `sanitize.HTML`, due/overdue triggers)
