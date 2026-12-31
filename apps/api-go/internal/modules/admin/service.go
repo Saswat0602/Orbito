@@ -335,7 +335,7 @@ func (s *Service) ResetUserPassword(ctx context.Context, id uuid.UUID) (map[stri
 			Data: map[string]any{
 				"userName":   user.FirstName,
 				"resetToken": plainToken,
-				"resetUrl":   resetURL,
+				"resetLink":  resetURL,
 			},
 		})
 	}

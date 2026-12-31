@@ -729,3 +729,57 @@ func TestAdminModule(t *testing.T) {
 		}
 	})
 }
+
+type captureMailer struct {
+	htmlCh chan string
+}
+
+func (c *captureMailer) Send(_ context.Context, msg mailer.Message) error {
+	c.htmlCh <- msg.HTML
+	return nil
+}
+
+func (c *captureMailer) Verify(_ context.Context) error { return nil }
+
+func TestAdminResetUserPasswordEmailUsesResetLinkKey(t *testing.T) {
+	repo := newMockAdminRepo()
+	userID := uuid.New()
+	repo.users[userID] = &sqlc.User{
+		ID:        userID,
+		Email:     "target@example.com",
+		FirstName: "Target",
+		LastName:  "User",
+		Role:      sqlc.RoleMEMBER,
+		Status:    sqlc.UserStatusACTIVE,
+	}
+	cm := &captureMailer{htmlCh: make(chan string, 1)}
+	emailSvc := email.NewService(cm, 1)
+	defer emailSvc.Close()
+
+	cfg := &config.Config{FrontendURL: "https://app.orbito.test"}
+	svc := NewService(repo, nil, emailSvc, cfg)
+
+	res, err := svc.ResetUserPassword(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("ResetUserPassword failed: %v", err)
+	}
+	resetPath, _ := res["resetLink"].(string)
+	if !strings.HasPrefix(resetPath, "/reset-password?token=") {
+		t.Fatalf("unexpected resetLink path: %q", resetPath)
+	}
+	plainToken := strings.TrimPrefix(resetPath, "/reset-password?token=")
+	if repo.users[userID].ResetToken.String != crypto.HashTokenSHA256(plainToken) {
+		t.Fatal("expected SHA-256 hash of plain token stored in DB")
+	}
+
+	var gotHTML string
+	select {
+	case gotHTML = <-cm.htmlCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for password reset email")
+	}
+	expectedURL := "https://app.orbito.test" + resetPath
+	if strings.Contains(gotHTML, `href="#"`) || !strings.Contains(gotHTML, expectedURL) {
+		t.Fatalf("admin password reset email missing resetLink URL %q; html=%s", expectedURL, gotHTML)
+	}
+}
