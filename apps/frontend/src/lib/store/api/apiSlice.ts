@@ -3,6 +3,19 @@ import type { BaseQueryFn, FetchArgs, FetchBaseQueryError } from '@reduxjs/toolk
 import { Mutex } from 'async-mutex';
 import { API_BASE_URL, ENDPOINTS } from '../../api/endpoint';
 
+const PUBLIC_PATH_PREFIXES = [
+  '/login',
+  '/register',
+  '/forgot-password',
+  '/reset-password',
+  '/setup',
+  '/public',
+  '/invite',
+  '/terms-of-service',
+  '/privacy-policy',
+  '/intro',
+];
+
 const mutex = new Mutex();
 
 const baseQuery = fetchBaseQuery({
@@ -76,7 +89,10 @@ export const baseQueryWithReauth: BaseQueryFn<
               localStorage.removeItem('access_token');
               localStorage.removeItem('refresh_token');
               document.cookie = 'access_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;';
-              if (!window.location.pathname.startsWith('/login')) {
+              const isOnPublicPath = PUBLIC_PATH_PREFIXES.some((prefix) =>
+                window.location.pathname.startsWith(prefix)
+              );
+              if (!isOnPublicPath) {
                 window.location.href = '/login?error=session_expired';
               }
             }

@@ -11,15 +11,29 @@ import { useAppDispatch } from '@/lib/store/hooks';
 import { toggleAiChat } from '@/lib/store/slices/uiSlice';
 import { Toaster } from 'sonner';
 
-const AUTH_ROUTES = ['/login', '/register', '/forgot-password', '/reset-password', '/setup'];
+const STANDALONE_ROUTES = [
+  '/login',
+  '/register',
+  '/forgot-password',
+  '/reset-password',
+  '/setup',
+  '/public',
+  '/invite',
+  '/terms-of-service',
+  '/privacy-policy',
+  '/intro',
+];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const dispatch = useAppDispatch();
-  const isAuthRoute = AUTH_ROUTES.some((route) => pathname?.startsWith(route));
+  const isStandaloneRoute = STANDALONE_ROUTES.some((route) =>
+    pathname?.startsWith(route)
+  );
 
   // Global ⌘J / Ctrl+J listener for AI Copilot
   React.useEffect(() => {
+    if (isStandaloneRoute) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault();
@@ -28,9 +42,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [dispatch]);
+  }, [dispatch, isStandaloneRoute]);
 
-  if (isAuthRoute) {
+  if (isStandaloneRoute) {
     return (
       <div className="min-h-screen w-full bg-[#09090b] text-zinc-100 antialiased selection:bg-zinc-800 selection:text-white">
         {children}

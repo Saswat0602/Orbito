@@ -50,9 +50,13 @@ function LoginForm() {
 
   useEffect(() => {
     if (errorParam) {
-      setErrorMessage(
-        messageParam || 'SSO authentication failed. Please try again or use email.'
-      );
+      if (messageParam) {
+        setErrorMessage(messageParam);
+      } else if (errorParam === 'session_expired') {
+        setErrorMessage('Your session has expired. Please sign in again.');
+      } else {
+        setErrorMessage('SSO authentication failed. Please try again or use email.');
+      }
     } else if (ssoParam === 'callback') {
       const handleSsoExchange = async () => {
         try {
