@@ -1,8 +1,65 @@
 # Orbito Final Pre-Launch Audit (vs Taskosaur + Live Verification)
 
-> [!CAUTION]
-> **Verdict: NO-GO for Production Launch**
-> Verified against `HEAD 81cee74` (clean working tree; zero repo files modified). Multiple **launch-blocking P0 security vulnerabilities**, **cross-tenant / `PRIVATE` project data leaks**, **100%-broken user flows (`400`/`404`/`500`)**, **hardcoded default secrets**, and **unapplied destructive migration drift** remain open.
+> [!TIP]
+> **Final Verdict (2026-12-31, `HEAD e9fb0d1`): GO for Production Launch (pending human sign-off on production `.env` secrets & push)**
+> All 32 tasks across Phases 0–5 in [`REMEDIATION_PLAN.md`](./REMEDIATION_PLAN.md) and [`REMEDIATION_TASKS.md`](./REMEDIATION_TASKS.md) are **implemented, verified, and committed**. Zero P0/P1 launch blockers remain open.
+>
+> **Mandatory human release actions before deploying:**
+> 1. Replace development secrets in the production `.env` (`JWT_SECRET`, distinct `JWT_REFRESH_SECRET`, `ENCRYPTION_KEY`, `REDIS_PASSWORD`, `BULL_BOARD_EMAIL`, `BULL_BOARD_PASSWORD`, real SMTP/CORS/`FRONTEND_URL`). Production boot fails closed if defaults are left in place.
+> 2. Review and push local commits `ac2a285..HEAD` (plus docs commit) to `origin/master`.
+> 3. Optionally upgrade local `golangci-lint` for Go `1.27.4` (CI already pins Go `1.23` + `golangci-lint v1.61.0`).
+
+---
+
+## 0. Final Post-Remediation Verification (`HEAD e9fb0d1`)
+
+### Automated Checks
+
+| Check | Command / Target | Result | Notes |
+|---|---|---|---|
+| Typecheck / `go vet` | `npm run typecheck` | **PASS (4/4)** | `@orbito/types`, `@orbito/api-go`, `@orbito/frontend` |
+| Go unit + race + parity | `GOTOOLCHAIN=local go test -C apps/api-go -race -count=1 ./...` | **PASS (exit 0, 55s)** | All test packages green (incl. `auth`, `admin`, `tasks`, `ai_chat`, `automation`, `users`, `crypto`, `parity`) |
+| Frontend ESLint | `npm run lint:frontend` | **PASS (exit 0)** | **0 errors**, 311 warnings (pre-existing) |
+| Frontend production build | `npm run build:frontend` | **PASS (exit 0)** | 29/29 static pages, standalone output built |
+| Go binaries | `make -C apps/api-go build ctl` | **PASS (exit 0)** | Fresh `apps/api-go/bin/api` and `apps/api-go/bin/orbitoctl` |
+| Preflight audit | `npm run preflight` | **PASS (exit 0)** | **0 failures, 1 warning** (dev `.env` secrets info notice; goose migrations in sync; binary & `.next` freshness PASS) |
+| Go Linter (local) | `npm run lint:api-go` | **VERSION MISMATCH** | Local Go `1.27.4` vs `golangci-lint v1.61.0` (built with Go `1.23.1`); CI pins Go `1.23` + `v1.61.0` |
+| Frontend unit tests | `apps/frontend/package.json` | **STUB (non-blocking)** | Verified live via headless Chrome CDP E2E suite instead |
+
+### Live Isolated E2E, AI, SMTP, Concurrency & Staging Verification
+
+Executed against isolated Go API binary `127.0.0.1:4198`, Next.js `127.0.0.1:3198`, cloned Postgres DB `orbito_e2e_tmp` (migrated via `goose`, dropped after run — only `orbito` remains), `REDIS_DB=14` (flushed after run), fake SMTP `127.0.0.1:4197`, mock OpenAI-compatible HTTP server `127.0.0.1:4199`, temp upload dir, and headless Google Chrome CDP (`9334`, cleaned up). Pre-existing `pdf-worker` (`8080`) untouched; all temp ports free.
+
+| Suite / Scenario | Observed Result | Status |
+|---|---|---|
+| `staging-verify.mjs --with-migrations --with-redis-outage` (7/7) | `/health` & `/health/queue` `200`; `/login` & `/workspaces` `200`; isolated `goose up -> pg_dump -> down-to 20261106114254 -> up` converged; cross-device session revoke `401`; Viewer/cross-tenant RBAC; 8× concurrent CAS (`1×200`, `7×409`); 12× concurrent Kanban reorders (unique ranks, zero `5xx`); bulk update; AI `apply-changes` RBAC (`VIEWER=403`, cross-tenant `403/404`, `MANAGER=200 + taskUrl`); automation pause/resume/rate-limit/history; Redis pause outbox fallback (`201`, 3 outbox rows) + live recovery | **PASS** |
+| Custom live API/AI/SMTP probes (10/10) | Register (no auto-`SUPER_ADMIN`); SHA-256 reset + non-enumeration + `FRONTEND_URL` + single-use + `confirmPassword` + IDOR `403`; `task-labels []` for 0-project user & global settings `404/403`; owner spoof `403`, `PRIVATE`/cross-tenant isolation, `orgCharts`/`wsCharts` `200` scoped; sprint burndown `200`, dateless activation `400`, double-active `409`; server timer start/active/empty-body stop `200`; `/api/uploads` `401` & public share attachment stream `200` + `nosniff`; mention email valid `/{ws}/{proj}/tasks/{slug}` URL; live AI prompt RBAC isolation (no `ULTRA_SECRET`), `role:"system"` `400`, proposal preview + apply RBAC (`VIEWER=403`, `OWNER=200`); `search/global` RBAC | **PASS** |
+| Additional live security & race probes | Disguised HTML-as-PNG upload `400`; `.svg` upload via `create-task-attachment` `400`; S3 traversal `400`; cross-tenant `/users/{id}/status` `403`; non-admin `/email/send` `403`; admin-initiated password reset SMTP link (no `href="#"`) & SHA-256 redeem `200`; parallel project sole-owner demotion (`400`/`200`, `remainingOwners=1`); parallel workspace sole-owner demotion (`400`/`200`, `remainingOwners=1`); archived sprint delete blocked `400`; `create-task-attachment` clean path (no double `uploads/uploads/`); scoped `PB-1` lookup resolves exact project `200` | **PASS** |
+| Headless Chrome CDP E2E (5/5) | Flow 1: `/login` & `/register` hide SSO button when unconfigured (`0` errors/`4xx`); Flow 2: `/public/task/{token}` stays on public route, renders sanitized bold `"Hello world"`, zero raw tags/XSS (`0` errors/`4xx`); Flow 3: Viewer `/organization`, `/dashboard`, `/{ws}`, `/sprints` + `Burndown Trajectory`, `⌘K` (`ULTRA_SECRET=0`, `Deliverable=1`) (`0` errors/`4xx`); Flow 4: Owner Kanban + `PB-1` server timer persists across reload + `/settings` Security & Password tab (`3` password inputs) (`0` errors/`4xx`); Flow 5: SuperAdmin `/admin` & `/admin/settings` Security & SSO unavailable notice (`0` errors/`4xx`) | **PASS** |
+
+### Additional Bugs Caught & Fixed During Final Live E2E
+
+| Commit | Issue Caught | Fix |
+|---|---|---|
+| `ac2a285` | `scripts/staging-verify.mjs` failed when repo path contains spaces | Double-quoted `"${orbitoctl}"` in migration shell invocations |
+| `73211d6` | Admin-initiated password reset email sent `<a href="#">` (`resetUrl` vs `resetLink` key mismatch in `mailer/template.go`) | Changed `admin/service.go` payload key to `"resetLink"` + added `captureMailer` regression test in `admin_test.go` |
+| `05358ef` | Duplicate `PB-1` slugs across projects caused `403` on `/{ws}/{proj}/tasks/PB-1`; `tasks/handler.go` `allowedAttachmentMimes` still listed `image/svg+xml`, `text/html`, `text/css`, `text/javascript`, `application/xml` | Added `ORDER BY` membership preference in `GetTaskAccessDetails`, added `ResolveTaskIDBySlugInScope` + `?workspaceSlug=&projectSlug=` wiring in `tasksApi.ts` / `TaskDetailWorkspace.tsx`, removed all 5 executable MIME types from `tasks/handler.go` |
+| `e9fb0d1` | Unauthenticated `/public/task/{token}` mounted full `AppShell`, fired `/api/notifications`, and got redirected by `apiSlice.ts` to `/login?error=session_expired` (which showed `"SSO authentication failed"`) | Added `/public`, `/invite`, `/terms-of-service`, `/privacy-policy`, `/intro` to `AppShell.tsx` standalone routes & `apiSlice.ts` 401 redirect guard; mapped `error=session_expired` to session-expired message in `login/page.tsx` |
+
+### Minor Non-Blocking Notes
+- `TaskDetailWorkspace` renders task descriptions with `<ReactMarkdown>` (safe against XSS; raw HTML strings injected via API appear literally while `/public/task/[token]` sanitizes HTML with `DOMPurify`).
+- Bottom-left sidebar profile badge in `04c_owner_timer_reloaded.png` displays the user's global role (`MEMBER`/`VIEWER`) rather than workspace role (`OWNER`).
+- OIDC/SSO and Jira/Trello sync remain intentionally gated/disabled in this release per plan.
+- No standalone Playwright/Vitest suite exists yet in `apps/frontend`; consider adding one post-launch.
+
+---
+
+## Historical Baseline Audit (Superseded by Remediation Above — Kept for Traceability)
+
+*Original audit recorded against `HEAD 81cee74` prior to Phases 0–5:*
+
+> **Original Verdict (superseded): NO-GO for Production Launch**
+> Verified against `HEAD 81cee74` (clean working tree; zero repo files modified). Multiple **launch-blocking P0 security vulnerabilities**, **cross-tenant / `PRIVATE` project data leaks**, **100%-broken user flows (`400`/`404`/`500`)**, **hardcoded default secrets**, and **unapplied destructive migration drift** were open at that commit.
 
 ---
 
