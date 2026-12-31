@@ -45,7 +45,12 @@ func (h *Handler) GetCapabilities(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondError(w, r, err)
 		return
 	}
-	res, err := h.service.Capabilities(r.Context(), chi.URLParam(r, "id"), userID, isSuperAdmin)
+	resolved, err := h.resolveTaskParam(r, chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
+	res, err := h.service.Capabilities(r.Context(), resolved, userID, isSuperAdmin)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return

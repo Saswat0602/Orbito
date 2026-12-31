@@ -152,7 +152,14 @@ export function TaskDetailWorkspace({
   const authProjectSlug = useAppSelector((state) => state.auth.activeProjectSlug);
   const activeWorkspaceId = useAppSelector((state) => state.auth.activeWorkspaceId);
   const currentUser = useAppSelector((state) => state.auth.user);
-  const { currentData: capabilities } = useGetTaskCapabilitiesQuery(taskId, {
+  const lookupArg = React.useMemo(
+    () =>
+      propWorkspaceSlug || propProjectSlug
+        ? { id: taskId, workspaceSlug: propWorkspaceSlug, projectSlug: propProjectSlug }
+        : taskId,
+    [taskId, propWorkspaceSlug, propProjectSlug]
+  );
+  const { currentData: capabilities } = useGetTaskCapabilitiesQuery(lookupArg, {
     skip: !taskId,
     refetchOnMountOrArgChange: true,
   });
@@ -167,7 +174,7 @@ export function TaskDetailWorkspace({
     isLoading: isTaskLoading,
     isError,
     refetch: refetchTask,
-  } = useGetTaskQuery(taskId, { skip: !taskId });
+  } = useGetTaskQuery(lookupArg, { skip: !taskId });
 
   // Effective Slugs
   const effectiveWorkspaceSlug =

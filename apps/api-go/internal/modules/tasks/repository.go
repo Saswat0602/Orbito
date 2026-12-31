@@ -480,6 +480,17 @@ func (r *pgRepository) ResolveTaskIDBySlug(ctx context.Context, slug string) (uu
 	return r.queries.ResolveTaskIDBySlug(ctx, slug)
 }
 
+func (r *pgRepository) ResolveTaskIDBySlugInScope(ctx context.Context, slug, workspaceSlug, projectSlug string) (uuid.UUID, error) {
+	params := sqlc.ResolveTaskIDBySlugInScopeParams{TaskSlug: slug}
+	if workspaceSlug != "" {
+		params.WorkspaceSlug = pgtype.Text{String: workspaceSlug, Valid: true}
+	}
+	if projectSlug != "" {
+		params.ProjectSlug = pgtype.Text{String: projectSlug, Valid: true}
+	}
+	return r.queries.ResolveTaskIDBySlugInScope(ctx, params)
+}
+
 func lockParentTaskForProject(ctx context.Context, q *sqlc.Queries, projectID uuid.UUID, parentTaskRaw *string) (pgtype.UUID, error) {
 	if parentTaskRaw == nil || *parentTaskRaw == "" {
 		return pgtype.UUID{}, nil

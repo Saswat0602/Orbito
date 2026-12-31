@@ -134,6 +134,23 @@ LEFT JOIN "workspace_members" wm ON wm.workspace_id = w.id AND wm.user_id = sqlc
 LEFT JOIN "project_members" pm ON pm.project_id = p.id AND pm.user_id = sqlc.arg(user_id)::uuid
 WHERE (sqlc.arg(is_uuid)::boolean = true AND t.id = sqlc.narg(task_uuid)::uuid)
    OR (sqlc.arg(is_uuid)::boolean = false AND t.slug = sqlc.arg(task_slug)::text)
+ORDER BY (
+    o.owner_id = sqlc.arg(user_id)::uuid
+    OR om.user_id IS NOT NULL
+    OR wm.user_id IS NOT NULL
+    OR pm.user_id IS NOT NULL
+) DESC, t.updated_at DESC
+LIMIT 1;
+
+-- name: ResolveTaskIDBySlugInScope :one
+SELECT t.id
+FROM "tasks" t
+JOIN "projects" p ON t.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+WHERE t.slug = sqlc.arg(task_slug)::text
+  AND (sqlc.narg(project_slug)::text IS NULL OR p.slug = sqlc.narg(project_slug)::text)
+  AND (sqlc.narg(workspace_slug)::text IS NULL OR w.slug = sqlc.narg(workspace_slug)::text)
+ORDER BY t.updated_at DESC
 LIMIT 1;
 
 -- name: GetTaskFullByID :one

@@ -539,6 +539,12 @@ LEFT JOIN "workspace_members" wm ON wm.workspace_id = w.id AND wm.user_id = $1::
 LEFT JOIN "project_members" pm ON pm.project_id = p.id AND pm.user_id = $1::uuid
 WHERE ($2::boolean = true AND t.id = $3::uuid)
    OR ($2::boolean = false AND t.slug = $4::text)
+ORDER BY (
+    o.owner_id = $1::uuid
+    OR om.user_id IS NOT NULL
+    OR wm.user_id IS NOT NULL
+    OR pm.user_id IS NOT NULL
+) DESC, t.updated_at DESC
 LIMIT 1
 `
 
@@ -1574,6 +1580,31 @@ LIMIT 1
 
 func (q *Queries) ResolveTaskIDBySlug(ctx context.Context, slug string) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, resolveTaskIDBySlug, slug)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const resolveTaskIDBySlugInScope = `-- name: ResolveTaskIDBySlugInScope :one
+SELECT t.id
+FROM "tasks" t
+JOIN "projects" p ON t.project_id = p.id
+JOIN "workspaces" w ON p.workspace_id = w.id
+WHERE t.slug = $1::text
+  AND ($2::text IS NULL OR p.slug = $2::text)
+  AND ($3::text IS NULL OR w.slug = $3::text)
+ORDER BY t.updated_at DESC
+LIMIT 1
+`
+
+type ResolveTaskIDBySlugInScopeParams struct {
+	TaskSlug      string      `json:"task_slug"`
+	ProjectSlug   pgtype.Text `json:"project_slug"`
+	WorkspaceSlug pgtype.Text `json:"workspace_slug"`
+}
+
+func (q *Queries) ResolveTaskIDBySlugInScope(ctx context.Context, arg ResolveTaskIDBySlugInScopeParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, resolveTaskIDBySlugInScope, arg.TaskSlug, arg.ProjectSlug, arg.WorkspaceSlug)
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err

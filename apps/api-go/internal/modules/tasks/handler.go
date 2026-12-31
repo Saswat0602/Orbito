@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -18,7 +19,7 @@ import (
 )
 
 var allowedAttachmentMimes = map[string]bool{
-	"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true, "image/svg+xml": true,
+	"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true,
 	"application/pdf": true, "application/msword": true,
 	"application/vnd.openxmlformats-officedocument.wordprocessingml.document": true,
 	"application/vnd.ms-excel": true,
@@ -26,7 +27,6 @@ var allowedAttachmentMimes = map[string]bool{
 	"application/vnd.ms-powerpoint":                                             true,
 	"application/vnd.openxmlformats-officedocument.presentationml.presentation": true,
 	"text/plain": true, "text/csv": true, "text/markdown": true, "application/json": true,
-	"application/xml": true, "text/html": true, "text/css": true, "text/javascript": true,
 	"application/zip": true, "application/x-rar-compressed": true, "application/x-7z-compressed": true,
 	"video/mp4": true, "video/webm": true, "video/ogg": true, "video/mpeg": true,
 	"video/quicktime": true, "video/x-msvideo": true, "video/x-matroska": true,
@@ -356,6 +356,31 @@ func (h *Handler) GetTasksByOrganization(w http.ResponseWriter, r *http.Request)
 }
 
 // FindOne handles GET /api/tasks/{id} & GET /api/tasks/slug/{slug}.
+type scopedSlugResolver interface {
+	ResolveTaskIDBySlugInScope(ctx context.Context, slug, workspaceSlug, projectSlug string) (uuid.UUID, error)
+}
+
+func (h *Handler) resolveTaskParam(r *http.Request, idOrSlug string) (string, error) {
+	wsSlug := strings.TrimSpace(r.URL.Query().Get("workspaceSlug"))
+	projSlug := strings.TrimSpace(r.URL.Query().Get("projectSlug"))
+	if wsSlug == "" && projSlug == "" {
+		return idOrSlug, nil
+	}
+	if _, err := uuid.Parse(idOrSlug); err == nil {
+		return idOrSlug, nil
+	}
+	if svc, ok := h.service.(*service); ok {
+		if rslv, ok := svc.repo.(scopedSlugResolver); ok {
+			id, err := rslv.ResolveTaskIDBySlugInScope(r.Context(), idOrSlug, wsSlug, projSlug)
+			if err != nil {
+				return "", apperror.NotFound("Task not found")
+			}
+			return id.String(), nil
+		}
+	}
+	return idOrSlug, nil
+}
+
 func (h *Handler) FindOne(w http.ResponseWriter, r *http.Request) {
 	userID, isSuperAdmin, err := extractAuth(r)
 	if err != nil {
@@ -366,7 +391,12 @@ func (h *Handler) FindOne(w http.ResponseWriter, r *http.Request) {
 	if idOrSlug == "" {
 		idOrSlug = chi.URLParam(r, "slug")
 	}
-	res, err := h.service.FindOne(r.Context(), idOrSlug, userID, isSuperAdmin)
+	resolved, err := h.resolveTaskParam(r, idOrSlug)
+	if err != nil {
+		httpx.RespondError(w, r, err)
+		return
+	}
+	res, err := h.service.FindOne(r.Context(), resolved, userID, isSuperAdmin)
 	if err != nil {
 		httpx.RespondError(w, r, err)
 		return

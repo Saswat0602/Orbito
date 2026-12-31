@@ -555,6 +555,7 @@ type Querier interface {
 	ResolveActivityProjectByIDOrSlug(ctx context.Context, arg ResolveActivityProjectByIDOrSlugParams) (ResolveActivityProjectByIDOrSlugRow, error)
 	ResolveActivityTaskByIDOrSlug(ctx context.Context, arg ResolveActivityTaskByIDOrSlugParams) (ResolveActivityTaskByIDOrSlugRow, error)
 	ResolveTaskIDBySlug(ctx context.Context, slug string) (uuid.UUID, error)
+	ResolveTaskIDBySlugInScope(ctx context.Context, arg ResolveTaskIDBySlugInScopeParams) (uuid.UUID, error)
 	RestoreDeletedTaskStatusByID(ctx context.Context, arg RestoreDeletedTaskStatusByIDParams) (uuid.UUID, error)
 	RestoreSoftDeletedTaskStatusOnCreate(ctx context.Context, arg RestoreSoftDeletedTaskStatusOnCreateParams) (TaskStatus, error)
 	RevokeAllUserSessionsByUserID(ctx context.Context, userID uuid.UUID) error

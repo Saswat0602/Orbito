@@ -27,6 +27,21 @@ import type {
 import { getSocket } from '../../socket';
 import { ENDPOINTS } from '../../api/endpoint';
 
+export type TaskLookupArg =
+  | string
+  | { id: string; workspaceSlug?: string; projectSlug?: string };
+
+function normalizeTaskLookup(arg: TaskLookupArg): {
+  id: string;
+  params?: { workspaceSlug?: string; projectSlug?: string };
+} {
+  if (typeof arg === 'string') return { id: arg };
+  const params: { workspaceSlug?: string; projectSlug?: string } = {};
+  if (arg.workspaceSlug) params.workspaceSlug = arg.workspaceSlug;
+  if (arg.projectSlug) params.projectSlug = arg.projectSlug;
+  return { id: arg.id, params: Object.keys(params).length > 0 ? params : undefined };
+}
+
 export const tasksApi = apiSlice.injectEndpoints({
   endpoints: (builder) => ({
     getTasks: builder.query<Task[], TaskQueryParams | void>({
@@ -139,17 +154,30 @@ export const tasksApi = apiSlice.injectEndpoints({
       canDelete: boolean;
       canCollaborate: boolean;
       canModerate: boolean;
-    }, string>({
-      query: (id) => ENDPOINTS.tasks.capabilities(id),
-      providesTags: (_result, _err, id) => [{ type: 'Task', id }],
+    }, TaskLookupArg>({
+      query: (arg) => {
+        const { id, params } = normalizeTaskLookup(arg);
+        return params
+          ? { url: ENDPOINTS.tasks.capabilities(id), params }
+          : ENDPOINTS.tasks.capabilities(id);
+      },
+      providesTags: (_result, _err, arg) => [{ type: 'Task', id: normalizeTaskLookup(arg).id }],
     }),
 
-    getTask: builder.query<Task, string>({
-      query: (id) => ENDPOINTS.tasks.byId(id),
-      providesTags: (task, _err, id) => [
-        { type: 'Task', id },
-        ...(task && task.id !== id ? [{ type: 'Task' as const, id: task.id }] : []),
-      ],
+    getTask: builder.query<Task, TaskLookupArg>({
+      query: (arg) => {
+        const { id, params } = normalizeTaskLookup(arg);
+        return params
+          ? { url: ENDPOINTS.tasks.byId(id), params }
+          : ENDPOINTS.tasks.byId(id);
+      },
+      providesTags: (task, _err, arg) => {
+        const id = normalizeTaskLookup(arg).id;
+        return [
+          { type: 'Task', id },
+          ...(task && task.id !== id ? [{ type: 'Task' as const, id: task.id }] : []),
+        ];
+      },
       async onCacheEntryAdded(_id, { updateCachedData, cacheDataLoaded, cacheEntryRemoved }) {
         try {
           const { data: task } = await cacheDataLoaded;
