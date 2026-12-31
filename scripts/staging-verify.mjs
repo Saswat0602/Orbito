@@ -118,10 +118,10 @@ function verifyMigrationsAndRollback() {
     runDocker(`docker exec ${PG_CONTAINER} psql -U ${PG_USER} -d postgres -c "DROP DATABASE IF EXISTS ${verifyDb};"`);
     runDocker(`docker exec ${PG_CONTAINER} psql -U ${PG_USER} -d postgres -c "CREATE DATABASE ${verifyDb};"`);
 
-    runDocker(`${orbitoctl} db migrate up`, {
+    runDocker(`"${orbitoctl}" db migrate up`, {
       DATABASE_URL: verifyUrlStr,
     });
-    const statusOut = runDocker(`${orbitoctl} db migrate status`, {
+    const statusOut = runDocker(`"${orbitoctl}" db migrate status`, {
       DATABASE_URL: verifyUrlStr,
     });
     assert.ok(
@@ -151,7 +151,7 @@ function verifyMigrationsAndRollback() {
     logPass('Captured pg_dump snapshot of migrated database');
 
     // Execute goose down-to rollback for all expand migrations
-    runDocker(`${orbitoctl} db migrate down-to 20261106114254`, {
+    runDocker(`"${orbitoctl}" db migrate down-to 20261106114254`, {
       DATABASE_URL: verifyUrlStr,
     });
     const postRollbackTables = runDocker(
@@ -161,10 +161,10 @@ function verifyMigrationsAndRollback() {
     logPass('Verified goose down-to rollback reverts expand migrations cleanly');
 
     // Re-apply via goose up and verify clean idempotent convergence
-    runDocker(`${orbitoctl} db migrate up`, {
+    runDocker(`"${orbitoctl}" db migrate up`, {
       DATABASE_URL: verifyUrlStr,
     });
-    const reconverged = runDocker(`${orbitoctl} db migrate status`, {
+    const reconverged = runDocker(`"${orbitoctl}" db migrate status`, {
       DATABASE_URL: verifyUrlStr,
     });
     assert.ok(!reconverged.includes('Pending'), 'Re-deploy after rollback did not converge');
